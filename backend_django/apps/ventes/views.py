@@ -1,11 +1,15 @@
 """Vues DRF ventes : clients, produits, stocks, facturation et conversion devis -> facture."""
+from copy import deepcopy
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.noyau.models import Entreprise, JournalAudit
+from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit
+from apps.utilisateurs.services_telephone import extraire_ip_cliente
+from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.views import BaseEntrepriseViewSet
 from .models import (
     AvisClient,
@@ -58,6 +62,185 @@ class DocumentVenteViewSet(BaseEntrepriseViewSet):
     permission_classes = [PeutGererVentes]
     filterset_fields = ["type", "status", "customer", "currency"]
     search_fields = ["number", "customer__name"]
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        Entreprise.objects.select_for_update().get(pk=request.membre_entreprise.entreprise_id)
+        from .services import generer_prochain_numero_document_vente
+        requested_number = str(serializer.validated_data.get("number") or "").strip()
+        if serializer.validated_data.get("type") == DocumentVente.TypeDocument.FACTURE:
+            prefix = request.membre_entreprise.entreprise.invoice_prefix or "FAC"
+            serializer.validated_data["number"] = generer_prochain_numero_document_vente(
+                request.membre_entreprise.entreprise,
+                prefixe=prefix,
+            )
+        elif requested_number:
+            serializer.validated_data["number"] = requested_number
+        requested_status = str(serializer.validated_data.get("status") or DocumentVente.Statut.BROUILLON)
+        if requested_status not in {
+            DocumentVente.Statut.BROUILLON,
+            DocumentVente.Statut.ENVOYEE,
+        }:
+            return Response(
+                {"detail": "Une pièce validée ne peut pas être créée directement avec un statut payé, annulé ou partiel."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        document = serializer.save(entreprise=request.membre_entreprise.entreprise)
+
+        if document.status != DocumentVente.Statut.BROUILLON:
+            entreprise = document.entreprise
+            compte_clients = CompteComptable.objects.filter(
+                entreprise=entreprise,
+                code__in=("1200", "P4-1200"),
+            ).order_by("-code").first()
+            compte_ventes = CompteComptable.objects.filter(
+                entreprise=entreprise,
+                code__in=("4100", "P4-4100"),
+            ).order_by("-code").first()
+            compte_taxes = CompteComptable.objects.filter(
+                entreprise=entreprise,
+                code__in=("2410", "P4-2410"),
+            ).order_by("-code").first()
+            if not compte_clients or not compte_ventes:
+                return Response(
+                    {"detail": "Comptes clients ou ventes non configurés pour la comptabilisation."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            lines = [
+                {
+                    "account": compte_clients,
+                    "account_code": compte_clients.code,
+                    "account_name": compte_clients.name,
+                    "description": f"Créance client {document.number}",
+                    "debit_cents": document.total_cents - document.withholding_cents,
+                    "credit_cents": 0,
+                    "currency": document.currency,
+                    "foreign_amount_cents": document.total_cents - document.withholding_cents,
+                    "exchange_rate": document.exchange_rate,
+                    "contact_id": str(document.customer_id),
+                    "contact_name": document.customer.name,
+                },
+                {
+                    "account": compte_ventes,
+                    "account_code": compte_ventes.code,
+                    "account_name": compte_ventes.name,
+                    "description": f"Produit des ventes {document.number}",
+                    "debit_cents": 0,
+                    "credit_cents": document.subtotal_cents - document.discount_total_cents,
+                    "currency": document.currency,
+                    "foreign_amount_cents": document.subtotal_cents - document.discount_total_cents,
+                    "exchange_rate": document.exchange_rate,
+                    "contact_id": str(document.customer_id),
+                    "contact_name": document.customer.name,
+                },
+            ]
+            if document.tax_total_cents and compte_taxes:
+                lines.append(
+                    {
+                        "account": compte_taxes,
+                        "account_code": compte_taxes.code,
+                        "account_name": compte_taxes.name,
+                        "description": f"Taxe collectée {document.number}",
+                        "debit_cents": 0,
+                        "credit_cents": document.tax_total_cents,
+                        "currency": document.currency,
+                        "foreign_amount_cents": document.tax_total_cents,
+                        "exchange_rate": document.exchange_rate,
+                        "contact_id": str(document.customer_id),
+                        "contact_name": document.customer.name,
+                    }
+                )
+            entry = EcritureComptable.comptabiliser_avec_lignes(
+                entreprise=entreprise,
+                entry_number=f"VE-{document.number}",
+                date=document.date,
+                journal="VE",
+                reference=document.number,
+                memo=f"Facturation client {document.customer.name}",
+                source_type="document_vente",
+                source_id=str(document.id),
+                created_by=request.user.full_name or request.user.email,
+                lignes_data=lines,
+            )
+            document.journal_entry_id = entry.id
+            document.save(update_fields=["journal_entry_id"])
+            JournalAudit.enregistrer_scelle(
+                entreprise=entreprise,
+                user_id=str(request.user.id),
+                user_name=request.user.full_name or request.user.email,
+                user_role=request.membre_entreprise.role,
+                action=JournalAudit.Action.VALIDATION,
+                entity_type="Document de vente",
+                entity_id=str(document.id),
+                entity_label=document.number,
+                before_summary="Brouillon",
+                after_summary=f"Validée; écriture {entry.entry_number}",
+                ip_address=extraire_ip_cliente(request),
+                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+            )
+
+        snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
+        if isinstance(snap.payload, dict):
+            payload = deepcopy(snap.payload)
+            companies = payload.get("companies")
+            company = (
+                dict(companies.get(str(document.entreprise_id)) or {})
+                if isinstance(companies, dict)
+                else {}
+            )
+            documents = list(company.get("salesDocuments") or [])
+            projection = {
+                "id": str(document.id),
+                "type": document.type,
+                "number": document.number,
+                "customerId": str(document.customer_id),
+                "date": document.date.isoformat(),
+                "dueDate": document.due_date.isoformat(),
+                "currency": document.currency,
+                "exchangeRate": float(document.exchange_rate),
+                "subtotalCents": document.subtotal_cents,
+                "discountTotalCents": document.discount_total_cents,
+                "taxTotalCents": document.tax_total_cents,
+                "withholdingCents": document.withholding_cents,
+                "shippingCents": document.shipping_cents,
+                "totalCents": document.total_cents,
+                "paidCents": document.paid_cents,
+                "status": document.status,
+                "notes": document.notes,
+                "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
+            }
+            documents = [item for item in documents if not (isinstance(item, dict) and item.get("number") == document.number)]
+            documents.insert(0, projection)
+            company["salesDocuments"] = documents
+            if isinstance(companies, dict):
+                companies[str(document.entreprise_id)] = company
+            else:
+                payload["companies"] = {str(document.entreprise_id): company}
+            snap.payload = payload
+            snap.save(update_fields=["payload", "updated_at"])
+
+        headers = self.get_success_headers(serializer.data)
+        return Response(DocumentVenteSerializer(document).data, status=status.HTTP_201_CREATED, headers=headers)
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        if instance.status != DocumentVente.Statut.BROUILLON or instance.journal_entry_id is not None:
+            raise ValidationError(
+                "Une pièce validée ne peut pas être modifiée directement : "
+                "utilisez une annulation, une extourne ou un avoir."
+            )
+        super().perform_update(serializer)
+
+    def perform_destroy(self, instance):
+        if instance.status != DocumentVente.Statut.BROUILLON or instance.journal_entry_id is not None:
+            raise ValidationError(
+                "Une pièce validée ne peut pas être supprimée directement : "
+                "utilisez une annulation, une extourne ou un avoir."
+            )
+        super().perform_destroy(instance)
 
     @action(detail=True, methods=["post"])
     @transaction.atomic

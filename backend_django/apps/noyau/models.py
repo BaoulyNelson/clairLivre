@@ -313,6 +313,10 @@ class JournalAudit(ModeleEntreprise):
     entity_label = models.CharField(max_length=180)
     before_summary = models.TextField(blank=True, default="")
     after_summary = models.TextField(blank=True, default="")
+    before_values_json = models.JSONField(default=dict, blank=True)
+    after_values_json = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    user_agent = models.CharField(max_length=255, blank=True, default="")
     chain_index = models.PositiveIntegerField(default=0)
     previous_hash = models.CharField(max_length=64, default="GENESIS")
     hash = models.CharField(max_length=64, blank=True, default="")
@@ -337,6 +341,9 @@ class JournalAudit(ModeleEntreprise):
                 "entity_id": kwargs.get("entity_id", ""),
                 "entity_label": kwargs.get("entity_label", ""),
                 "after_summary": kwargs.get("after_summary", ""),
+                "before_values": kwargs.get("before_values_json", {}),
+                "after_values": kwargs.get("after_values_json", {}),
+                "ip_address": kwargs.get("ip_address") or "",
             },
             sort_keys=True,
             ensure_ascii=False,

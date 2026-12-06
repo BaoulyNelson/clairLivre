@@ -136,6 +136,19 @@ class DocumentAchat(ModeleEntreprise):
     class Meta:
         unique_together = [("entreprise", "number")]
         ordering = ["-date", "-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(subtotal_cents__gte=0)
+                    & models.Q(tax_total_cents__gte=0)
+                    & models.Q(withholding_cents__gte=0)
+                    & models.Q(total_cents__gte=0)
+                    & models.Q(paid_cents__gte=0)
+                    & models.Q(paid_cents__lte=models.F("total_cents"))
+                ),
+                name="achats_document_montants_valides",
+            )
+        ]
 
 
 class LigneDocumentAchat(models.Model):
@@ -155,6 +168,22 @@ class LigneDocumentAchat(models.Model):
     subtotal_cents = models.BigIntegerField(default=0)
     tax_cents = models.BigIntegerField(default=0)
     total_cents = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(quantity__gt=0)
+                    & models.Q(unit_price_cents__gte=0)
+                    & models.Q(discount_percent__gte=0)
+                    & models.Q(discount_percent__lte=100)
+                    & models.Q(subtotal_cents__gte=0)
+                    & models.Q(tax_cents__gte=0)
+                    & models.Q(total_cents__gte=0)
+                ),
+                name="achats_ligne_montants_valides",
+            )
+        ]
 
 
 class PaiementFournisseur(ModeleEntreprise):

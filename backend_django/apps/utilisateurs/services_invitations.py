@@ -76,6 +76,11 @@ def _trouver_cle_comp_snapshot(payload: dict, entreprise: Entreprise) -> tuple[s
 
 
 def formater_invitation_sql(inv: InvitationUtilisateur, company_id_snap: str | None = None) -> dict:
+    has_active_membership = MembreEntreprise.objects.filter(
+        entreprise=inv.entreprise,
+        utilisateur__email__iexact=inv.email,
+        is_active=True,
+    ).exists()
     return {
         "id": str(inv.id),
         "code": inv.code,
@@ -88,6 +93,7 @@ def formater_invitation_sql(inv: InvitationUtilisateur, company_id_snap: str | N
         "createdAt": inv.created_at.isoformat() if inv.created_at else timezone.now().isoformat(),
         "expiresAt": inv.expires_at.isoformat() if inv.expires_at else "",
         "status": inv.status,
+        "hasActiveMembership": has_active_membership,
         **({"acceptedAt": inv.accepted_at.isoformat()} if inv.accepted_at else {}),
     }
 

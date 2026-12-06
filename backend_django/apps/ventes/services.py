@@ -40,17 +40,42 @@ def calculer_montant_temps_decimal(hours, hourly_rate_cents: int) -> int:
 
 
 def generer_prochain_numero_document_vente(entreprise, prefixe: str | None = None, annee: int | None = None) -> str:
-    """Verrouille l'entreprise et génère le prochain numéro DocumentVente libre (transaction.atomic requis)."""
+    """Locks only the invoice sequence row and generates the next contiguous number."""
     from django.utils import timezone
-    from apps.noyau.models import Entreprise
-    from apps.ventes.models import DocumentVente
+    from django.db import transaction
+    from apps.ventes.models import DocumentVente, SequenceDocument
 
-    Entreprise.objects.select_for_update().get(pk=entreprise.pk)
     pref = (prefixe or entreprise.invoice_prefix or "FAC").strip() or "FAC"
     an = annee or timezone.localdate().year
     motif_prefixe = f"{pref}-{an}-"
-    existants = DocumentVente.objects.filter(
+    sequence = SequenceDocument.objects.filter(
+        entreprise=entreprise,
+        prefix=pref,
+        year=an,
+    ).first()
+    if sequence is None:
+        try:
+            SequenceDocument.objects.create(
+                entreprise=entreprise,
+                prefix=pref,
+                year=an,
+                last_sequence=0,
+            )
+        except Exception:
+            pass
+        sequence = SequenceDocument.objects.select_for_update().get(
+            entreprise=entreprise,
+            prefix=pref,
+            year=an,
+        )
+    else:
+        sequence = SequenceDocument.objects.select_for_update().get(pk=sequence.pk)
+    sequence.last_sequence += 1
+    while DocumentVente.objects.filter(
         entreprise=entreprise,
         number__startswith=motif_prefixe,
-    ).values_list("number", flat=True)
-    return selectionner_prochain_numero_libre(pref, an, existants)
+    ).filter(number=f"{pref}-{an}-{sequence.last_sequence:04d}").exists():
+        sequence.last_sequence += 1
+    number = f"{pref}-{an}-{sequence.last_sequence:04d}"
+    sequence.save(update_fields=["last_sequence"])
+    return number

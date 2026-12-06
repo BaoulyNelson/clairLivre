@@ -184,8 +184,8 @@ export function SectionCrmClients() {
                         </span>
                       ) : (
                         <BoutonSecondaire
-                          onClick={() => {
-                            const devis = convertirOpportuniteEnDevis(opp.id);
+                          onClick={async () => {
+                            const devis = await convertirOpportuniteEnDevis(opp.id);
                             if (devis) definirSousOnglet('devis');
                           }}
                         >

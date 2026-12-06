@@ -19,7 +19,7 @@ from .models import (
     TacheInterne,
     TacheProjet,
 )
-from .services_paie import calculer_montants_bulletin_paie
+from .services_paie import AVERTISSEMENT_REGLES_PAIE, calculer_montants_bulletin_paie
 
 
 class EmployeSerializer(serializers.ModelSerializer):
@@ -45,6 +45,7 @@ class BulletinPaieSerializer(serializers.ModelSerializer):
     bonus_cents = serializers.IntegerField(required=False, default=0)
     allowance_cents = serializers.IntegerField(required=False)
     other_deductions_cents = serializers.IntegerField(required=False, default=0)
+    tax_disclaimer = serializers.SerializerMethodField()
 
     class Meta:
         model = BulletinPaie
@@ -66,6 +67,7 @@ class BulletinPaieSerializer(serializers.ModelSerializer):
             "ofatma_employer_cents",
             "total_employer_cost_cents",
             "status",
+            "tax_disclaimer",
         ]
         read_only_fields = [
             "id",
@@ -80,16 +82,18 @@ class BulletinPaieSerializer(serializers.ModelSerializer):
             "status",
         ]
 
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and "status" in data:
+            if data.get("status") != BulletinPaie.Statut.CALCULE:
+                raise serializers.ValidationError(
+                    {"status": "Le statut du bulletin est contrôlé par le serveur et ne peut pas être falsifié."}
+                )
+        return super().to_internal_value(data)
+
     def validate(self, attrs: dict) -> dict:
         entreprise = obtenir_entreprise_contexte(self)
         employe = attrs.get("employee")
         valider_appartenance_entreprise(employe, entreprise, "employee", "L'employé")
-
-        if isinstance(self.initial_data, dict) and "status" in self.initial_data:
-            if self.initial_data.get("status") != BulletinPaie.Statut.CALCULE:
-                raise serializers.ValidationError(
-                    {"status": "Le statut du bulletin est contrôlé par le serveur et ne peut pas être falsifié."}
-                )
 
         if "base_salary_cents" in attrs:
             if attrs["base_salary_cents"] < 0:
@@ -138,11 +142,15 @@ class BulletinPaieSerializer(serializers.ModelSerializer):
         except ValueError as exc:
             raise serializers.ValidationError(str(exc)) from exc
 
+        calcul.pop("tax_disclaimer", None)
         attrs.update(calcul)
         if employe:
             attrs["employee_name"] = f"{employe.first_name} {employe.last_name}".strip()
         attrs["status"] = BulletinPaie.Statut.CALCULE
         return attrs
+
+    def get_tax_disclaimer(self, _instance):
+        return AVERTISSEMENT_REGLES_PAIE
 
 
 class CyclePaieSerializer(serializers.ModelSerializer):

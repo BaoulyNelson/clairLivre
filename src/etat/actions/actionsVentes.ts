@@ -12,6 +12,8 @@ import {
   creerEcritureExtourne,
   identifiantSuivantMoteur,
 } from '../../moteur/moteurComptable';
+import type { ResultatSauvegardeApi } from '../../services/serviceDonnees';
+import { clientApi } from '../../services/clientApi';
 import type {
   DocumentVente,
   StatutDocumentVente,
@@ -20,6 +22,15 @@ import type {
 import { convertirCentimesVersBase, pourcentageDeCentimes } from '../../utilitaires/monnaie';
 import { obtenirDictionnaire, traduire } from '../../traductions';
 import type { ContexteActionsMagasin, EtatMagasinApplication } from '../typesMagasin';
+
+export async function notifierApresSauvegardeReussie(
+  sauvegarde: Promise<ResultatSauvegardeApi>,
+  notifierSucces: () => void
+): Promise<ResultatSauvegardeApi> {
+  const resultat = await sauvegarde;
+  if (resultat.ok) notifierSucces();
+  return resultat;
+}
 
 type ActionsVentes = Pick<
   EtatMagasinApplication,
@@ -44,52 +55,56 @@ type ActionsVentes = Pick<
 
 export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
   return {
-    enregistrerClient: (client) => {
-      ctx.modifierEntrepriseActive((entreprise) => {
-        const existe = entreprise.customers.some((x) => x.id === client.id);
-        return {
-          ...entreprise,
-          customers: existe
-            ? entreprise.customers.map((x) => (x.id === client.id ? client : x))
-            : [client, ...entreprise.customers],
-          auditLogs: ajouterJournalAuditScelle(
-            entreprise.auditLogs,
-            ctx.creerAudit(existe ? 'modification' : 'création', 'Client', client.id, client.name)
-          ),
-        };
-      });
-      ctx.lireEtat().afficherNotification({
-        title: traduire('notifications.clientEnregistre', { nom: client.name }),
-        variant: 'succes',
-      });
-    },
+    enregistrerClient: (client) =>
+      notifierApresSauvegardeReussie(
+        ctx.modifierEntrepriseActive((entreprise) => {
+          const existe = entreprise.customers.some((x) => x.id === client.id);
+          return {
+            ...entreprise,
+            customers: existe
+              ? entreprise.customers.map((x) => (x.id === client.id ? client : x))
+              : [client, ...entreprise.customers],
+            auditLogs: ajouterJournalAuditScelle(
+              entreprise.auditLogs,
+              ctx.creerAudit(existe ? 'modification' : 'création', 'Client', client.id, client.name)
+            ),
+          };
+        }),
+        () =>
+          ctx.lireEtat().afficherNotification({
+            title: traduire('notifications.clientEnregistre', { nom: client.name }),
+            variant: 'succes',
+          })
+      ),
 
-    enregistrerProduit: (produit) => {
-      ctx.modifierEntrepriseActive((entreprise) => {
-        const existe = entreprise.products.some((x) => x.id === produit.id);
-        return {
-          ...entreprise,
-          products: existe
-            ? entreprise.products.map((x) => (x.id === produit.id ? produit : x))
-            : [produit, ...entreprise.products],
-          auditLogs: ajouterJournalAuditScelle(
-            entreprise.auditLogs,
-            ctx.creerAudit(
-              existe ? 'modification' : 'création',
-              'Produit/Service',
-              produit.id,
-              produit.name
-            )
-          ),
-        };
-      });
-      ctx.lireEtat().afficherNotification({
-        title: traduire('notifications.produitEnregistre', { nom: produit.name }),
-        variant: 'succes',
-      });
-    },
+    enregistrerProduit: (produit) =>
+      notifierApresSauvegardeReussie(
+        ctx.modifierEntrepriseActive((entreprise) => {
+          const existe = entreprise.products.some((x) => x.id === produit.id);
+          return {
+            ...entreprise,
+            products: existe
+              ? entreprise.products.map((x) => (x.id === produit.id ? produit : x))
+              : [produit, ...entreprise.products],
+            auditLogs: ajouterJournalAuditScelle(
+              entreprise.auditLogs,
+              ctx.creerAudit(
+                existe ? 'modification' : 'création',
+                'Produit/Service',
+                produit.id,
+                produit.name
+              )
+            ),
+          };
+        }),
+        () =>
+          ctx.lireEtat().afficherNotification({
+            title: traduire('notifications.produitEnregistre', { nom: produit.name }),
+            variant: 'succes',
+          })
+      ),
 
-    enregistrerDocumentVente: (doc, validerEtComptabiliser) => {
+    enregistrerDocumentVente: async (doc, validerEtComptabiliser) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const client = entreprise.customers.find((cu) => cu.id === doc.customerId);
@@ -119,66 +134,46 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           sentAt: doc.status === 'envoyée' ? new Date().toISOString() : doc.sentAt,
         };
 
-        ctx.modifierEntrepriseActive((comp) => {
-          const existe = comp.salesDocuments.some((d) => d.id === docAEnregistrer.id);
-          let produitsMaj = comp.products;
-          const nouveauxMouvements = [...comp.inventoryMovements];
-
-          if (nouvelleEcriture && (!existe || !doc.journalEntryId)) {
-            produitsMaj = comp.products.map((prod) => {
-              const qteLigne = docAEnregistrer.lines
-                .filter((l) => l.productId === prod.id)
-                .reduce((s, l) => s + l.quantity, 0);
-              if (qteLigne > 0 && prod.trackInventory) {
-                const signe = docAEnregistrer.type === 'note_credit' ? 1 : -1;
-                nouveauxMouvements.unshift({
-                  id: identifiantSuivantMoteur('im'),
-                  date: docAEnregistrer.date,
-                  productId: prod.id,
-                  type: signe > 0 ? 'entrée' : 'sortie',
-                  qty: qteLigne,
-                  unitCostCents: prod.purchaseCostCents,
-                  totalCostCents: Math.round(prod.purchaseCostCents * qteLigne),
-                  reference: docAEnregistrer.number,
-                  reason:
-                    docAEnregistrer.type === 'note_credit'
-                      ? 'Retour client (note de crédit)'
-                      : 'Facturation client',
-                  journalEntryId: nouvelleEcriture.id,
-                });
-                return { ...prod, stockQty: prod.stockQty + signe * qteLigne };
-              }
-              return prod;
-            });
-          }
-
-          return {
-            ...comp,
-            salesDocuments: existe
-              ? comp.salesDocuments.map((d) => (d.id === docAEnregistrer.id ? docAEnregistrer : d))
-              : [docAEnregistrer, ...comp.salesDocuments],
-            journalEntries: nouvelleEcriture
-              ? ajouterEcritureScellee(comp.journalEntries, nouvelleEcriture)
-              : comp.journalEntries,
-            products: produitsMaj,
-            inventoryMovements: nouveauxMouvements,
-            settings: {
-              ...comp.settings,
-              onboardingSteps: { ...comp.settings.onboardingSteps, firstInvoice: true },
-            },
-            auditLogs: ajouterJournalAuditScelle(
-              comp.auditLogs,
-              ctx.creerAudit(
-                existe ? 'modification' : 'création',
-                'Document de vente',
-                docAEnregistrer.id,
-                docAEnregistrer.number,
-                `Statut : ${docAEnregistrer.status}`
-              )
-            ),
-          };
-        }, true);
-
+        const resultatServeur = await clientApi.creerDocumentVenteServeur({
+          id: docAEnregistrer.id,
+          type: docAEnregistrer.type,
+          number: docAEnregistrer.number,
+          customerId: docAEnregistrer.customerId,
+          date: docAEnregistrer.date,
+          dueDate: docAEnregistrer.dueDate,
+          currency: docAEnregistrer.currency,
+          exchangeRate: docAEnregistrer.exchangeRate,
+          shippingCents: docAEnregistrer.shippingCents,
+          depositAppliedCents: docAEnregistrer.depositAppliedCents,
+          subtotalCents: docAEnregistrer.subtotalCents,
+          discountTotalCents: docAEnregistrer.discountTotalCents,
+          taxTotalCents: docAEnregistrer.taxTotalCents,
+          withholdingCents: docAEnregistrer.withholdingCents,
+          totalCents: docAEnregistrer.totalCents,
+          paidCents: docAEnregistrer.paidCents,
+          status: docAEnregistrer.status,
+          notes: docAEnregistrer.notes || '',
+          lines: docAEnregistrer.lines.map((line) => ({
+            productId: line.productId,
+            description: line.description,
+            quantity: line.quantity,
+            unitPriceCents: line.unitPriceCents,
+            discountPercent: line.discountPercent,
+            taxRateId: line.taxRateId,
+            accountId: line.accountId,
+            costCenterId: line.costCenterId,
+            locationId: line.locationId,
+            projectId: line.projectId,
+            billableCustomerId: line.billableCustomerId,
+            subtotalCents: line.subtotalCents,
+            taxCents: line.taxCents,
+            totalCents: line.totalCents,
+          })),
+        });
+        if (!resultatServeur.ok) {
+          return { ok: false, error: resultatServeur.error };
+        }
+        await etat.initialiserDepuisApi();
         const notifDict = obtenirDictionnaire().notifications;
         ctx.lireEtat().afficherNotification({
           title: traduire('notifications.docEnregistre', { num: docAEnregistrer.number }),
@@ -201,14 +196,14 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       }
     },
 
-    mettreAJourStatutDocumentVente: (docId, statut) => {
+    mettreAJourStatutDocumentVente: async (docId, statut) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const cible = entreprise.salesDocuments.find((d) => d.id === docId);
       if (!cible) return;
 
       if (cible.status === 'brouillon' && statut !== 'brouillon' && statut !== 'annulée' && !cible.journalEntryId) {
-        etat.enregistrerDocumentVente({ ...cible, status: statut }, true);
+        await etat.enregistrerDocumentVente({ ...cible, status: statut }, true);
         return;
       }
 
@@ -224,7 +219,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
               createdBy: etat.currentUserName,
               periods: entreprise.fiscalPeriods,
             });
-            ctx.modifierEntrepriseActive((comp) => {
+            const sauvegarde = await ctx.modifierEntrepriseActive((comp) => {
               const nouveauxMouvements = [...comp.inventoryMovements];
               const produitsMaj = comp.products.map((prod) => {
                 const qteLigne = cible.lines
@@ -265,6 +260,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
                 ),
               };
             }, true);
+            if (!sauvegarde.ok) return;
             ctx.lireEtat().afficherNotification({
               title: traduire('notifications.docAnnuleExtourne', { num: cible.number }),
               variant: 'info',
@@ -283,7 +279,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         }
       }
 
-      ctx.modifierEntrepriseActive((comp) => ({
+      await ctx.modifierEntrepriseActive((comp) => ({
         ...comp,
         salesDocuments: comp.salesDocuments.map((d) =>
           d.id === docId
@@ -316,7 +312,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       });
     },
 
-    convertirDevisEnFacture: (devisId) => {
+    convertirDevisEnFacture: async (devisId) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const devis = entreprise.salesDocuments.find(
@@ -342,10 +338,10 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         createdAt: new Date().toISOString(),
       };
 
-      const res = etat.enregistrerDocumentVente(nouvelleFacture, true);
+      const res = await etat.enregistrerDocumentVente(nouvelleFacture, true);
       if (!res.ok) return null;
 
-      ctx.modifierEntrepriseActive((comp) => ({
+      await ctx.modifierEntrepriseActive((comp) => ({
         ...comp,
         salesDocuments: comp.salesDocuments.map((d) =>
           d.id === devisId ? { ...d, status: 'converti' } : d
@@ -514,7 +510,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       }
     },
 
-    enregistrerRecuVenteImmediat: (doc, compteBancaireId, methode) => {
+    enregistrerRecuVenteImmediat: async (doc, compteBancaireId, methode) => {
       const etat = ctx.lireEtat();
       const docRecu: DocumentVente = {
         ...doc,
@@ -522,7 +518,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         paidCents: 0,
         status: 'envoyée',
       };
-      const resVente = etat.enregistrerDocumentVente(docRecu, true);
+      const resVente = await etat.enregistrerDocumentVente(docRecu, true);
       if (!resVente.ok) return resVente;
 
       const netAPayer = Math.max(0, docRecu.totalCents - (docRecu.withholdingCents || 0));
@@ -668,7 +664,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       }
     },
 
-    comptabiliserLotFacturesVente: (lignes) => {
+    comptabiliserLotFacturesVente: async (lignes) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const valides = lignes.filter((r) => r.customerId && r.amountCents > 0);
@@ -722,7 +718,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           shareToken: `pub_${Date.now().toString(36)}_${creees}`,
           createdAt: new Date().toISOString(),
         };
-        const res = etat.enregistrerDocumentVente(doc, true);
+        const res = await etat.enregistrerDocumentVente(doc, true);
         if (!res.ok) return { ok: false, created: creees, error: res.error };
         creees += 1;
       }
@@ -895,7 +891,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       });
     },
 
-    convertirOpportuniteEnDevis: (opportuniteId) => {
+    convertirOpportuniteEnDevis: async (opportuniteId) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const opp = (entreprise.crmOpportunities || []).find((o) => o.id === opportuniteId);
@@ -945,10 +941,10 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         createdAt: new Date().toISOString(),
       };
 
-      const res = etat.enregistrerDocumentVente(devis, false);
+      const res = await etat.enregistrerDocumentVente(devis, false);
       if (!res.ok) return null;
 
-      ctx.modifierEntrepriseActive((comp) => ({
+      await ctx.modifierEntrepriseActive((comp) => ({
         ...comp,
         crmOpportunities: (comp.crmOpportunities || []).map((o) =>
           o.id === opp.id

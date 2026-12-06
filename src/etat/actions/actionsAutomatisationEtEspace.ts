@@ -547,7 +547,7 @@ export function creerActionsAutomatisationEtEspace(
       }));
     },
 
-    executerModeleRecurrentMaintenant: (id, dateExecution) => {
+    executerModeleRecurrentMaintenant: async (id, dateExecution) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const acces = verifierAccesFonctionnalite(entreprise, etat.workspace.plans, 'automation');
@@ -594,7 +594,7 @@ export function creerActionsAutomatisationEtEspace(
           shareToken: `pub_${Date.now().toString(36)}`,
           createdAt: new Date().toISOString(),
         };
-        const res = etat.enregistrerDocumentVente(doc, true);
+        const res = await etat.enregistrerDocumentVente(doc, true);
         if (!res.ok) return res;
       } else if (tpl.docCategory === 'depense' || tpl.docCategory === 'facture_fournisseur') {
         const estDepense = tpl.docCategory === 'depense';
@@ -650,7 +650,7 @@ export function creerActionsAutomatisationEtEspace(
       }
 
       const prochaineDate = avancerDateRecurrente(dateAUtiliser, tpl.frequency);
-      ctx.modifierEntrepriseActive((comp) => ({
+      await ctx.modifierEntrepriseActive((comp) => ({
         ...comp,
         recurringTemplates: (comp.recurringTemplates || []).map((r) =>
           r.id === id
@@ -667,7 +667,7 @@ export function creerActionsAutomatisationEtEspace(
       return { ok: true };
     },
 
-    executerTousModelesRecurrentsEchus: (dateReference = '2026-11-22') => {
+    executerTousModelesRecurrentsEchus: async (dateReference = '2026-11-22') => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const echus = (entreprise.recurringTemplates || []).filter(
@@ -675,7 +675,7 @@ export function creerActionsAutomatisationEtEspace(
       );
       let compteurGenerees = 0;
       for (const tpl of echus) {
-        const res = etat.executerModeleRecurrentMaintenant(tpl.id, tpl.nextRunDate);
+        const res = await etat.executerModeleRecurrentMaintenant(tpl.id, tpl.nextRunDate);
         if (res.ok) compteurGenerees += 1;
       }
       if (compteurGenerees > 0) {

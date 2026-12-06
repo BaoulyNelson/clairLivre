@@ -120,12 +120,14 @@ class EcritureComptable(ModeleEntreprise):
         index_suivant = (dernier.chain_index + 1) if dernier else 0
         prev_hash = dernier.hash if dernier and dernier.hash else "GENESIS"
 
-        ecriture = cls.objects.create(
+        ecriture = cls(
             entreprise=entreprise,
             chain_index=index_suivant,
             previous_hash=prev_hash,
             **kwargs,
         )
+        ecriture._creation_via_service = True
+        ecriture.save(force_insert=True)
         for ligne in lignes_actives:
             LigneEcriture.objects.create(ecriture=ecriture, **ligne)
 
@@ -153,6 +155,10 @@ class EcritureComptable(ModeleEntreprise):
         return ecriture
 
     def save(self, *args, **kwargs):
+        if self._state.adding and not getattr(self, "_creation_via_service", False):
+            raise ValidationError(
+                "Une écriture comptable doit être créée par le service de comptabilisation afin de vérifier son équilibre."
+            )
         if not self._state.adding:
             update_fields = set(kwargs.get("update_fields") or [])
             actuelle = EcritureComptable.objects.filter(pk=self.pk).values("hash", "status").first()
@@ -195,6 +201,21 @@ class LigneEcriture(models.Model):
     location_id = models.CharField(max_length=64, blank=True, default="")
     project_id = models.CharField(max_length=64, blank=True, default="")
     tax_rate_id = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(debit_cents__gte=0)
+                    & models.Q(credit_cents__gte=0)
+                    & ~(
+                        models.Q(debit_cents__gt=0)
+                        & models.Q(credit_cents__gt=0)
+                    )
+                ),
+                name="compta_ligne_un_sens_montant",
+            )
+        ]
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
@@ -273,3 +294,6 @@ class VueRapportEnregistree(ModeleEntreprise):
     location_id = models.CharField(max_length=64, blank=True, default="")
     compare_prior = models.BooleanField(default=False)
     show_percent_of_revenue = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["name", "id"]

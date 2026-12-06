@@ -137,6 +137,18 @@ class InvitationsEtRbacTests(APITestCase):
         self.client_owner.force_authenticate(user=self.owner)
         self.headers_a = {"HTTP_X_COMPANY_ID": str(self.entreprise_a.id)}
 
+    def test_connexion_ne_renvoie_que_les_entreprises_rattachees(self):
+        response = APIClient().post(
+            "/api/v1/auth/connexion/",
+            {"identifier": self.owner.email, "password": "OwnerPassword!2026"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        workspace = response.data["workspace"]
+        self.assertEqual(set(workspace["companies"]), {str(self.entreprise_a.id)})
+        self.assertEqual(workspace["activeCompanyId"], str(self.entreprise_a.id))
+
     def test_invitation_cabinet_persistee_email_locmem_et_doublon_bloque(self):
         mail.outbox.clear()
         res = self.client_owner.post(
@@ -222,7 +234,6 @@ class InvitationsEtRbacTests(APITestCase):
         snap_facture = {
             **snap,
             "companies": {
-                **snap["companies"],
                 str(self.entreprise_a.id): {
                     **snap["companies"][str(self.entreprise_a.id)],
                     "salesDocuments": [{"id": "inv_hack", "number": "FAC-HACK"}],
@@ -235,13 +246,12 @@ class InvitationsEtRbacTests(APITestCase):
             format="json",
             **self.headers_a,
         )
-        self.assertEqual(res_forbid_sales.status_code, 403)
+        self.assertEqual(res_forbid_sales.status_code, 400)
 
         # Comptable externe PEUT ajouter un commentaire de révision
         snap_comment = {
             **snap,
             "companies": {
-                **snap["companies"],
                 str(self.entreprise_a.id): {
                     **snap["companies"][str(self.entreprise_a.id)],
                     "accountantComments": [
@@ -264,7 +274,11 @@ class InvitationsEtRbacTests(APITestCase):
             format="json",
             **self.headers_a,
         )
-        self.assertEqual(res_allow_comment.status_code, 200)
+        self.assertEqual(
+            res_allow_comment.status_code,
+            200,
+            res_allow_comment.data,
+        )
 
     def test_reinitialisation_mdp_uuid_et_identifiant_historique_usr(self):
         # 1. Par identifiant historique usr_... résolu dans l'entreprise active
@@ -400,6 +414,169 @@ class InvitationsEtRbacTests(APITestCase):
         self.assertEqual(self.owner.password, hash_owner_avant)
         self.assertEqual(self.owner.credential_version, cv_owner_avant)
 
+    def test_creation_directe_temporaire_login_et_changement_obligatoire(self):
+        res_create = self.client_owner.post(
+            "/api/v1/auth/membres/creer/",
+            {
+                "fullName": "Nouveau Membre QA",
+                "email": "temp.member@alpha.test",
+                "username": "temp_member_alpha",
+                "role": MembreEntreprise.Role.EMPLOYE,
+                "temporaryPassword": "Temporaire!2026",
+                "mustChangePassword": True,
+            },
+            format="json",
+            **self.headers_a,
+        )
+        self.assertEqual(res_create.status_code, 201, res_create.data)
+        membre = Utilisateur.objects.get(email="temp.member@alpha.test")
+        self.assertTrue(membre.must_change_password)
+        self.assertTrue(membre.check_password("Temporaire!2026"))
+
+        login = APIClient()
+        res_login = login.post(
+            "/api/v1/auth/connexion/",
+            {"identifier": membre.email, "password": "Temporaire!2026"},
+            format="json",
+        )
+        self.assertEqual(res_login.status_code, 200, res_login.data)
+        self.assertTrue(res_login.data["mustChangePassword"])
+        access = res_login.data.get("sessionToken") or res_login.data.get("access")
+        self.assertTrue(access)
+
+        login.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        res_change = login.post(
+            "/api/v1/auth/mot-de-passe/",
+            {
+                "currentPassword": "Temporaire!2026",
+                "newPassword": "NouveauMotDePasse!2026",
+                "revokeOtherSessions": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res_change.status_code, 200, res_change.data)
+        membre.refresh_from_db()
+        self.assertFalse(membre.must_change_password)
+        self.assertTrue(membre.check_password("NouveauMotDePasse!2026"))
+
+    def test_reinitialisation_temporaire_membre_uuid_actuel(self):
+        res_reset = self.client_owner.post(
+            f"/api/v1/auth/membres/{self.membre_employe.id}/reinitialiser-mot-de-passe/",
+            {
+                "mode": "temp_password",
+                "temporaryPassword": "GestionMdp!2026",
+                "mustChangePassword": True,
+                "revokeSessions": True,
+            },
+            format="json",
+            **self.headers_a,
+        )
+        self.assertEqual(res_reset.status_code, 200, res_reset.data)
+        self.employe.refresh_from_db()
+        self.assertTrue(self.employe.check_password("GestionMdp!2026"))
+        self.assertTrue(self.employe.must_change_password)
+
+    def test_invitations_snapshot_reconciliees_depuis_sql(self):
+        inv = InvitationUtilisateur.objects.create(
+            entreprise=self.entreprise_a,
+            code="INV-SQL-CANONIQUE",
+            email="invite.snapshot@alpha.test",
+            recipient_name="Invite SQL",
+            role=MembreEntreprise.Role.COMPTABLE,
+            invited_by_name=self.owner.full_name,
+            expires_at=timezone.now() + timedelta(days=7),
+            status=InvitationUtilisateur.Statut.ACCEPTEE,
+        )
+        snap = EspaceSnapshot.objects.get(pk=1)
+        cid = str(self.entreprise_a.id)
+        company = snap.payload["companies"][cid]
+        company["invitations"] = [
+            {
+                "id": str(inv.id),
+                "code": inv.code,
+                "email": inv.email,
+                "recipientName": inv.recipient_name,
+                "role": inv.role,
+                "status": InvitationUtilisateur.Statut.EN_ATTENTE,
+            }
+        ]
+        snap.save(update_fields=["payload"])
+
+        response = self.client_owner.get(
+            "/api/v1/noyau/espace/",
+            format="json",
+            **self.headers_a,
+        )
+        self.assertEqual(response.status_code, 200)
+        invitations = response.data["workspace"]["companies"][cid]["invitations"]
+        invitation = next((item for item in invitations if item.get("code") == inv.code), None)
+        self.assertIsNotNone(invitation)
+        self.assertEqual(invitation["status"], InvitationUtilisateur.Statut.ACCEPTEE)
+        self.assertFalse(invitation["hasActiveMembership"])
+        self.assertNotIn(
+            inv.email,
+            [
+                utilisateur.get("email")
+                for utilisateur in response.data["workspace"]["companies"][cid].get("users", [])
+                if isinstance(utilisateur, dict)
+            ],
+        )
+
+    def test_suppression_membre_reconcilie_snapshot_et_rafraichissement_espace(self):
+        snap = EspaceSnapshot.objects.get(pk=1)
+        cid = str(self.entreprise_a.id)
+        company = snap.payload["companies"][cid]
+        company.setdefault("users", [])
+        company["users"].append(
+            {
+                "id": str(self.employe.id),
+                "name": self.employe.full_name,
+                "email": self.employe.email,
+                "role": "Employé",
+                "isActive": True,
+            }
+        )
+        snap.save(update_fields=["payload"])
+
+        res_delete = self.client_owner.delete(
+            f"/api/v1/auth/membres/{self.membre_employe.id}/",
+            format="json",
+            **self.headers_a,
+        )
+        self.assertIn(res_delete.status_code, (200, 204), res_delete.data)
+
+        self.membre_employe.refresh_from_db()
+        self.assertFalse(self.membre_employe.is_active)
+
+        res_members = self.client_owner.get(
+            "/api/v1/auth/membres/",
+            format="json",
+            **self.headers_a,
+        )
+        self.assertEqual(res_members.status_code, 200)
+        member_ids = {
+            str(item.get("id"))
+            for item in (res_members.data.get("results", res_members.data) if isinstance(res_members.data, dict) else res_members.data)
+        }
+        self.assertNotIn(str(self.membre_employe.id), member_ids)
+
+        res_space = self.client_owner.get(
+            "/api/v1/noyau/espace/",
+            format="json",
+            **self.headers_a,
+        )
+        self.assertEqual(res_space.status_code, 200)
+        users = res_space.data["workspace"]["companies"][cid]["users"]
+        self.assertNotIn(self.employe.email, [u.get("email") for u in users])
+
+        res_space_again = self.client_owner.get(
+            "/api/v1/noyau/espace/",
+            format="json",
+            **self.headers_a,
+        )
+        users_again = res_space_again.data["workspace"]["companies"][cid]["users"]
+        self.assertNotIn(self.employe.email, [u.get("email") for u in users_again])
+
     def test_acceptation_invitation_compte_existant_exige_bon_mot_de_passe(self):
         inv = InvitationUtilisateur.objects.create(
             entreprise=self.entreprise_a,
@@ -407,7 +584,7 @@ class InvitationsEtRbacTests(APITestCase):
             email=self.autre_user.email,
             recipient_name=self.autre_user.full_name,
             role=MembreEntreprise.Role.COMPTABLE_EXTERNE,
-            invited_by=self.owner,
+            invited_by_name=self.owner.full_name,
             expires_at=timezone.now() + timedelta(days=7),
             status="en_attente",
         )

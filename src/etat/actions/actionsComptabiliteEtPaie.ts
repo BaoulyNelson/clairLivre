@@ -27,6 +27,7 @@ import type {
   StatutDocumentVente,
 } from '../../types/comptabilite';
 import { verifierAccesFonctionnalite } from '../../services/serviceAbonnement';
+import { clientApi } from '../../services/clientApi';
 import { obtenirDictionnaire, traduire } from '../../traductions';
 import { dateDuJourDansFuseau, pourcentageDeCentimes } from '../../utilitaires/monnaie';
 import type { ContexteActionsMagasin, EtatMagasinApplication } from '../typesMagasin';
@@ -213,17 +214,25 @@ export function creerActionsComptabiliteEtPaie(
       }
     },
 
-    basculerVerrouillagePeriode: (periodeId) => {
+    basculerVerrouillagePeriode: async (periodeId) => {
       const etat = ctx.lireEtat();
+      const resultat = await clientApi.basculerVerrouillagePeriode(periodeId);
+      if (!resultat.ok) {
+        etat.afficherNotification({
+          title: resultat.error || 'Impossible de modifier le verrouillage de la période.',
+          variant: 'erreur',
+        });
+        return;
+      }
       ctx.modifierEntrepriseActive((c) => ({
         ...c,
         fiscalPeriods: c.fiscalPeriods.map((p) =>
           p.id === periodeId
             ? {
                 ...p,
-                isLocked: !p.isLocked,
-                lockedAt: !p.isLocked ? new Date().toISOString() : undefined,
-                lockedBy: !p.isLocked ? etat.currentUserName : undefined,
+                isLocked: resultat.isLocked ?? !p.isLocked,
+                lockedAt: (resultat.isLocked ?? !p.isLocked) ? new Date().toISOString() : undefined,
+                lockedBy: (resultat.isLocked ?? !p.isLocked) ? etat.currentUserName : undefined,
               }
             : p
         ),

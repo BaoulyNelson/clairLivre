@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from apps.banque.models import CompteBancaire
+from apps.comptabilite.models import CompteComptable
 from apps.noyau.models import Entreprise
 from apps.paie_projets.models import BulletinPaie, CyclePaie, DemandeConge, Employe, Projet, SaisieTemps, TacheProjet
 from apps.paie_projets.services_paie import calculer_montants_bulletin_paie
@@ -62,11 +63,27 @@ class PaieProjetsIntegriteAPITests(APITestCase):
         self.client_b = Client.objects.create(
             entreprise=self.ent_b, code="CLI-B1", name="Client Beta", currency="USD"
         )
+        self.compte_banque_a = CompteComptable.objects.create(
+            entreprise=self.ent_a, code="5120", name="Banque Alpha", type="actif", nature="actif"
+        )
+        self.compte_banque_b = CompteComptable.objects.create(
+            entreprise=self.ent_b, code="5120", name="Banque Beta", type="actif", nature="actif"
+        )
         self.banque_a = CompteBancaire.objects.create(
-            entreprise=self.ent_a, name="Banque Alpha", bank_name="Sogebank", account_number_masked="****1111", currency="HTG"
+            entreprise=self.ent_a,
+            name="Banque Alpha",
+            bank_name="Sogebank",
+            account_number_masked="****1111",
+            currency="HTG",
+            gl_account_id=self.compte_banque_a.id,
         )
         self.banque_b = CompteBancaire.objects.create(
-            entreprise=self.ent_b, name="Banque Beta", bank_name="Chase", account_number_masked="****2222", currency="USD"
+            entreprise=self.ent_b,
+            name="Banque Beta",
+            bank_name="Chase",
+            account_number_masked="****2222",
+            currency="USD",
+            gl_account_id=self.compte_banque_b.id,
         )
 
         self.projet_a = Projet.objects.create(

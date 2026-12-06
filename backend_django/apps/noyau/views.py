@@ -1,5 +1,11 @@
 """Vues API et ViewSet de base multi-entreprises pour le noyau ClairLivre."""
+from copy import deepcopy
+import datetime
+import decimal
+import json
+import uuid
 import logging
+from django.forms.models import model_to_dict
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db import DatabaseError, transaction
@@ -24,6 +30,8 @@ from .packs_pays import resoudre_geo_depuis_requete
 from .services_snapshot import (
     assurer_entreprises_utilisateur_dans_snapshot,
     calculer_octets_snapshot,
+    construire_invitations_snapshot_depuis_sql,
+    construire_utilisateur_snapshot,
     enregistrer_entreprise_dans_snapshot,
     synchroniser_langue_utilisateur_depuis_snapshot,
 )
@@ -71,69 +79,19 @@ from .serializers import (
 
 
 def _resoudre_acces_entreprise_snapshot(user, cid: str, comp_val: dict | None, appartenances: list):
-    """Vérifie si l'utilisateur appartient activement à l'entreprise (SQL ou snapshot) et retourne (autorise, role, entreprise_sql)."""
-    email_u = (getattr(user, "email", "") or "").strip().lower()
-    uid_str = str(getattr(user, "id", ""))
-    comp_nom = str(((comp_val or {}).get("settings") or {}).get("name") or "").strip().lower()
-
+    """Resolve tenant access only from an active SQL membership."""
     for m in appartenances:
-        if str(m.entreprise_id) == cid or (comp_nom and (m.entreprise.name or "").strip().lower() == comp_nom):
+        if str(m.entreprise_id) == cid:
             return True, m.role, m.entreprise
-
-    if isinstance(comp_val, dict):
-        for u in comp_val.get("users") or []:
-            if not isinstance(u, dict) or not u.get("isActive", True):
-                continue
-            if str(u.get("id") or "") == uid_str or (
-                email_u and str(u.get("email") or "").strip().lower() == email_u
-            ):
-                ent_sql = None
-                if comp_nom:
-                    ent_sql = Entreprise.objects.filter(name__iexact=comp_nom).first()
-                return True, str(u.get("role") or "Employé"), ent_sql
 
     return False, None, None
 
 
 def _construire_roles_snapshot_serveur(user, companies: dict, anciennes_entreprises: dict) -> dict[str, str]:
-    """Résout les rôles utilisateur par entreprise uniquement depuis SQL ou l'ancien snapshot serveur."""
-    roles: dict[str, str] = {}
-    if getattr(user, "is_superuser", False):
-        return {str(cid): "Propriétaire" for cid in companies}
-
-    appartenances = list(
-        user.appartenances.select_related("entreprise").filter(is_active=True)
-    )
-    email_u = (getattr(user, "email", "") or "").strip().lower()
-    uid_str = str(getattr(user, "id", ""))
-
-    for cid in companies:
-        cid_str = str(cid)
-        ancien_comp = (
-            anciennes_entreprises.get(cid)
-            if isinstance(anciennes_entreprises.get(cid), dict)
-            else None
-        )
-        ancien_nom = str(((ancien_comp or {}).get("settings") or {}).get("name") or "").strip().lower()
-        role_trouve = None
-        for m in appartenances:
-            if str(m.entreprise_id) == cid_str or (
-                ancien_nom and (m.entreprise.name or "").strip().lower() == ancien_nom
-            ):
-                role_trouve = m.role
-                break
-        if role_trouve is None and isinstance(ancien_comp, dict):
-            for u in ancien_comp.get("users") or []:
-                if not isinstance(u, dict) or not u.get("isActive", True):
-                    continue
-                if str(u.get("id") or "") == uid_str or (
-                    email_u and str(u.get("email") or "").strip().lower() == email_u
-                ):
-                    role_trouve = str(u.get("role") or "Employé")
-                    break
-        if role_trouve:
-            roles[cid_str] = role_trouve
-    return roles
+    """Resolve roles exclusively from active SQL memberships."""
+    appartenances = user.appartenances.filter(is_active=True).values_list("entreprise_id", "role")
+    roles = {str(entreprise_id): role for entreprise_id, role in appartenances}
+    return {str(cid): roles[str(cid)] for cid in companies if str(cid) in roles}
 
 
 _CLES_INTERDITES_COMPTABLE_EXTERNE = (
@@ -169,6 +127,26 @@ _CHAMPS_PROFIL_PERSO_AUTORISES = {
     "phone",
     "phoneE164",
     "username",
+}
+
+_CLES_FINANCIERES_SNAPSHOT_VERROUILLEES = {
+    "accounts",
+    "journalEntries",
+    "salesDocuments",
+    "purchaseDocuments",
+    "customerPayments",
+    "vendorPayments",
+    "bankAccounts",
+    "bankTransactions",
+    "bankRules",
+    "bankReconciliations",
+    "checks",
+    "inventoryMovements",
+    "taxDeclarations",
+    "taxRates",
+    "payRuns",
+    "leaveRequests",
+    "projects",
 }
 
 
@@ -210,14 +188,27 @@ def _verifier_rbac_snapshot_put(
     roles_par_entreprise: dict[str, str],
 ) -> str | None:
     """Bloque côté serveur toute mutation hors rôle (notamment Comptable externe et Lecture seule)."""
-    if getattr(user, "is_superuser", False):
-        return None
     for cid, comp_new in nouvelles_entreprises.items():
         if not isinstance(comp_new, dict):
             continue
         comp_old = anciennes_entreprises.get(cid)
         if not isinstance(comp_old, dict):
             continue
+        anciennes_periodes = {
+            str(p.get("id")): p
+            for p in (comp_old.get("fiscalPeriods") or [])
+            if isinstance(p, dict) and p.get("id")
+        }
+        for periode in comp_new.get("fiscalPeriods") or []:
+            if not isinstance(periode, dict) or not periode.get("id"):
+                continue
+            ancienne_periode = anciennes_periodes.get(str(periode["id"]))
+            if (
+                ancienne_periode
+                and ancienne_periode.get("isLocked") is True
+                and periode.get("isLocked") is False
+            ):
+                return "Accès refusé : utilisez l'action dédiée pour déverrouiller une période fiscale."
         role = roles_par_entreprise.get(str(cid))
         if not role:
             if comp_new != comp_old:
@@ -225,6 +216,11 @@ def _verifier_rbac_snapshot_put(
             continue
         if role in ROLES_ADMINISTRATION:
             continue
+        if (
+            comp_new.get("fiscalPeriods") != comp_old.get("fiscalPeriods")
+            and role not in ROLES_COMPTABILITE_ET_EXTERNE
+        ):
+            return "Accès refusé : seuls les rôles comptables peuvent gérer les périodes fiscales."
         if _mutation_utilisateurs_non_admin_detectee(
             user, comp_old.get("users") or [], comp_new.get("users") or []
         ):
@@ -365,7 +361,64 @@ class BaseEntrepriseViewSet(viewsets.ModelViewSet):
         return super().get_queryset().filter(entreprise=self.request.membre_entreprise.entreprise)
 
     def perform_create(self, serializer):
-        serializer.save(entreprise=self.request.membre_entreprise.entreprise)
+        instance = serializer.save(entreprise=self.request.membre_entreprise.entreprise)
+        self._journaliser_piece("création", instance)
+
+    def perform_update(self, serializer):
+        avant = self._valeurs_json_sures(model_to_dict(self.get_object()))
+        instance = serializer.save()
+        self._journaliser_piece("modification", instance, before_values=avant)
+
+    def perform_destroy(self, instance):
+        avant = self._valeurs_json_sures(model_to_dict(instance))
+        instance.delete()
+        self._journaliser_piece("suppression", instance, before_values=avant)
+
+    @staticmethod
+    def _valeurs_json_sures(valeurs):
+        def convert(value):
+            if isinstance(value, (uuid.UUID, datetime.date, datetime.datetime, decimal.Decimal)):
+                return str(value)
+            if isinstance(value, (list, tuple, set)):
+                return [convert(item) for item in value]
+            if isinstance(value, dict):
+                return {str(key): convert(item) for key, item in value.items()}
+            return value
+        return convert(valeurs)
+
+    def _journaliser_piece(self, action_audit, instance, before_values=None):
+        request = getattr(self, "request", None)
+        if not request:
+            return
+        try:
+            apres = self._valeurs_json_sures(model_to_dict(instance))
+        except Exception:
+            apres = {}
+        entreprise = getattr(request, "membre_entreprise", None)
+        if not entreprise:
+            return
+        ip = extraire_ip_cliente(request)
+        JournalAudit.enregistrer_scelle(
+            entreprise=entreprise.entreprise,
+            user_id=str(request.user.id),
+            user_name=request.user.full_name or request.user.email,
+            user_role=entreprise.role,
+            action=action_audit,
+            entity_type=instance.__class__.__name__,
+            entity_id=str(getattr(instance, "id", "") or ""),
+            entity_label=str(
+                getattr(instance, "name", "")
+                or getattr(instance, "number", "")
+                or getattr(instance, "code", "")
+                or instance.__class__.__name__
+            ),
+            before_summary="Avant modification/suppression",
+            after_summary="Après modification/suppression",
+            before_values_json=before_values or {},
+            after_values_json=apres if action_audit != "suppression" else {},
+            ip_address=ip,
+            user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+        )
 
 
 class PlateformeConfigView(APIView):
@@ -422,7 +475,7 @@ class PlateformeConfigView(APIView):
 
 
 class EspaceSnapshotView(APIView):
-    """Lit ou met à jour l'instantané consolidé de l'espace de travail persisté en base MySQL."""
+    """Reads and updates the shared snapshot through the caller's active tenant memberships."""
 
     def get_permissions(self):
         if self.request.method in permissions.SAFE_METHODS:
@@ -442,13 +495,16 @@ class EspaceSnapshotView(APIView):
                     "sessionRevoked": bool(getattr(request, "_cl_jwt_cookie_revoked", False)),
                     "platform": plateforme_data,
                     "workspace": None,
-                }
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
             )
         snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
         appartenances = list(
-            request.user.appartenances.select_related("entreprise").filter(is_active=True)
+            request.user.appartenances.select_related("entreprise")
+            .filter(is_active=True)
+            .order_by("entreprise__name", "entreprise_id")
         )
-        nb_dossiers = len(appartenances)
+        entreprises_autorisees = {str(m.entreprise_id): m for m in appartenances}
 
         requested_company_id = (
             request.headers.get("X-Company-Id")
@@ -457,77 +513,44 @@ class EspaceSnapshotView(APIView):
             or ""
         ).strip()
 
-        payload_assure = assurer_entreprises_utilisateur_dans_snapshot(request.user, appartenances)
-        payload_retour = (
-            dict(payload_assure)
-            if (isinstance(payload_assure, dict) and payload_assure.get("companies"))
-            else (
-                dict(snap.payload)
-                if (isinstance(snap.payload, dict) and snap.payload.get("companies"))
-                else None
+        if requested_company_id and requested_company_id not in entreprises_autorisees:
+            return Response(
+                {"detail": "Entreprise introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
             )
-        )
+
+        payload_assure = assurer_entreprises_utilisateur_dans_snapshot(request.user, appartenances)
+        source = payload_assure if isinstance(payload_assure, dict) else {}
+        companies_source = source.get("companies") if isinstance(source.get("companies"), dict) else {}
+        companies_autorisees = {
+            cid: companies_source[cid]
+            for cid in entreprises_autorisees
+            if isinstance(companies_source.get(cid), dict)
+        }
+        payload_retour = deepcopy(source) if companies_autorisees else None
+        if payload_retour is not None:
+            payload_retour["companies"] = companies_autorisees
+
         role_courant = "Superutilisateur plateforme" if request.user.is_superuser else "Employé"
 
-        if payload_retour and isinstance(payload_retour.get("companies"), dict):
-            companies = payload_retour["companies"]
-            candidats: list[str] = []
-            if requested_company_id and requested_company_id in companies:
-                candidats.append(requested_company_id)
-            if request.user.last_active_company_id:
-                last_id = str(request.user.last_active_company_id)
-                if last_id in companies and last_id not in candidats:
-                    candidats.append(last_id)
-                last_nom = (request.user.last_active_company.name or "").strip().lower()
-                for cid, cval in companies.items():
-                    if isinstance(cval, dict) and str((cval.get("settings") or {}).get("name") or "").strip().lower() == last_nom:
-                        if cid not in candidats:
-                            candidats.append(cid)
-            snap_active = str(payload_retour.get("activeCompanyId") or "")
-            if snap_active in companies and snap_active not in candidats:
-                candidats.append(snap_active)
-            for cid in companies:
-                if cid not in candidats:
-                    candidats.append(cid)
+        company_ids = set(entreprises_autorisees)
+        if requested_company_id:
+            active_company_id = requested_company_id
+        elif str(request.user.last_active_company_id or "") in company_ids:
+            active_company_id = str(request.user.last_active_company_id)
+        elif str(source.get("activeCompanyId") or "") in company_ids:
+            active_company_id = str(source["activeCompanyId"])
+        else:
+            active_company_id = next(iter(entreprises_autorisees), "")
 
-            resolved_cid = None
-            resolved_role = None
-            resolved_ent = None
-            for cid in candidats:
-                autorise, role_trouve, ent_sql = _resoudre_acces_entreprise_snapshot(
-                    request.user, cid, companies.get(cid), appartenances
-                )
-                if autorise:
-                    resolved_cid = cid
-                    resolved_role = role_trouve
-                    resolved_ent = ent_sql
-                    break
-
-            if resolved_cid:
-                payload_retour["activeCompanyId"] = resolved_cid
-                if resolved_role:
-                    role_courant = resolved_role
-                if resolved_ent and request.user.last_active_company_id != resolved_ent.id:
-                    request.user.last_active_company = resolved_ent
-                    request.user.save(update_fields=["last_active_company"])
-        elif appartenances:
-            membre_cible = None
-            if requested_company_id:
-                membre_cible = next(
-                    (m for m in appartenances if str(m.entreprise_id) == requested_company_id),
-                    None,
-                )
-            if membre_cible is None and request.user.last_active_company_id:
-                membre_cible = next(
-                    (m for m in appartenances if m.entreprise_id == request.user.last_active_company_id),
-                    None,
-                )
-            if membre_cible is None:
-                membre_cible = appartenances[0]
-            role_courant = membre_cible.role
-            if request.user.last_active_company_id != membre_cible.entreprise_id:
-                request.user.last_active_company = membre_cible.entreprise
+        membre_actif = entreprises_autorisees.get(active_company_id)
+        if membre_actif:
+            role_courant = membre_actif.role
+            if request.user.last_active_company_id != membre_actif.entreprise_id:
+                request.user.last_active_company = membre_actif.entreprise
                 request.user.save(update_fields=["last_active_company"])
+        if payload_retour is not None:
+            payload_retour["activeCompanyId"] = active_company_id or None
 
         pending_invitations = collecter_invitations_en_attente_utilisateur(request.user.email)
         return Response(
@@ -538,7 +561,7 @@ class EspaceSnapshotView(APIView):
                 "currentUserRole": role_courant,
                 "isSuperuser": bool(request.user.is_superuser),
                 "isStaff": bool(request.user.is_staff),
-                "attachedCompaniesCount": nb_dossiers,
+                "attachedCompaniesCount": len(entreprises_autorisees),
                 "mustChangePassword": bool(getattr(request.user, "must_change_password", False)),
                 "passwordUpdatedAt": (
                     request.user.password_updated_at.isoformat()
@@ -554,14 +577,38 @@ class EspaceSnapshotView(APIView):
         )
 
     def put(self, request):
-        payload = request.data.get("workspace") if isinstance(request.data, dict) else None
-        if not isinstance(payload, dict) or not payload.get("companies"):
+        payload_brut = request.data.get("workspace") if isinstance(request.data, dict) else None
+        if not isinstance(payload_brut, dict) or not isinstance(payload_brut.get("companies"), dict):
             return Response(
                 {"detail": "Objet workspace invalide."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        payload = deepcopy(payload_brut)
+        companies_demandees = payload["companies"]
+        if not companies_demandees:
+            return Response(
+                {"detail": "Aucune entreprise à mettre à jour."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        appartenances = list(
+            request.user.appartenances.select_related("entreprise").filter(is_active=True)
+        )
+        entreprises_autorisees = {str(m.entreprise_id): m for m in appartenances}
+        if not set(map(str, companies_demandees)).issubset(entreprises_autorisees):
+            return Response(
+                {"detail": "Entreprise introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        assurer_entreprises_utilisateur_dans_snapshot(request.user, appartenances)
         snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
-        ancien_payload = snap.payload if isinstance(snap.payload, dict) else {}
+        ancien_payload = deepcopy(snap.payload) if isinstance(snap.payload, dict) else {}
+        anciennes_entreprises = (
+            ancien_payload.get("companies")
+            if isinstance(ancien_payload.get("companies"), dict)
+            else {}
+        )
 
         # Sécurité : les tarifs catalogue, la config globale plateforme (hors super-admin) et la facturation
         # ne sont jamais modifiables par un non super-administrateur via snapshot PUT
@@ -570,57 +617,119 @@ class EspaceSnapshotView(APIView):
         else:
             payload.pop("plans", None)
 
-        if not request.user.is_superuser:
-            if "platform" in ancien_payload:
-                payload["platform"] = ancien_payload["platform"]
-            else:
-                cfg, _ = PlateformeConfig.objects.get_or_create(id=1)
-                payload["platform"] = PlateformeConfigSerializer(cfg).data
+        if "platform" in ancien_payload:
+            payload["platform"] = ancien_payload["platform"]
+        else:
+            cfg, _ = PlateformeConfig.objects.get_or_create(id=1)
+            payload["platform"] = PlateformeConfigSerializer(cfg).data
 
-        anciennes_entreprises = (
-            ancien_payload.get("companies")
-            if isinstance(ancien_payload.get("companies"), dict)
-            else {}
-        )
-        if isinstance(payload.get("companies"), dict):
-            for cid, comp_val in list(payload["companies"].items()):
-                if not isinstance(comp_val, dict):
-                    continue
-                ancien_comp = (
-                    anciennes_entreprises.get(cid)
-                    if isinstance(anciennes_entreprises.get(cid), dict)
-                    else None
+        for cid, comp_val in list(companies_demandees.items()):
+            if not isinstance(comp_val, dict):
+                return Response(
+                    {"detail": "Données d'entreprise invalides."},
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
-                for cle_prot in ("subscription", "payments", "subscriptionHistory"):
-                    if ancien_comp is not None and cle_prot in ancien_comp:
-                        comp_val[cle_prot] = ancien_comp[cle_prot]
-                    else:
-                        comp_val.pop(cle_prot, None)
+            membre_courant = entreprises_autorisees.get(cid)
+            if membre_courant:
+                users_sql = [
+                    construire_utilisateur_snapshot(
+                        membre.utilisateur,
+                        role=membre.role,
+                        plan_tier=membre.plan_tier or "essai_30j",
+                        langue_defaut=membre.entreprise.language or "fr",
+                    )
+                    for membre in membre_courant.entreprise.membres.select_related("utilisateur")
+                    .filter(is_active=True)
+                    .order_by("joined_at", "id")
+                    if getattr(membre.utilisateur, "is_active", True)
+                ]
+                comp_val["users"] = users_sql
+                comp_val["invitations"] = construire_invitations_snapshot_depuis_sql(
+                    membre_courant.entreprise
+                )
+            ancien_comp = anciennes_entreprises.get(cid)
+            if membre_courant and isinstance(ancien_comp, dict):
+                ancien_comp["users"] = deepcopy(comp_val["users"])
+            if isinstance(ancien_comp, dict):
+                champs_tentes = [
+                    cle
+                    for cle in _CLES_FINANCIERES_SNAPSHOT_VERROUILLEES
+                    if cle in comp_val
+                    and comp_val.get(cle) != ancien_comp.get(cle)
+                ]
+                if champs_tentes:
+                    membre = entreprises_autorisees.get(cid)
+                    JournalAudit.enregistrer_scelle(
+                        entreprise=membre.entreprise if membre else Entreprise.objects.filter(id=cid).first(),
+                        user_id=str(request.user.id),
+                        user_name=request.user.full_name or request.user.email,
+                        user_role=membre.role if membre else "Anonyme",
+                        action=JournalAudit.Action.MODIFICATION,
+                        entity_type="Snapshot financier",
+                        entity_id=cid,
+                        entity_label="Tentative de contournement snapshot",
+                        before_summary="Valeurs SQL/snapshot précédentes",
+                        after_summary=f"Champs financiers injectés refusés: {', '.join(sorted(champs_tentes))}",
+                        before_values_json={"fields": sorted(champs_tentes)},
+                        after_values_json={},
+                        ip_address=extraire_ip_cliente(request),
+                        user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+                    )
+                    return Response(
+                        {
+                            "ok": False,
+                            "detail": "Les données financières ne peuvent pas être modifiées via le snapshot.",
+                            "fields": sorted(champs_tentes),
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            for cle_prot in ("subscription", "payments", "subscriptionHistory"):
+                if isinstance(ancien_comp, dict) and cle_prot in ancien_comp:
+                    comp_val[cle_prot] = ancien_comp[cle_prot]
+                else:
+                    comp_val.pop(cle_prot, None)
 
         roles_par_entreprise = _construire_roles_snapshot_serveur(
             request.user,
-            payload["companies"] if isinstance(payload.get("companies"), dict) else {},
+            companies_demandees,
             anciennes_entreprises,
         )
         err_rbac = _verifier_rbac_snapshot_put(
             request.user,
-            payload["companies"] if isinstance(payload.get("companies"), dict) else {},
+            companies_demandees,
             anciennes_entreprises,
             roles_par_entreprise,
         )
         if err_rbac:
             return Response({"ok": False, "detail": err_rbac, "error": err_rbac}, status=status.HTTP_403_FORBIDDEN)
-        valider_dates_snapshot(payload, ancien_payload, roles_par_entreprise)
+        valider_dates_snapshot(
+            payload,
+            ancien_payload,
+            roles_par_entreprise,
+            company_ids=companies_demandees,
+        )
 
-        snap.schema_version = int(payload.get("schemaVersion") or payload.get("version") or 3)
-        snap.payload = payload
+        payload_stocke = deepcopy(ancien_payload)
+        payload_stocke.update({key: value for key, value in payload.items() if key != "companies"})
+        entreprises_stockees = deepcopy(anciennes_entreprises)
+        entreprises_stockees.update(companies_demandees)
+        payload_stocke["companies"] = entreprises_stockees
+        active_company_id = str(payload.get("activeCompanyId") or "")
+        if active_company_id not in entreprises_autorisees:
+            active_company_id = str(request.user.last_active_company_id or "")
+        if active_company_id in entreprises_autorisees:
+            payload_stocke["activeCompanyId"] = active_company_id
+
+        snap.schema_version = int(payload_stocke.get("schemaVersion") or payload_stocke.get("version") or 3)
+        snap.payload = payload_stocke
         snap.save(update_fields=["schema_version", "payload", "updated_at"])
-        synchroniser_invitations_snapshot_vers_db(payload)
-        synchroniser_langue_utilisateur_depuis_snapshot(request.user, payload)
+        payload_portee = {**payload_stocke, "companies": companies_demandees}
+        synchroniser_invitations_snapshot_vers_db(payload_portee)
+        synchroniser_langue_utilisateur_depuis_snapshot(request.user, payload_portee)
         return Response(
             {
                 "ok": True,
-                "usedBytes": calculer_octets_snapshot(payload),
+                "usedBytes": calculer_octets_snapshot(payload_portee),
                 "updatedAt": snap.updated_at.isoformat(),
             }
         )
@@ -644,41 +753,27 @@ class EntrepriseActiveView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        appartenances = list(
-            request.user.appartenances.select_related("entreprise").filter(is_active=True)
+        membre = (
+            request.user.appartenances.select_related("entreprise")
+            .filter(is_active=True, entreprise_id=company_id)
+            .first()
         )
-        snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
-        payload = dict(snap.payload) if (isinstance(snap.payload, dict) and snap.payload.get("companies")) else None
-        comp_snap = (
-            payload["companies"].get(company_id)
-            if (payload and isinstance(payload.get("companies"), dict))
-            else None
-        )
-
-        autorise, role_trouve, ent_sql = _resoudre_acces_entreprise_snapshot(
-            request.user, company_id, comp_snap, appartenances
-        )
-        if not autorise:
+        if not membre:
             return Response(
-                {"detail": "Accès refusé : vous n'êtes pas membre actif de cette entreprise."},
-                status=status.HTTP_403_FORBIDDEN,
+                {"detail": "Entreprise introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
-        if ent_sql and request.user.last_active_company_id != ent_sql.id:
-            request.user.last_active_company = ent_sql
+        if request.user.last_active_company_id != membre.entreprise_id:
+            request.user.last_active_company = membre.entreprise
             request.user.save(update_fields=["last_active_company"])
-
-        if payload and isinstance(payload.get("companies"), dict) and company_id in payload["companies"]:
-            payload["activeCompanyId"] = company_id
-            snap.payload = payload
-            snap.save(update_fields=["payload", "updated_at"])
 
         return Response(
             {
                 "ok": True,
                 "companyId": company_id,
-                "currentUserRole": role_trouve,
-                "attachedCompaniesCount": len(appartenances),
+                "currentUserRole": membre.role,
+                "attachedCompaniesCount": request.user.appartenances.filter(is_active=True).count(),
             }
         )
 
@@ -854,6 +949,35 @@ class PeriodeFiscaleViewSet(BaseEntrepriseViewSet):
             entity_label=periode.name,
             after_summary="Verrouillée" if periode.is_locked else "Déverrouillée",
         )
+        snapshot, _ = EspaceSnapshot.objects.get_or_create(id=1)
+        payload = deepcopy(snapshot.payload) if isinstance(snapshot.payload, dict) else {}
+        companies = payload.get("companies")
+        if not isinstance(companies, dict):
+            companies = {}
+            payload["companies"] = companies
+        company = companies.get(str(periode.entreprise_id))
+        if isinstance(company, dict):
+            periods = company.get("fiscalPeriods")
+            if not isinstance(periods, list):
+                periods = []
+                company["fiscalPeriods"] = periods
+            period_data = {
+                "id": str(periode.id),
+                "name": periode.name,
+                "startDate": periode.start_date.isoformat(),
+                "endDate": periode.end_date.isoformat(),
+                "isLocked": periode.is_locked,
+                "lockedAt": periode.locked_at.isoformat() if periode.locked_at else None,
+                "lockedBy": periode.locked_by,
+            }
+            for index, existing in enumerate(periods):
+                if isinstance(existing, dict) and str(existing.get("id")) == str(periode.id):
+                    periods[index] = {**existing, **period_data}
+                    break
+            else:
+                periods.append(period_data)
+            snapshot.payload = payload
+            snapshot.save(update_fields=["payload", "updated_at"])
         return Response(PeriodeFiscaleSerializer(periode).data)
 
 

@@ -284,19 +284,26 @@ def _generer_reponse_tokens(
 
 
 def _charger_workspace_connexion(utilisateur: Utilisateur) -> dict | None:
-    """Assure la présence des entreprises SQL de l'utilisateur dans EspaceSnapshot et aligne activeCompanyId."""
+    """Assure les entreprises SQL de l'utilisateur et ne lui expose que celles-ci."""
     appartenances = list(
         utilisateur.appartenances.select_related("entreprise").filter(is_active=True)
     )
     payload = assurer_entreprises_utilisateur_dans_snapshot(utilisateur, appartenances)
-    if not isinstance(payload, dict) or not payload.get("companies"):
+    companies_source = payload.get("companies") if isinstance(payload, dict) else None
+    if not isinstance(companies_source, dict) or not appartenances:
         return None
-    companies = payload["companies"]
-    if utilisateur.last_active_company_id and str(utilisateur.last_active_company_id) in companies:
-        payload = {**payload, "activeCompanyId": str(utilisateur.last_active_company_id)}
-    elif appartenances and str(appartenances[0].entreprise_id) in companies:
-        payload = {**payload, "activeCompanyId": str(appartenances[0].entreprise_id)}
-    return payload
+    company_ids = {str(m.entreprise_id) for m in appartenances}
+    companies = {
+        company_id: companies_source[company_id]
+        for company_id in company_ids
+        if isinstance(companies_source.get(company_id), dict)
+    }
+    if not companies:
+        return None
+    active_company_id = str(utilisateur.last_active_company_id or "")
+    if active_company_id not in companies:
+        active_company_id = str(appartenances[0].entreprise_id)
+    return {**payload, "companies": companies, "activeCompanyId": active_company_id}
 
 
 def _enregistrer_audit_utilisateur(
@@ -2407,11 +2414,41 @@ class MembreEntrepriseViewSet(viewsets.ModelViewSet):
     permission_classes = [PeutGererEquipe]
 
     def get_queryset(self):
-        return super().get_queryset().filter(entreprise=self.request.membre_entreprise.entreprise)
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                entreprise=self.request.membre_entreprise.entreprise,
+                is_active=True,
+            )
+            .order_by("joined_at", "id")
+        )
 
     def perform_create(self, serializer):
         _verifier_limite_utilisateurs_entreprise(self.request.membre_entreprise.entreprise)
         serializer.save(entreprise=self.request.membre_entreprise.entreprise)
+
+    def _synchroniser_snapshot(self):
+        appartenances = list(
+            self.request.user.appartenances.select_related("entreprise").filter(is_active=True)
+        )
+        assurer_entreprises_utilisateur_dans_snapshot(self.request.user, appartenances)
+
+    def perform_update(self, serializer):
+        membre = serializer.save()
+        if not membre.is_active:
+            membre.utilisateur.last_active_company = None
+            membre.utilisateur.save(update_fields=["last_active_company"])
+        self._synchroniser_snapshot()
+
+    def perform_destroy(self, instance):
+        utilisateur = instance.utilisateur
+        instance.is_active = False
+        instance.save(update_fields=["is_active"])
+        if not utilisateur.appartenances.filter(is_active=True).exists():
+            utilisateur.is_active = False
+            utilisateur.save(update_fields=["is_active"])
+        self._synchroniser_snapshot()
 
 
 class AdminCreerMembreDirectView(APIView):

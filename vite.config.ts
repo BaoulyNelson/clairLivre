@@ -6,6 +6,12 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   const djangoTarget = (process.env.DJANGO_API_TARGET || '').trim().replace(/\/$/, '');
+  const hmrPort = Number.parseInt(process.env.VITE_HMR_PORT || '', 10);
+  const hmrConfig = process.env.DISABLE_HMR === 'true'
+    ? false
+    : Number.isFinite(hmrPort) && hmrPort > 0
+      ? { port: hmrPort }
+      : true;
   const proxy = djangoTarget
     ? {
         '/api/v1': { target: djangoTarget, changeOrigin: false, xfwd: true },
@@ -50,7 +56,7 @@ export default defineConfig(() => {
       proxy,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
+      hmr: hmrConfig,
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },

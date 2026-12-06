@@ -95,14 +95,27 @@ export function PageComptabilite() {
   const ytdRange = useMemo(() => {
     const openPeriod = company.fiscalPeriods.find((p) => !p.isLocked) || company.fiscalPeriods[0];
     if (openPeriod) {
-      return { start: openPeriod.startDate, end: openPeriod.endDate };
+      return {
+        start: openPeriod.startDate,
+        end: openPeriod.endDate < todayIso ? openPeriod.endDate : todayIso,
+        fiscalEnd: openPeriod.endDate,
+      };
     }
     const year = Number(todayIso.slice(0, 4));
     const month = Number(todayIso.slice(5, 7));
     const startMonth = company.settings.fiscalYearStartMonth || 1;
     const fyStartYear = month >= startMonth ? year : year - 1;
     const start = `${fyStartYear}-${String(startMonth).padStart(2, '0')}-01`;
-    return { start, end: todayIso };
+    const fiscalEnd = new Date(
+      Date.UTC(fyStartYear + 1, startMonth - 1, 0)
+    )
+      .toISOString()
+      .slice(0, 10);
+    return {
+      start,
+      end: fiscalEnd < todayIso ? fiscalEnd : todayIso,
+      fiscalEnd,
+    };
   }, [company.fiscalPeriods, company.settings.fiscalYearStartMonth, todayIso]);
 
   const ytdPnl = useMemo(
@@ -448,7 +461,12 @@ export function PageComptabilite() {
       )}
 
       {/* 6. BUDGETS VS RÉEL & PRÉVISIONNEL 90 JOURS */}
-      {tab === 'budgets' && <PanneauBudgetsEtPrevisionnel ytdActualByAccount={ytdActualByAccount} />}
+      {tab === 'budgets' && (
+        <PanneauBudgetsEtPrevisionnel
+          ytdActualByAccount={ytdActualByAccount}
+          ytdRange={ytdRange}
+        />
+      )}
 
       {/* 7. STOCKS, KITS & ENTREPÔTS */}
       {tab === 'stocks' && (

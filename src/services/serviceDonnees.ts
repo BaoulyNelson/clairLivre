@@ -19,6 +19,10 @@ export const VERSION_SCHEMA_ACTUELLE = 3;
 export const QUOTA_STOCKAGE_SERVEUR_OCTETS = 50 * 1024 * 1024; // Capacité nominale instantané API (50 Mio)
 export const QUOTA_STOCKAGE_NAVIGATEUR_OCTETS = QUOTA_STOCKAGE_SERVEUR_OCTETS;
 
+export interface OptionsMigrationInstantane {
+  initialiserPlanComptableEntrepriseId?: string | null;
+}
+
 export const CONFIG_PLATEFORME_DEFAUT: ConfigPlateforme = {
   platformName: 'ClairLivre',
   tagline: "Comptabilité & gestion d'entreprise",
@@ -121,12 +125,18 @@ export function creerEspaceVide(platform?: Partial<ConfigPlateforme>): Instantan
  * - Scelle les écritures et la piste d'audit si les empreintes SHA-256 sont absentes.
  * - Initialise les collections avancées sans altérer les données existantes.
  */
-export function migrerInstantaneEspace(brut: InstantaneEspace): {
+export function migrerInstantaneEspace(
+  brut: InstantaneEspace,
+  options: OptionsMigrationInstantane = {}
+): {
   snapshot: InstantaneEspace;
   migratedFrom: number | null;
+  initialisedAccountPlanCompanyId: string | null;
 } {
   const versionSource = brut.schemaVersion ?? brut.version ?? 1;
   const codesRequis = ['2180', '4280', '4820', '4860', '4870', '6185', '6820', '7180'];
+  const companyIdToInitialize = options.initialiserPlanComptableEntrepriseId || null;
+  let initialisedAccountPlanCompanyId: string | null = null;
 
   const plansCatalogue =
     brut.plans && brut.plans.length > 0 ? brut.plans : construirePlansAbonnementParDefaut();
@@ -142,12 +152,15 @@ export function migrerInstantaneEspace(brut: InstantaneEspace): {
     );
 
     const accounts = [...(comp.accounts || [])];
-    if (accounts.length > 0) {
-      const comptesParDefaut = construirePlanComptableParDefaut({
-        primaryCurrency: devBase,
-        secondaryCurrency: comp.settings?.secondaryCurrencies?.[0] || packResolu.secondaryCurrencies[0] || 'USD',
-        packCode: comp.settings?.countryPackCode || packResolu.code,
-      });
+    const comptesParDefaut = construirePlanComptableParDefaut({
+      primaryCurrency: devBase,
+      secondaryCurrency: comp.settings?.secondaryCurrencies?.[0] || packResolu.secondaryCurrencies[0] || 'USD',
+      packCode: comp.settings?.countryPackCode || packResolu.code,
+    });
+    if (compId === companyIdToInitialize && accounts.length === 0) {
+      accounts.push(...comptesParDefaut);
+      initialisedAccountPlanCompanyId = compId;
+    } else if (accounts.length > 0) {
       for (const code of codesRequis) {
         const compteDefaut = comptesParDefaut.find((a) => a.code === code);
         if (compteDefaut && !accounts.some((a) => a.code === code)) {
@@ -233,6 +246,7 @@ export function migrerInstantaneEspace(brut: InstantaneEspace): {
       companies: entreprisesMigrees,
     },
     migratedFrom: versionSource < VERSION_SCHEMA_ACTUELLE ? versionSource : null,
+    initialisedAccountPlanCompanyId,
   };
 }
 
@@ -266,8 +280,46 @@ export const serviceDonnees = {
   async chargerDepuisApi(companyId?: string | null): Promise<ReponseEspaceApi> {
     const res = await clientApi.chargerEspaceEtSession(companyId);
     if (res.workspace) {
-      const { snapshot, migratedFrom } = migrerInstantaneEspace(res.workspace);
-      if (migratedFrom !== null && res.authenticated) {
+      const { snapshot, migratedFrom, initialisedAccountPlanCompanyId } = migrerInstantaneEspace(
+        res.workspace,
+        {
+          initialiserPlanComptableEntrepriseId: res.authenticated
+            ? res.workspace.activeCompanyId
+            : null,
+        }
+      );
+      if (res.authenticated && initialisedAccountPlanCompanyId) {
+        const companyBrute =
+          res.workspace.companies[initialisedAccountPlanCompanyId];
+        const companyMigree =
+          snapshot.companies[initialisedAccountPlanCompanyId];
+        if (companyBrute && companyMigree) {
+          const espaceAvecPlanInitialise: InstantaneEspace = {
+            ...res.workspace,
+            version: snapshot.version,
+            schemaVersion: snapshot.schemaVersion,
+            companies: {
+              ...res.workspace.companies,
+              [initialisedAccountPlanCompanyId]: {
+                ...companyBrute,
+                accounts: companyMigree.accounts,
+              },
+            },
+          };
+          const resultatSauvegarde = await this.sauvegarderVersApi(
+            espaceAvecPlanInitialise
+          );
+          if (!resultatSauvegarde.ok) {
+            return {
+              ...res,
+              workspace: res.workspace,
+              migrationSaveError:
+                resultatSauvegarde.error ||
+                "Le plan comptable par défaut n'a pas pu être enregistré.",
+            };
+          }
+        }
+      } else if (migratedFrom !== null && res.authenticated) {
         void this.sauvegarderVersApi(snapshot);
       }
       return { ...res, workspace: snapshot };

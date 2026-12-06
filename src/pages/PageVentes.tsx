@@ -460,8 +460,8 @@ export function PageVentes() {
                       </button>
                       {r.status !== 'converti' ? (
                         <BoutonPrincipal
-                          onClick={() => {
-                            const inv = convertirDevisEnFacture(r.id);
+                          onClick={async () => {
+                            const inv = await convertirDevisEnFacture(r.id);
                             if (inv) definirSousOnglet('factures');
                           }}
                         >

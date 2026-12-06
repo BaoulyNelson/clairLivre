@@ -3,7 +3,12 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
-from apps.comptabilite.models import CompteComptable, EcritureComptable, LigneBudget
+from apps.comptabilite.models import (
+    CompteComptable,
+    EcritureComptable,
+    LigneBudget,
+    VueRapportEnregistree,
+)
 from apps.noyau.models import Entreprise, PeriodeFiscale
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
@@ -142,6 +147,15 @@ class ComptabilitePeriodesEtImmutabiliteTests(APITestCase):
             is_locked=False,
         )
 
+        with self.assertRaises(DjangoValidationError):
+            EcritureComptable.objects.create(
+                entreprise=self.ent_a,
+                entry_number="OD-ORM-DIRECT",
+                date="2026-11-15",
+                journal=EcritureComptable.Journal.OD,
+                created_by=self.comptable.email,
+            )
+
         # Écriture déséquilibrée -> 400
         resp_unbalanced = self.client.post(
             "/api/v1/comptabilite/ecritures/",
@@ -198,3 +212,72 @@ class ComptabilitePeriodesEtImmutabiliteTests(APITestCase):
             ligne.save()
         with self.assertRaises(DjangoValidationError):
             ligne.delete()
+
+    def test_balance_et_vues_rapports_sont_isolees_par_entreprise(self):
+        compte_ventes_beta = CompteComptable.objects.create(
+            entreprise=self.ent_b,
+            code="4100",
+            name="Ventes Beta",
+            type="produit",
+            nature="produits",
+        )
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_b,
+            name="Exercice Beta",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+        )
+        EcritureComptable.comptabiliser_avec_lignes(
+            entreprise=self.ent_b,
+            entry_number="OD-BETA-001",
+            date="2026-11-15",
+            journal=EcritureComptable.Journal.OD,
+            created_by="QA Beta",
+            lignes_data=[
+                {
+                    "account": self.c_autre_ent,
+                    "account_code": self.c_autre_ent.code,
+                    "account_name": self.c_autre_ent.name,
+                    "debit_cents": 10_000,
+                    "credit_cents": 0,
+                    "currency": "USD",
+                },
+                {
+                    "account": compte_ventes_beta,
+                    "account_code": compte_ventes_beta.code,
+                    "account_name": compte_ventes_beta.name,
+                    "debit_cents": 0,
+                    "credit_cents": 10_000,
+                    "currency": "USD",
+                },
+            ],
+        )
+        VueRapportEnregistree.objects.create(
+            entreprise=self.ent_a,
+            name="Rapport Alpha",
+            report_tab="grand_livre",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+        )
+        VueRapportEnregistree.objects.create(
+            entreprise=self.ent_b,
+            name="Rapport Beta secret",
+            report_tab="grand_livre",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+        )
+
+        balance = self.client.get("/api/v1/comptabilite/balance-generale/")
+        self.assertEqual(balance.status_code, status.HTTP_200_OK)
+        self.assertTrue(balance.data["equilibree"])
+        self.assertEqual(balance.data["lignes"], [])
+
+        rapports = self.client.get("/api/v1/comptabilite/vues-rapports/")
+        self.assertEqual(rapports.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [rapport["name"] for rapport in rapports.data["results"]],
+            ["Rapport Alpha"],
+        )
+
+        anonyme = APIClient().get("/api/v1/comptabilite/balance-generale/")
+        self.assertEqual(anonyme.status_code, status.HTTP_401_UNAUTHORIZED)

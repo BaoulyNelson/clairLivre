@@ -2,7 +2,7 @@
 // MODULE 3.13 — UTILISATEURS, RÔLES, PISTE D'AUDIT & SAUVEGARDES
 // ============================================================================
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -74,6 +74,7 @@ const LISTE_ROLES: TypeRole[] = [
 export function PageUtilisateurs() {
   const {
     workspace,
+    initialiserDepuisApi,
     obtenirEntrepriseActive,
     currentUserId,
     currentUserRole,
@@ -99,6 +100,10 @@ export function PageUtilisateurs() {
   const todayIso = dateDuJourDansFuseau(company.settings.timezone);
   const defaultTaxId =
     company.taxRates.find((t) => !t.isWithholding)?.id || company.taxRates[0]?.id || '';
+
+  useEffect(() => {
+    void initialiserDepuisApi();
+  }, [initialiserDepuisApi]);
 
   const [tab, setTab] = useState('audit');
   const [modeAjout, setModeAjout] = useState<'inviter' | 'direct'>('inviter');
@@ -203,10 +208,10 @@ export function PageUtilisateurs() {
     try {
       const { rows } = await analyserTableurImporte(file);
       let added = 0;
-      rows.forEach((r, idx) => {
+      for (const [idx, r] of rows.entries()) {
         const name = r.Nom || r.name || r['Raison sociale'] || Object.values(r)[0];
-        if (!name) return;
-        enregistrerClient({
+        if (!name) continue;
+        const resultat = await enregistrerClient({
           id: identifiantSuivantMoteur('cust_imp'),
           code: `CLI-IMP-${idx + 1}`,
           name: String(name),
@@ -221,8 +226,16 @@ export function PageUtilisateurs() {
           isActive: true,
           createdAt: todayIso,
         });
+        if (!resultat.ok) {
+          afficherNotification({
+            title: up.importEchoue,
+            description: `${added} client(s) importé(s). ${resultat.error || "L’enregistrement a échoué."}`,
+            variant: 'erreur',
+          });
+          return;
+        }
         added += 1;
-      });
+      }
       afficherNotification({ title: t(up.clientsImportes, { count: added }), variant: 'succes' });
     } catch (err) {
       afficherNotification({
@@ -965,7 +978,14 @@ export function PageUtilisateurs() {
                     {
                       key: 'statut',
                       header: up.colStatut,
-                      render: (inv) => <BadgeStatut status={inv.status} />,
+                      render: (inv) =>
+                        inv.status === 'acceptée' && inv.hasActiveMembership === false ? (
+                          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                            Acceptée — aucun accès actif
+                          </span>
+                        ) : (
+                          <BadgeStatut status={inv.status} />
+                        ),
                     },
                     {
                       key: 'act',

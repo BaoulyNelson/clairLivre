@@ -354,6 +354,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isSuperuser,
           isStaff,
           attachedCompaniesCount,
+          saveError: res.migrationSaveError || null,
           mustChangePassword: authentifie ? Boolean(res.mustChangePassword) : false,
           pendingInvitations: authentifie ? res.pendingInvitations || [] : [],
           activeRoute: routeFinale,

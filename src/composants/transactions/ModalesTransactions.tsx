@@ -34,6 +34,7 @@ import type {
 import { genererPdfDocumentVente } from '../../utilitaires/exportations';
 import {
   calculerLigneDocument,
+  estLigneDocumentValide,
   dateDuJourDansFuseau,
   depuisCentimes,
   formaterDateFr,
@@ -196,6 +197,8 @@ export function ModaleEditeurVente({
     ];
   });
 
+  const [erreursQuantite, setErreursQuantite] = useState<Record<string, string>>({});
+
   const client = entreprise.customers.find((c) => c.id === clientId) || entreprise.customers[0];
 
   const gererChangementDevise = (deviseSuivante: CodeDevise) => {
@@ -250,8 +253,9 @@ export function ModaleEditeurVente({
     return lignes.map((l) => {
       const tr = entreprise.taxRates.find((t) => t.id === l.taxRateId);
       const unitCents = versCentimes(parseFloat(l.unitPrice) || 0, devise);
+      const quantiteValide = Number(l.quantity) > 0 ? Number(l.quantity) : 0;
       const calc = calculerLigneDocument({
-        quantity: Number(l.quantity) || 0,
+        quantity: quantiteValide,
         unitPriceCents: unitCents,
         discountPercent: Number(l.discountPercent) || 0,
         taxRatePercent: tr?.ratePercent || 0,
@@ -261,7 +265,7 @@ export function ModaleEditeurVente({
         id: l.id,
         productId: l.productId || undefined,
         description: l.description || dict.modalesTx.vente.articleServiceDefaut,
-        quantity: Number(l.quantity) || 0,
+        quantity: quantiteValide,
         unitPriceCents: unitCents,
         discountPercent: Number(l.discountPercent) || 0,
         taxRateId: l.taxRateId,
@@ -296,9 +300,35 @@ export function ModaleEditeurVente({
     initialDoc?.number ||
     `${prefixes[typeDoc]}-${date.slice(0, 4)}-${String(entreprise.salesDocuments.length + 1).padStart(4, '0')}`;
 
-  const gererSauvegarde = (validerEtComptabiliser: boolean) => {
+  const gererSauvegarde = async (validerEtComptabiliser: boolean) => {
     if (!client) {
       afficherNotification({ title: dict.erreurs.champObligatoire, variant: 'erreur' });
+      return;
+    }
+    const lignesInvalides = lignes.some((ligne) => {
+      const quantite = Number(ligne.quantity);
+      const prix = Number(ligne.unitPrice);
+      const remise = Number(ligne.discountPercent);
+      return !estLigneDocumentValide({
+        quantity: quantite,
+        unitPriceCents: versCentimes(prix, devise),
+        discountPercent: remise,
+      });
+    });
+    if (lignesInvalides) {
+      afficherNotification({
+        title: 'Montant ou quantité invalide',
+        description: 'La quantité doit être supérieure à zéro. Le prix, la remise et les frais ne peuvent pas être négatifs.',
+        variant: 'erreur',
+      });
+      return;
+    }
+    if (!Number.isFinite(livraisonCentimes) || livraisonCentimes < 0) {
+      afficherNotification({
+        title: 'Montant ou quantité invalide',
+        description: 'Les frais de livraison ne peuvent pas être négatifs.',
+        variant: 'erreur',
+      });
       return;
     }
     if (totalCentimes <= 0) {
@@ -338,7 +368,7 @@ export function ModaleEditeurVente({
       createdAt: initialDoc?.createdAt || new Date().toISOString(),
     };
 
-    const res = enregistrerDocumentVente(doc, validerEtComptabiliser);
+    const res = await enregistrerDocumentVente(doc, validerEtComptabiliser);
     if (res.ok) onClose();
   };
 
@@ -611,15 +641,32 @@ export function ModaleEditeurVente({
                             min="0.01"
                             step="any"
                             value={l.quantity}
-                            onChange={(e) =>
+                            aria-invalid={Boolean(erreursQuantite[l.id])}
+                            onChange={(e) => {
+                              const quantite = parseFloat(e.target.value);
                               setLignes((prev) =>
                                 prev.map((x) =>
-                                  x.id === l.id ? { ...x, quantity: parseFloat(e.target.value) || 0 } : x
+                                  x.id === l.id ? { ...x, quantity: Number.isFinite(quantite) ? quantite : 0 } : x
                                 )
-                              )
-                            }
-                            className="w-full px-1.5 py-1 text-right font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              );
+                              setErreursQuantite((prev) => ({
+                                ...prev,
+                                [l.id]: Number.isFinite(quantite) && quantite > 0
+                                  ? ''
+                                  : 'La quantité doit être strictement supérieure à zéro.',
+                              }));
+                            }}
+                            className={`w-full px-1.5 py-1 text-right font-mono rounded border bg-white dark:bg-slate-950 ${
+                              erreursQuantite[l.id]
+                                ? 'border-red-500 dark:border-red-500'
+                                : 'border-slate-200 dark:border-slate-700'
+                            }`}
                           />
+                          {erreursQuantite[l.id] && (
+                            <div className="mt-1 text-[10px] text-red-600 dark:text-red-400">
+                              {erreursQuantite[l.id]}
+                            </div>
+                          )}
                         </td>
                         <td className="p-1.5 align-top">
                           <input
@@ -1425,10 +1472,10 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
   const [devise, setDevise] = useState<CodeDevise>(baseCurrency);
   const [nif, setNif] = useState('');
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nom.trim()) return;
-    enregistrerClient({
+    const resultat = await enregistrerClient({
       id: identifiantSuivantMoteur('cust'),
       code: `CLI-${String(entreprise.customers.length + 1).padStart(3, '0')}`,
       name: nom.trim(),
@@ -1444,7 +1491,7 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
       isActive: true,
       createdAt: todayIso,
     });
-    onClose();
+    if (resultat.ok) onClose();
   };
 
   return (
@@ -1577,10 +1624,10 @@ function ModaleNouveauProduit({ onClose }: { onClose: () => void }) {
   const [prixAchat, setPrixAchat] = useState('9000');
   const [qteStock, setQteStock] = useState('10');
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nom.trim()) return;
-    enregistrerProduit({
+    const resultat = await enregistrerProduit({
       id: identifiantSuivantMoteur('prod'),
       sku: `ART-${100 + entreprise.products.length + 1}`,
       name: nom.trim(),
@@ -1599,7 +1646,7 @@ function ModaleNouveauProduit({ onClose }: { onClose: () => void }) {
       reorderPoint: 5,
       isActive: true,
     });
-    onClose();
+    if (resultat.ok) onClose();
   };
 
   return (

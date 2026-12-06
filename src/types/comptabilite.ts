@@ -866,6 +866,7 @@ export interface InvitationUtilisateur {
   expiresAt: string;
   status: 'en_attente' | 'acceptée' | 'révoquée' | 'refusée';
   acceptedAt?: string;
+  hasActiveMembership?: boolean;
 }
 
 export interface JournalAudit {

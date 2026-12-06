@@ -14,6 +14,10 @@ from apps.noyau.validators import (
     valider_appartenance_entreprise,
     valider_uuid_appartenance,
 )
+from apps.noyau.validations_documents import (
+    valider_date_document_hors_periode_verrouillee,
+    valider_totaux_document,
+)
 from apps.paie_projets.models import Employe, Projet
 from apps.ventes.models import Client, Produit
 from .models import (
@@ -261,6 +265,10 @@ class DocumentAchatSerializer(serializers.ModelSerializer):
         # Validation multi-entreprises des relations
         vendor = attrs.get("vendor", getattr(self.instance, "vendor", None))
         valider_appartenance_entreprise(vendor, entreprise, "vendor", "Le fournisseur")
+        valider_date_document_hors_periode_verrouillee(
+            entreprise,
+            attrs.get("date", getattr(self.instance, "date", None)),
+        )
 
         valider_uuid_appartenance(CompteBancaire, attrs.get("bank_account_id"), entreprise, "bank_account_id", "Le compte bancaire")
         valider_uuid_appartenance(BonCommandeAchat, attrs.get("purchase_order_id"), entreprise, "purchase_order_id", "Le bon de commande")
@@ -287,6 +295,34 @@ class DocumentAchatSerializer(serializers.ModelSerializer):
                 valider_uuid_appartenance(Etablissement, ligne.get("location_id"), entreprise, "location_id", "L'établissement")
                 valider_uuid_appartenance(Projet, ligne.get("project_id"), entreprise, "project_id", "Le projet")
                 valider_uuid_appartenance(Client, ligne.get("billable_customer_id"), entreprise, "billable_customer_id", "Le client refacturable")
+
+        lignes_effectives = lignes
+        if lignes_effectives is None and self.instance is not None:
+            lignes_effectives = list(
+                self.instance.lines.values(
+                    "quantity",
+                    "unit_price_cents",
+                    "discount_percent",
+                    "tax_rate_id",
+                    "subtotal_cents",
+                    "tax_cents",
+                    "total_cents",
+                )
+            )
+        lignes_effectives = lignes_effectives or []
+        tax_ids = [ligne.get("tax_rate_id") for ligne in lignes_effectives if ligne.get("tax_rate_id")]
+        taux_taxes = {
+            str(taux.id): taux
+            for taux in TauxTaxe.objects.filter(entreprise=entreprise, id__in=tax_ids)
+        }
+        valider_totaux_document(
+            lignes_effectives,
+            taux_taxes,
+            sous_total_document=attrs.get("subtotal_cents", getattr(self.instance, "subtotal_cents", 0)),
+            total_taxes_document=attrs.get("tax_total_cents", getattr(self.instance, "tax_total_cents", 0)),
+            retenues_document=attrs.get("withholding_cents", getattr(self.instance, "withholding_cents", 0)),
+            total_document=attrs.get("total_cents", getattr(self.instance, "total_cents", 0)),
+        )
 
         # Application serveur du seuil d'approbation
         type_doc = attrs.get("type", getattr(self.instance, "type", DocumentAchat.TypeDocument.FACTURE_FOURNISSEUR))

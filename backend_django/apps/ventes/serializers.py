@@ -11,6 +11,10 @@ from apps.noyau.validators import (
     valider_appartenance_entreprise,
     valider_uuid_appartenance,
 )
+from apps.noyau.validations_documents import (
+    valider_date_document_hors_periode_verrouillee,
+    valider_totaux_document,
+)
 from apps.paie_projets.models import Projet
 from .models import (
     AvisClient,
@@ -119,20 +123,29 @@ class DocumentVenteSerializer(serializers.ModelSerializer):
         valider_uuid_appartenance(CentreCout, attrs.get("cost_center_id"), entreprise, "cost_center_id", "Le centre de coût")
 
         if self.instance is not None and (
-            self.instance.status in {
-                DocumentVente.Statut.PAYEE,
-                DocumentVente.Statut.PARTIELLEMENT_PAYEE,
-                DocumentVente.Statut.ANNULEE,
-                DocumentVente.Statut.CONVERTI,
-            }
+            self.instance.status != DocumentVente.Statut.BROUILLON
             or self.instance.journal_entry_id is not None
         ):
             raise serializers.ValidationError(
-                "Ce document de vente est verrouillé (payé, comptabilisé, annulé ou converti)."
+                "Seul un brouillon peut être modifié directement ; les pièces envoyées ou comptabilisées sont verrouillées."
             )
+
+        statut_actuel = getattr(self.instance, "status", DocumentVente.Statut.BROUILLON)
+        if self.instance is not None and "status" in self.initial_data and self.initial_data["status"] != statut_actuel:
+            raise serializers.ValidationError(
+                {"status": "Le statut doit être modifié par l'action métier correspondante."}
+            )
+        if "paid_cents" in self.initial_data and int(self.initial_data.get("paid_cents") or 0) != 0:
+            raise serializers.ValidationError({"paid_cents": "Le montant payé est géré exclusivement par les encaissements."})
+        if "journal_entry_id" in self.initial_data and self.initial_data.get("journal_entry_id") not in (None, ""):
+            raise serializers.ValidationError({"journal_entry_id": "La référence d'écriture comptable est gérée par le serveur."})
 
         if attrs.get("exchange_rate", Decimal("1")) <= 0:
             raise serializers.ValidationError({"exchange_rate": "Le taux de change doit être strictement positif."})
+        valider_date_document_hors_periode_verrouillee(
+            entreprise,
+            attrs.get("date", getattr(self.instance, "date", None)),
+        )
         for champ in ("shipping_cents", "deposit_applied_cents", "subtotal_cents", "discount_total_cents", "tax_total_cents", "withholding_cents", "total_cents"):
             if attrs.get(champ, 0) < 0:
                 raise serializers.ValidationError({champ: "Les montants ne peuvent pas être négatifs."})
@@ -145,6 +158,36 @@ class DocumentVenteSerializer(serializers.ModelSerializer):
             valider_uuid_appartenance(Etablissement, ligne.get("location_id"), entreprise, "location_id", "L'établissement")
             valider_uuid_appartenance(Projet, ligne.get("project_id"), entreprise, "project_id", "Le projet")
             valider_uuid_appartenance(Client, ligne.get("billable_customer_id"), entreprise, "billable_customer_id", "Le client")
+
+        lignes = attrs.get("lines")
+        if lignes is None and self.instance is not None:
+            lignes = list(
+                self.instance.lines.values(
+                    "quantity",
+                    "unit_price_cents",
+                    "discount_percent",
+                    "tax_rate_id",
+                    "subtotal_cents",
+                    "tax_cents",
+                    "total_cents",
+                )
+            )
+        lignes = lignes or []
+        tax_ids = [ligne.get("tax_rate_id") for ligne in lignes if ligne.get("tax_rate_id")]
+        taux_taxes = {
+            str(taux.id): taux
+            for taux in TauxTaxe.objects.filter(entreprise=entreprise, id__in=tax_ids)
+        }
+        valider_totaux_document(
+            lignes,
+            taux_taxes,
+            sous_total_document=attrs.get("subtotal_cents", getattr(self.instance, "subtotal_cents", 0)),
+            total_taxes_document=attrs.get("tax_total_cents", getattr(self.instance, "tax_total_cents", 0)),
+            retenues_document=attrs.get("withholding_cents", getattr(self.instance, "withholding_cents", 0)),
+            total_document=attrs.get("total_cents", getattr(self.instance, "total_cents", 0)),
+            remise_document=attrs.get("discount_total_cents", getattr(self.instance, "discount_total_cents", 0)),
+            frais_livraison=attrs.get("shipping_cents", getattr(self.instance, "shipping_cents", 0)),
+        )
 
         return attrs
 

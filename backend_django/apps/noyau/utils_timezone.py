@@ -51,8 +51,8 @@ def date_du_jour_entreprise(entreprise=None) -> date:
     return maintenant_entreprise(entreprise).date()
 
 
-def calculer_periode_fiscale_initiale(mois_debut: int, entreprise=None) -> tuple[str, str, str]:
-    """Calcule (libelle, start_date_iso, end_date_iso) selon mois_debut et le fuseau de l'entreprise."""
+def calculer_periode_fiscale_initiale(mois_debut: int, entreprise=None) -> tuple[str, date, date]:
+    """Calcule (libellé, date de début, date de fin) selon le fuseau de l'entreprise."""
     try:
         mois = int(mois_debut)
     except (TypeError, ValueError):
@@ -65,8 +65,8 @@ def calculer_periode_fiscale_initiale(mois_debut: int, entreprise=None) -> tuple
         annee = aujourdhui.year
         return (
             f"Exercice {annee}",
-            f"{annee:04d}-01-01",
-            f"{annee:04d}-12-31",
+            date(annee, 1, 1),
+            date(annee, 12, 31),
         )
 
     annee_debut = aujourdhui.year if aujourdhui.month >= mois else aujourdhui.year - 1
@@ -83,6 +83,6 @@ def calculer_periode_fiscale_initiale(mois_debut: int, entreprise=None) -> tuple
 
     return (
         f"Exercice {annee_debut}-{annee_fin}",
-        f"{annee_debut:04d}-{mois:02d}-01",
-        f"{annee_fin:04d}-{mois_fin:02d}-{jour_fin:02d}",
+        date(annee_debut, mois, 1),
+        date(annee_fin, mois_fin, jour_fin),
     )

@@ -58,11 +58,13 @@ import type {
 import {
   calculerLigneDocument,
   calculerLigneDocumentComposee,
+  estLigneDocumentValide,
   convertirCentimesVersBase,
   depuisCentimes,
   versCentimes,
 } from '../utilitaires/monnaie';
 import {
+  annualiserMontantFiscalYtd,
   avancerDateRecurrente,
   calculerEtatRapprochementDetaille,
   calculerPrevisionTresorerie90Jours,
@@ -336,6 +338,15 @@ test('01. Conversion versCentimes / depuisCentimes sur décimales critiques', ()
   assert.equal(versCentimes(123456.78), 12345678);
   assert.equal(versCentimes(Number.NaN), 0);
   assert.equal(depuisCentimes(12345678), 123456.78);
+});
+
+test('01b. Ligne de vente : quantité stricte positive et montants non négatifs', () => {
+  assert.equal(estLigneDocumentValide({ quantity: 1, unitPriceCents: 10000, discountPercent: 0 }), true);
+  assert.equal(estLigneDocumentValide({ quantity: 0, unitPriceCents: 10000, discountPercent: 0 }), false);
+  assert.equal(estLigneDocumentValide({ quantity: -1, unitPriceCents: 10000, discountPercent: 0 }), false);
+  assert.equal(estLigneDocumentValide({ quantity: 1, unitPriceCents: -10000, discountPercent: 0 }), false);
+  assert.equal(estLigneDocumentValide({ quantity: 1, unitPriceCents: 10000, discountPercent: -1 }), false);
+  assert.equal(estLigneDocumentValide({ quantity: 1, unitPriceCents: 10000, discountPercent: 101 }), false);
 });
 
 test('02. Arrondi calculerLigneDocument avec quantité, remise 5% et TCA 10%', () => {
@@ -1532,6 +1543,60 @@ test('64. Migration automatique d’une sauvegarde historique v1 (sans enveloppe
   const direct = migrerInstantaneEspace(v1Snapshot);
   assert.equal(direct.migratedFrom, 1);
   assert.equal(direct.snapshot.schemaVersion, 3);
+});
+
+test('Initialise le plan comptable vide uniquement pour le dossier actif', () => {
+  const demo = construireEntrepriseDemoPrincipale();
+  const entrepriseActive: DossierEntreprise = {
+    ...demo,
+    settings: {
+      ...demo.settings,
+      id: 'entreprise-active-vide',
+      primaryCurrency: 'HTG',
+      countryPackCode: 'HT_PCGH',
+    },
+    accounts: [],
+  };
+  const entrepriseNonActive: DossierEntreprise = {
+    ...demo,
+    settings: { ...demo.settings, id: 'entreprise-non-active-vide' },
+    accounts: [],
+  };
+  const instantane: InstantaneEspace = {
+    version: 3,
+    schemaVersion: 3,
+    activeCompanyId: entrepriseActive.settings.id,
+    darkMode: false,
+    companies: {
+      [entrepriseActive.settings.id]: entrepriseActive,
+      [entrepriseNonActive.settings.id]: entrepriseNonActive,
+    },
+  };
+
+  const resultat = migrerInstantaneEspace(instantane, {
+    initialiserPlanComptableEntrepriseId: entrepriseActive.settings.id,
+  });
+
+  assert.equal(resultat.initialisedAccountPlanCompanyId, entrepriseActive.settings.id);
+  assert.ok(resultat.snapshot.companies[entrepriseActive.settings.id].accounts.length > 0);
+  assert.ok(
+    resultat.snapshot.companies[entrepriseActive.settings.id].accounts.some(
+      (compte) => compte.code === '1110' && compte.currency === 'HTG'
+    )
+  );
+  assert.deepEqual(
+    resultat.snapshot.companies[entrepriseNonActive.settings.id].accounts,
+    []
+  );
+});
+
+test('Annualise les montants YTD sans inventer de plancher et sans dépasser l’exercice', () => {
+  const debut = '2026-10-01';
+  const fin = '2027-09-30';
+
+  assert.equal(annualiserMontantFiscalYtd(0, debut, fin, '2026-12-05'), 0);
+  assert.equal(annualiserMontantFiscalYtd(6600, debut, fin, '2026-12-05'), 36500);
+  assert.equal(annualiserMontantFiscalYtd(6600, debut, fin, '2027-10-01'), 6600);
 });
 
 // ============================================================================

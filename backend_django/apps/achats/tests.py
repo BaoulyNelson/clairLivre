@@ -6,7 +6,7 @@ from rest_framework.test import APIClient, APITestCase
 from apps.achats.models import DocumentAchat, Fournisseur, NoteFraisEmploye, PaiementFournisseur
 from apps.banque.models import CompteBancaire
 from apps.comptabilite.models import CompteComptable
-from apps.noyau.models import Entreprise
+from apps.noyau.models import Entreprise, PeriodeFiscale
 from apps.paie_projets.models import Employe
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
@@ -62,11 +62,27 @@ class AchatsApprobationsAPITests(APITestCase):
         self.compte_charge_b = CompteComptable.objects.create(
             entreprise=self.ent_b, code="6140", name="Fournitures B", type="charge", nature="charges"
         )
+        self.compte_banque_a = CompteComptable.objects.create(
+            entreprise=self.ent_a, code="5120", name="Banque Alpha", type="actif", nature="actif"
+        )
+        self.compte_banque_b = CompteComptable.objects.create(
+            entreprise=self.ent_b, code="5120", name="Banque Beta", type="actif", nature="actif"
+        )
         self.banque_a = CompteBancaire.objects.create(
-            entreprise=self.ent_a, name="Banque Alpha", bank_name="Unibank", account_number_masked="****1001", currency="HTG"
+            entreprise=self.ent_a,
+            name="Banque Alpha",
+            bank_name="Unibank",
+            account_number_masked="****1001",
+            currency="HTG",
+            gl_account_id=self.compte_banque_a.id,
         )
         self.banque_b = CompteBancaire.objects.create(
-            entreprise=self.ent_b, name="Banque Beta", bank_name="Chase", account_number_masked="****2002", currency="USD"
+            entreprise=self.ent_b,
+            name="Banque Beta",
+            bank_name="Chase",
+            account_number_masked="****2002",
+            currency="USD",
+            gl_account_id=self.compte_banque_b.id,
         )
         self.emp_a = Employe.objects.create(
             entreprise=self.ent_a, code="EMP-A1", first_name="Jean", last_name="Dupont", role_title="Technicien"
@@ -166,6 +182,39 @@ class AchatsApprobationsAPITests(APITestCase):
         )
         self.assertEqual(resp_patch_je.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_api_refuse_montants_incoherents_et_date_dans_periode_verrouillee(self):
+        self._auth(self.comptable)
+        url = "/api/v1/achats/documents/"
+
+        payload_quantite_nulle = self._payload_document(number="FFR-QTY-0")
+        payload_quantite_nulle["lines"][0]["quantity"] = "0"
+        self.assertEqual(
+            self.client.post(url, payload_quantite_nulle, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        payload_total_incoherent = self._payload_document(number="FFR-TOTAL-INC")
+        payload_total_incoherent["total_cents"] += 1
+        self.assertEqual(
+            self.client.post(url, payload_total_incoherent, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertFalse(DocumentAchat.objects.filter(entreprise=self.ent_a).exists())
+
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_a,
+            name="Période verrouillée",
+            start_date="2026-11-01",
+            end_date="2026-11-30",
+            is_locked=True,
+        )
+        payload_date_verrouillee = self._payload_document(number="FFR-LOCKED-DATE")
+        self.assertEqual(
+            self.client.post(url, payload_date_verrouillee, format="json").status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertFalse(DocumentAchat.objects.filter(entreprise=self.ent_a).exists())
+
     def test_document_a_approuver_refuse_paiement_avant_approbation_explicite(self):
         self._auth(self.acheteur)
         resp_doc = self.client.post(
@@ -212,6 +261,26 @@ class AchatsApprobationsAPITests(APITestCase):
         resp_approve_ok = self.client.post(f"/api/v1/achats/documents/{doc_id}/approuver/", {}, format="json")
         self.assertEqual(resp_approve_ok.status_code, status.HTTP_200_OK)
         self.assertEqual(resp_approve_ok.data["status"], DocumentAchat.Statut.APPROUVEE)
+
+        resp_overpayment = self.client.post(
+            "/api/v1/achats/paiements/",
+            {
+                "number": "PFR-OVERPAY-1",
+                "vendor": str(self.fourn_a.id),
+                "date": "2026-11-12",
+                "bank_account_id": str(self.banque_a.id),
+                "method": "virement",
+                "currency": "HTG",
+                "exchange_rate": "1.000000",
+                "amount_cents": 800_001,
+                "allocations": [{"documentId": doc_id, "amountCents": 800_001}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_overpayment.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(PaiementFournisseur.objects.count(), 0)
+        doc.refresh_from_db()
+        self.assertEqual(doc.paid_cents, 0)
 
         resp_pay_ok = self.client.post(
             "/api/v1/achats/paiements/",

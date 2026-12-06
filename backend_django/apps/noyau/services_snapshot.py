@@ -13,6 +13,7 @@ from .models import (
     PeriodeFiscale,
     PlateformeConfig,
 )
+from apps.utilisateurs.models import InvitationUtilisateur, MembreEntreprise
 from .serializers import (
     AbonnementEntrepriseSerializer,
     PaiementAbonnementSerializer,
@@ -81,6 +82,40 @@ def construire_utilisateur_snapshot(
     if getattr(utilisateur, "is_staff", False):
         entry["isStaff"] = True
     return entry
+
+
+def construire_invitations_snapshot_depuis_sql(entreprise: Entreprise) -> list[dict[str, Any]]:
+    invitations = (
+        InvitationUtilisateur.objects.select_related("entreprise")
+        .filter(entreprise=entreprise)
+        .order_by("-created_at")
+    )
+    return [
+        {
+            "id": str(invitation.id),
+            "code": invitation.code,
+            "email": invitation.email,
+            "recipientName": invitation.recipient_name,
+            "role": invitation.role,
+            "companyId": str(entreprise.id),
+            "companyName": entreprise.name,
+            "invitedByName": invitation.invited_by_name,
+            "createdAt": (
+                invitation.created_at.isoformat()
+                if invitation.created_at
+                else timezone.now().isoformat()
+            ),
+            "expiresAt": invitation.expires_at.isoformat() if invitation.expires_at else "",
+            "status": invitation.status,
+            "hasActiveMembership": MembreEntreprise.objects.filter(
+                entreprise=entreprise,
+                utilisateur__email__iexact=invitation.email,
+                is_active=True,
+            ).exists(),
+            **({"acceptedAt": invitation.accepted_at.isoformat()} if invitation.accepted_at else {}),
+        }
+        for invitation in invitations
+    ]
 
 
 def construire_dossier_snapshot_depuis_sql(
@@ -203,6 +238,7 @@ def construire_dossier_snapshot_depuis_sql(
         "accounts": [],
         "journalEntries": [],
         "fiscalPeriods": periodes_list,
+        "invitations": construire_invitations_snapshot_depuis_sql(entreprise),
         "taxRates": [],
         "taxDeclarations": [],
         "customers": [],
@@ -337,28 +373,75 @@ def assurer_entreprises_utilisateur_dans_snapshot(
     appartenances: list[Any],
 ) -> dict[str, Any] | None:
     """Garantit que toutes les entreprises SQL d'un utilisateur existent dans EspaceSnapshot."""
+    if not appartenances:
+        return None
+
     snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
     payload = dict(snap.payload) if isinstance(snap.payload, dict) else {}
     companies = dict(payload.get("companies") or {}) if isinstance(payload.get("companies"), dict) else {}
     modifie = False
 
-    noms_existants = {
-        str((c.get("settings") or {}).get("name") or "").strip().lower()
-        for c in companies.values()
-        if isinstance(c, dict)
-    }
     for m in appartenances:
         cid = str(m.entreprise_id)
-        nom_norm = (m.entreprise.name or "").strip().lower()
-        if cid not in companies and nom_norm not in noms_existants:
+        if cid not in companies:
             companies[cid] = construire_dossier_snapshot_depuis_sql(
                 m.entreprise,
                 utilisateur,
                 role=m.role,
                 plan_tier=m.plan_tier or "essai_30j",
             )
-            noms_existants.add(nom_norm)
             modifie = True
+        else:
+            comp = dict(companies[cid]) if isinstance(companies[cid], dict) else {}
+            users_sql = [
+                construire_utilisateur_snapshot(
+                    membre.utilisateur,
+                    role=membre.role,
+                    plan_tier=membre.plan_tier or "essai_30j",
+                    langue_defaut=m.entreprise.language or "fr",
+                )
+                for membre in m.entreprise.membres.select_related("utilisateur")
+                .filter(is_active=True)
+                .order_by("joined_at", "id")
+                if getattr(membre.utilisateur, "is_active", True)
+            ]
+            if comp.get("users") != users_sql:
+                comp["users"] = users_sql
+                companies[cid] = comp
+                modifie = True
+            invitations_sql = construire_invitations_snapshot_depuis_sql(m.entreprise)
+            if comp.get("invitations") != invitations_sql:
+                comp["invitations"] = invitations_sql
+                companies[cid] = comp
+                modifie = True
+            from apps.ventes.models import DocumentVente
+            sales_sql = [
+                {
+                    "id": str(document.id),
+                    "type": document.type,
+                    "number": document.number,
+                    "customerId": str(document.customer_id),
+                    "date": document.date.isoformat(),
+                    "dueDate": document.due_date.isoformat(),
+                    "currency": document.currency,
+                    "exchangeRate": float(document.exchange_rate),
+                    "subtotalCents": document.subtotal_cents,
+                    "discountTotalCents": document.discount_total_cents,
+                    "taxTotalCents": document.tax_total_cents,
+                    "withholdingCents": document.withholding_cents,
+                    "shippingCents": document.shipping_cents,
+                    "totalCents": document.total_cents,
+                    "paidCents": document.paid_cents,
+                    "status": document.status,
+                    "notes": document.notes,
+                    "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
+                }
+                for document in DocumentVente.objects.filter(entreprise=m.entreprise).order_by("-date", "-created_at")
+            ]
+            if comp.get("salesDocuments") != sales_sql:
+                comp["salesDocuments"] = sales_sql
+                companies[cid] = comp
+                modifie = True
 
     if not companies:
         return None

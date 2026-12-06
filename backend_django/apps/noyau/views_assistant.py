@@ -22,7 +22,6 @@ from apps.utilisateurs.services_otp import (
 )
 from apps.utilisateurs.services_telephone import extraire_ip_cliente
 
-from .models import EspaceSnapshot
 from .services_snapshot import assurer_entreprises_utilisateur_dans_snapshot
 from .utils_timezone import normaliser_langue
 
@@ -184,8 +183,6 @@ class AssistantComptableView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
-        from .views import _resoudre_acces_entreprise_snapshot
-
         ip = extraire_ip_cliente(request)
         user_id_str = str(request.user.id)
         try:
@@ -229,6 +226,49 @@ class AssistantComptableView(APIView):
             if role and text:
                 history_clean.append({"role": role, "text": text})
 
+        appartenances = list(
+            request.user.appartenances.select_related("entreprise")
+            .filter(is_active=True)
+            .order_by("entreprise__name", "entreprise_id")
+        )
+        payload = assurer_entreprises_utilisateur_dans_snapshot(request.user, appartenances)
+        payload = payload if isinstance(payload, dict) else {}
+        companies_snapshot = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+        membres_par_entreprise = {str(m.entreprise_id): m for m in appartenances}
+        companies = {
+            company_id: companies_snapshot[company_id]
+            for company_id in membres_par_entreprise
+            if isinstance(companies_snapshot.get(company_id), dict)
+        }
+
+        requested_cid = str(body.get("companyId") or request.headers.get("X-Company-Id") or "").strip()
+        if requested_cid and requested_cid not in membres_par_entreprise:
+            return Response(
+                {"ok": False, "error": "Entreprise introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if not requested_cid:
+            last_active_id = str(getattr(request.user, "last_active_company_id", "") or "")
+            requested_cid = (
+                last_active_id
+                if last_active_id in membres_par_entreprise
+                else next(iter(membres_par_entreprise), "")
+            )
+
+        comp = companies.get(requested_cid) if requested_cid else None
+        if not isinstance(comp, dict):
+            return Response(
+                {"ok": False, "error": "Aucun dossier entreprise actif n'est disponible pour l'assistant."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        membre = membres_par_entreprise.get(requested_cid)
+        if not membre:
+            return Response(
+                {"ok": False, "error": "Entreprise introuvable."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
         api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
         if not api_key or api_key == "MY_GEMINI_API_KEY":
             return Response(
@@ -243,41 +283,7 @@ class AssistantComptableView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
-        appartenances = list(
-            request.user.appartenances.select_related("entreprise").filter(is_active=True)
-        )
-        payload = assurer_entreprises_utilisateur_dans_snapshot(request.user, appartenances)
-        if not payload:
-            snap = EspaceSnapshot.objects.filter(id=1).first()
-            payload = dict(snap.payload) if (snap and isinstance(snap.payload, dict)) else {}
-        companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
-
-        requested_cid = str(
-            body.get("companyId")
-            or request.headers.get("X-Company-Id")
-            or payload.get("activeCompanyId")
-            or ""
-        ).strip()
-        if requested_cid not in companies and companies:
-            requested_cid = next(iter(companies))
-
-        comp = companies.get(requested_cid) if requested_cid else None
-        if not isinstance(comp, dict):
-            return Response(
-                {"ok": False, "error": "Aucun dossier entreprise actif n'est disponible pour l'assistant."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        autorise, role_trouve, _ = _resoudre_acces_entreprise_snapshot(
-            request.user, requested_cid, comp, appartenances
-        )
-        if not autorise:
-            return Response(
-                {"ok": False, "error": "Accès refusé : vous n'êtes pas membre actif de cette entreprise."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        member_role = role_trouve or "Employé"
+        member_role = membre.role
         settings_comp = comp.get("settings") or {}
         comp_name = str(settings_comp.get("name") or "ClairLivre")
         langue = normaliser_langue(

@@ -73,6 +73,22 @@ export function convertirCentimesVersBase(centimesDevise: number, tauxChange: nu
 }
 
 /** Calcule les montants exacts d'une ligne de document (sous-total, remise, taxe, TTC). */
+export function estLigneDocumentValide(parametres: {
+  quantity: number;
+  unitPriceCents: number;
+  discountPercent: number;
+}): boolean {
+  return (
+    Number.isFinite(parametres.quantity) &&
+    parametres.quantity > 0 &&
+    Number.isFinite(parametres.unitPriceCents) &&
+    parametres.unitPriceCents >= 0 &&
+    Number.isFinite(parametres.discountPercent) &&
+    parametres.discountPercent >= 0 &&
+    parametres.discountPercent <= 100
+  );
+}
+
 export function calculerLigneDocument(parametres: {
   quantity: number;
   unitPriceCents: number;

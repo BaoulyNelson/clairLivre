@@ -965,6 +965,44 @@ export interface HorizonPrevisionTresorerie {
   projectedClosingCashCents: number;
 }
 
+export function annualiserMontantFiscalYtd(
+  montantYtdCentimes: number,
+  dateDebutExercice: string,
+  dateFinExercice: string,
+  dateReference: string
+): number {
+  if (!Number.isFinite(montantYtdCentimes)) {
+    throw new RangeError('Le montant YTD doit être un nombre fini.');
+  }
+  const dates = [dateDebutExercice, dateFinExercice, dateReference].map((date) =>
+    Date.parse(`${date}T00:00:00.000Z`)
+  );
+  if (
+    dates.some(
+      (date, index) =>
+        !Number.isFinite(date) ||
+        new Date(date).toISOString().slice(0, 10) !==
+          [dateDebutExercice, dateFinExercice, dateReference][index]
+    )
+  ) {
+    throw new RangeError('Les dates fiscales doivent être au format AAAA-MM-JJ.');
+  }
+
+  const [debut, fin, reference] = dates;
+  const jourMs = 24 * 60 * 60 * 1000;
+  const joursExercice = Math.floor((fin - debut) / jourMs) + 1;
+  if (joursExercice <= 0) {
+    throw new RangeError('La fin de l’exercice doit suivre son début.');
+  }
+  const joursEcoules = Math.max(
+    0,
+    Math.min(joursExercice, Math.floor((reference - debut) / jourMs) + 1)
+  );
+  return joursEcoules === 0
+    ? 0
+    : Math.round((montantYtdCentimes * joursExercice) / joursEcoules);
+}
+
 export function calculerPrevisionTresorerie90Jours(
   entreprise: DossierEntreprise,
   dateReference = '2026-11-22'

@@ -428,21 +428,21 @@ export interface EtatMagasinApplication {
   marquerSauvegardeTelechargee: () => void;
 
   // Ventes & Clients
-  enregistrerClient: (client: Client) => void;
-  enregistrerProduit: (produit: Produit) => void;
+  enregistrerClient: (client: Client) => Promise<ResultatSauvegardeApi>;
+  enregistrerProduit: (produit: Produit) => Promise<ResultatSauvegardeApi>;
   enregistrerDocumentVente: (
     doc: DocumentVente,
     validerEtComptabiliser: boolean
-  ) => { ok: boolean; error?: string };
-  mettreAJourStatutDocumentVente: (docId: string, statut: StatutDocumentVente) => void;
-  convertirDevisEnFacture: (devisId: string) => DocumentVente | null;
+  ) => Promise<{ ok: boolean; error?: string }>;
+  mettreAJourStatutDocumentVente: (docId: string, statut: StatutDocumentVente) => Promise<void>;
+  convertirDevisEnFacture: (devisId: string) => Promise<DocumentVente | null>;
   radierCreanceIrrecouvrable: (factureId: string) => { ok: boolean; error?: string };
   enregistrerEncaissementClient: (paiement: EncaissementClient) => { ok: boolean; error?: string };
   enregistrerRecuVenteImmediat: (
     doc: DocumentVente,
     compteBancaireId: string,
     methode: EncaissementClient['method']
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   imputerAvoirSurFacture: (parametres: {
     creditNoteId: string;
     invoiceId: string;
@@ -462,7 +462,7 @@ export interface EtatMagasinApplication {
       taxRateId: string;
       date: string;
     }[]
-  ) => { ok: boolean; created: number; error?: string };
+  ) => Promise<{ ok: boolean; created: number; error?: string }>;
   enregistrerRemboursementClient: (parametres: {
     customerId: string;
     creditNoteId?: string;
@@ -474,7 +474,7 @@ export interface EtatMagasinApplication {
     notes?: string;
   }) => { ok: boolean; error?: string };
   enregistrerOpportuniteCrm: (opportunite: OpportuniteCrm) => void;
-  convertirOpportuniteEnDevis: (opportuniteId: string) => DocumentVente | null;
+  convertirOpportuniteEnDevis: (opportuniteId: string) => Promise<DocumentVente | null>;
   enregistrerContratClient: (contrat: ContratClient) => void;
   ajouterAvisClient: (avis: Omit<AvisClient, 'id'>) => void;
   basculerPublicationAvisClient: (avisId: string) => void;
@@ -707,8 +707,11 @@ export interface EtatMagasinApplication {
   enregistrerChampPersonnalise: (champ: DefinitionChampPersonnalise) => void;
   enregistrerModeleRecurrent: (modele: ModeleRecurrent) => void;
   basculerStatutModeleRecurrent: (id: string) => void;
-  executerModeleRecurrentMaintenant: (id: string, dateExecution?: string) => { ok: boolean; error?: string };
-  executerTousModelesRecurrentsEchus: (dateReference?: string) => { generatedCount: number };
+  executerModeleRecurrentMaintenant: (
+    id: string,
+    dateExecution?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  executerTousModelesRecurrentsEchus: (dateReference?: string) => Promise<{ generatedCount: number }>;
   enregistrerRegleAutomatisation: (regle: RegleAutomatisation) => void;
   basculerRegleAutomatisation: (id: string) => void;
   creerCalendrierEtalement: (calendrier: CalendrierEtalement) => void;

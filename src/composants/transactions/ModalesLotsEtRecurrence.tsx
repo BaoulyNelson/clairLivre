@@ -80,7 +80,7 @@ export function ModaleRecuVenteComptoir({ onClose }: { onClose: () => void }) {
     taxRatePercent: tr?.ratePercent || 0,
   });
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!clientId || calc.totalCents <= 0) return;
 
@@ -124,7 +124,7 @@ export function ModaleRecuVenteComptoir({ onClose }: { onClose: () => void }) {
       createdAt: new Date().toISOString(),
     };
 
-    const res = enregistrerRecuVenteImmediat(doc, compteBancaireId, methode);
+    const res = await enregistrerRecuVenteImmediat(doc, compteBancaireId, methode);
     if (res.ok) onClose();
   };
 
@@ -633,10 +633,10 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
     },
   ]);
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (mode === 'factures') {
-      const res = comptabiliserLotFacturesVente(
+      const res = await comptabiliserLotFacturesVente(
         lignesVentes.map((r) => ({
           customerId: r.customerId,
           description: r.description,

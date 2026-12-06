@@ -68,6 +68,7 @@ export interface ReponseEspaceApi {
   pendingInvitations?: InvitationUtilisateur[];
   platform?: ConfigPlateforme;
   workspace: InstantaneEspace | null;
+  migrationSaveError?: string;
   usedBytes?: number;
   updatedAt?: string;
 }
@@ -360,6 +361,96 @@ export const clientApi = {
     };
   },
 
+  async creerDocumentVenteServeur(document: {
+    id: string;
+    type: string;
+    number: string;
+    customerId: string;
+    date: string;
+    dueDate: string;
+    currency: string;
+    exchangeRate: number;
+    shippingCents: number;
+    depositAppliedCents: number;
+    subtotalCents: number;
+    discountTotalCents: number;
+    taxTotalCents: number;
+    withholdingCents: number;
+    totalCents: number;
+    paidCents: number;
+    status: string;
+    notes: string;
+    lines: Array<{
+      productId?: string;
+      description: string;
+      quantity: number;
+      unitPriceCents: number;
+      discountPercent: number;
+      taxRateId?: string;
+      accountId?: string;
+      costCenterId?: string;
+      locationId?: string;
+      projectId?: string;
+      billableCustomerId?: string;
+      subtotalCents: number;
+      taxCents: number;
+      totalCents: number;
+    }>;
+  }): Promise<{ ok: boolean; status?: number; error?: string }> {
+    const uuidOrNull = (value?: string) =>
+      value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+        ? value
+        : null;
+    const res = await appelApi<{ detail?: string; error?: string }>(
+      '/api/v1/ventes/documents/',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          type: document.type,
+          number: document.number,
+          customer: document.customerId,
+          date: document.date,
+          due_date: document.dueDate,
+          currency: document.currency,
+          exchange_rate: document.exchangeRate,
+          shipping_cents: document.shippingCents,
+          deposit_applied_cents: document.depositAppliedCents,
+          subtotal_cents: document.subtotalCents,
+          discount_total_cents: document.discountTotalCents,
+          tax_total_cents: document.taxTotalCents,
+          withholding_cents: document.withholdingCents,
+          total_cents: document.totalCents,
+          status: document.status,
+          notes: document.notes,
+          lines: document.lines.map((line) => ({
+            product: line.productId || null,
+            description: line.description,
+            quantity: line.quantity,
+            unit_price_cents: line.unitPriceCents,
+            discount_percent: line.discountPercent,
+            tax_rate_id: line.taxRateId || null,
+            account_id: uuidOrNull(line.accountId),
+            cost_center_id: uuidOrNull(line.costCenterId),
+            location_id: uuidOrNull(line.locationId),
+            project_id: uuidOrNull(line.projectId),
+            billable_customer_id: uuidOrNull(line.billableCustomerId),
+            subtotal_cents: line.subtotalCents,
+            tax_cents: line.taxCents,
+            total_cents: line.totalCents,
+          })),
+        }),
+      }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(res.data, 'Impossible de créer le document de vente sur le serveur.'),
+      };
+    }
+    return { ok: true, status: res.status };
+  },
+
   async sauvegarderEspace(
     workspace: InstantaneEspace
   ): Promise<{ ok: boolean; status?: number; usedBytes?: number; error?: string }> {
@@ -389,6 +480,22 @@ export const clientApi = {
       };
     }
     return { ok: true, status: res.status, usedBytes: res.data.usedBytes };
+  },
+
+  async basculerVerrouillagePeriode(
+    periodeId: string
+  ): Promise<{ ok: boolean; isLocked?: boolean; error?: string }> {
+    const res = await appelApi<{ is_locked?: boolean; detail?: string; error?: string }>(
+      `/api/v1/noyau/periodes-fiscales/${encodeURIComponent(periodeId)}/verrouiller/`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, 'Impossible de modifier le verrouillage de la période.'),
+      };
+    }
+    return { ok: true, isLocked: Boolean(res.data.is_locked) };
   },
 
   async reinitialiserEspace(): Promise<ReponseEspaceApi> {
@@ -1592,6 +1699,7 @@ export const clientApi = {
     companyId?: string;
   }): Promise<{
     ok: boolean;
+    status?: number;
     answer?: string;
     model?: string;
     companyId?: string;
@@ -1644,6 +1752,7 @@ export const clientApi = {
     if (!res.ok || !res.data.ok || !res.data.answer) {
       return {
         ok: false,
+        status: res.status,
         code: res.data.code,
         error:
           res.data.error ||

@@ -95,6 +95,15 @@ class MouvementStock(ModeleEntreprise):
         ordering = ["-date", "-created_at"]
 
 
+class SequenceDocument(ModeleEntreprise):
+    prefix = models.CharField(max_length=16)
+    year = models.PositiveIntegerField()
+    last_sequence = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = [("entreprise", "prefix", "year")]
+
+
 class DocumentVente(ModeleEntreprise):
     class TypeDocument(models.TextChoices):
         DEVIS = "devis", "Devis"
@@ -155,6 +164,23 @@ class DocumentVente(ModeleEntreprise):
     class Meta:
         unique_together = [("entreprise", "number")]
         ordering = ["-date", "-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(shipping_cents__gte=0)
+                    & models.Q(deposit_applied_cents__gte=0)
+                    & models.Q(subtotal_cents__gte=0)
+                    & models.Q(discount_total_cents__gte=0)
+                    & models.Q(tax_total_cents__gte=0)
+                    & models.Q(withholding_cents__gte=0)
+                    & models.Q(total_cents__gte=0)
+                    & models.Q(paid_cents__gte=0)
+                    & models.Q(paid_cents__lte=models.F("total_cents"))
+                    & models.Q(deposit_applied_cents__lte=models.F("total_cents"))
+                ),
+                name="ventes_document_montants_valides",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.number} ({self.get_type_display()})"
@@ -177,6 +203,22 @@ class LigneDocumentVente(models.Model):
     subtotal_cents = models.BigIntegerField(default=0)
     tax_cents = models.BigIntegerField(default=0)
     total_cents = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(quantity__gt=0)
+                    & models.Q(unit_price_cents__gte=0)
+                    & models.Q(discount_percent__gte=0)
+                    & models.Q(discount_percent__lte=100)
+                    & models.Q(subtotal_cents__gte=0)
+                    & models.Q(tax_cents__gte=0)
+                    & models.Q(total_cents__gte=0)
+                ),
+                name="ventes_ligne_montants_valides",
+            )
+        ]
 
 
 class EncaissementClient(ModeleEntreprise):

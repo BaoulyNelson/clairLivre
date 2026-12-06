@@ -326,22 +326,46 @@ function TiroirAssistantIntelligent() {
     setChargement(true);
 
     try {
-      const res = await clientApi.poserQuestionAssistant({
-        question: texteQuestion,
-        history: historiqueEnvoye,
-        companyId,
+      let delaiInterrompu = false;
+      const delai = new Promise<{ ok: false; status: 408; error: string }>((resolve) => {
+        window.setTimeout(() => {
+          delaiInterrompu = true;
+          resolve({
+            ok: false,
+            status: 408,
+            error: "Le serveur met trop longtemps à répondre. Vérifiez votre connexion puis réessayez.",
+          });
+        }, 15_000);
       });
+      const res = await Promise.race([
+        clientApi.poserQuestionAssistant({
+          question: texteQuestion,
+          history: historiqueEnvoye,
+          companyId,
+        }),
+        delai,
+      ]);
 
       setConversations((prev) => {
         const base = prev[companyId] ?? [msgBienvenue];
         if (!res.ok || !res.answer) {
+          const erreur: string =
+            delaiInterrompu && res.status === 408
+              ? (res.error || "Le serveur met trop longtemps à répondre.")
+              : res.status === 401
+                ? 'Votre session a expiré. Reconnectez-vous puis relancez la question.'
+                : res.status === 403
+                  ? "Vous n’avez pas les permissions nécessaires pour interroger cet assistant."
+                  : res.status === 503
+                    ? 'Le service IA Gemini n’est pas configuré ou temporairement indisponible.'
+                    : res.error || dict.superpositions.assistant.erreurJoindre;
           return {
             ...prev,
             [companyId]: [
               ...base,
               {
                 role: 'assistant',
-                text: res.error || dict.superpositions.assistant.erreurJoindre,
+                text: erreur,
                 isError: true,
                 retryQuestion: texteQuestion,
               },

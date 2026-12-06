@@ -13,7 +13,10 @@ import {
   Wrench,
 } from 'lucide-react';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
-import { calculerPrevisionTresorerie90Jours } from '../../moteur/moteurAvance';
+import {
+  annualiserMontantFiscalYtd,
+  calculerPrevisionTresorerie90Jours,
+} from '../../moteur/moteurAvance';
 import { identifiantSuivantMoteur } from '../../moteur/moteurComptable';
 import type { Entrepot, LigneBudget, Produit } from '../../types/comptabilite';
 import { obtenirDecimalesDevise } from '../../configuration/devises';
@@ -45,8 +48,10 @@ function construireLibellesMoisFiscaux(startMonth: number, moisCalendaires: read
 // ----------------------------------------------------------------------------
 export function PanneauBudgetsEtPrevisionnel({
   ytdActualByAccount,
+  ytdRange,
 }: {
   ytdActualByAccount: Map<string, number>;
+  ytdRange: { start: string; end: string; fiscalEnd: string };
 }) {
   const { dict, t } = utiliserTraduction();
   const sDict = dict.stocksEtBudgets;
@@ -63,7 +68,7 @@ export function PanneauBudgetsEtPrevisionnel({
   const [nouveauCompteId, setNouveauCompteId] = useState(
     entreprise.accounts.find((a) => a.nature === 'charges' || a.nature === 'produits')?.id || ''
   );
-  const [saisieBudgetAnnuel, setSaisieBudgetAnnuel] = useState('600000');
+  const [saisieBudgetAnnuel, setSaisieBudgetAnnuel] = useState('');
   const [budgetEnEdition, setBudgetEnEdition] = useState<LigneBudget | null>(null);
   const [valeursMensuelles, setValeursMensuelles] = useState<string[]>([]);
   const [scenario, setScenario] = useState<'optimiste' | 'realiste' | 'prudent' | 'personnalise'>('realiste');
@@ -81,9 +86,18 @@ export function PanneauBudgetsEtPrevisionnel({
       if (acc.nature === 'produits') revenusBaseCentimes += val;
       if (acc.nature === 'charges') chargesBaseCentimes += val;
     });
-    // Annualisation sur 12 mois si la base YTD est issue de la période en cours ou plancher de projection
-    const revenusAnnuelsBase = Math.max(revenusBaseCentimes * 3, versCentimes(2_400_000, baseCurrency));
-    const chargesAnnuellesBase = Math.max(chargesBaseCentimes * 3, versCentimes(1_650_000, baseCurrency));
+    const revenusAnnuelsBase = annualiserMontantFiscalYtd(
+      revenusBaseCentimes,
+      ytdRange.start,
+      ytdRange.fiscalEnd,
+      ytdRange.end
+    );
+    const chargesAnnuellesBase = annualiserMontantFiscalYtd(
+      chargesBaseCentimes,
+      ytdRange.start,
+      ytdRange.fiscalEnd,
+      ytdRange.end
+    );
 
     const revenusProjetes = Math.round(revenusAnnuelsBase * (1 + deltaRevenusPct / 100));
     const chargesProjetees = Math.round(chargesAnnuellesBase * (1 + deltaChargesPct / 100));
@@ -97,7 +111,7 @@ export function PanneauBudgetsEtPrevisionnel({
       resultatNetProjete,
       tresorerieFin12M,
     };
-  }, [entreprise.accounts, ytdActualByAccount, deltaRevenusPct, deltaChargesPct, tauxEncaissementPct, prevision.currentCashCents, baseCurrency]);
+  }, [entreprise.accounts, ytdActualByAccount, ytdRange, deltaRevenusPct, deltaChargesPct, tauxEncaissementPct, prevision.currentCashCents, baseCurrency]);
 
   const appliquerPresetScenario = (preset: 'optimiste' | 'realiste' | 'prudent') => {
     setScenario(preset);
@@ -367,6 +381,8 @@ export function PanneauBudgetsEtPrevisionnel({
             <input
               type="number"
               step={stepDevise}
+              min={stepDevise}
+              required
               value={saisieBudgetAnnuel}
               onChange={(e) => setSaisieBudgetAnnuel(e.target.value)}
               className="w-44 px-2.5 py-1.5 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"

@@ -497,17 +497,66 @@ def _verifier_paiements(paiements, documents, label, statuts_documents_interdits
                 raise ValidationError(f"{label} : le paiement ne peut pas précéder le document lié.")
 
 
-def valider_dates_snapshot(nouveau_workspace, ancien_workspace, roles_par_entreprise=None):
+def _periodes_pour_validation_snapshot(company_id, company, previous):
+    anciennes = previous.get("fiscalPeriods")
+    nouvelles = company.get("fiscalPeriods")
+    periodes = [dict(p) for p in anciennes if isinstance(p, dict)] if isinstance(anciennes, list) else []
+    periodes_sql = {
+        str(p.id): p
+        for p in PeriodeFiscale.objects.filter(entreprise_id=company_id)
+    }
+
+    if not periodes:
+        periodes = [
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "startDate": p.start_date.isoformat(),
+                "endDate": p.end_date.isoformat(),
+                "isLocked": p.is_locked,
+            }
+            for p in periodes_sql.values()
+        ]
+
+    nouvelles_par_id = {
+        str(p.get("id")): p
+        for p in nouvelles
+        if isinstance(p, dict) and p.get("id")
+    } if isinstance(nouvelles, list) else {}
+    for periode in periodes:
+        periode_id = str(periode.get("id") or "")
+        periode_sql = periodes_sql.get(periode_id)
+        candidate = nouvelles_par_id.get(periode_id)
+        if periode_sql:
+            periode["startDate"] = periode_sql.start_date.isoformat()
+            periode["endDate"] = periode_sql.end_date.isoformat()
+            periode["isLocked"] = bool(periode.get("isLocked") or periode_sql.is_locked)
+        if candidate and candidate.get("isLocked") is True:
+            periode["isLocked"] = True
+    return periodes
+
+
+def valider_dates_snapshot(
+    nouveau_workspace,
+    ancien_workspace,
+    roles_par_entreprise=None,
+    company_ids=None,
+):
     anciennes_entreprises = ancien_workspace.get("companies") or {}
     nouvelles_entreprises = nouveau_workspace.get("companies") or {}
     if not isinstance(anciennes_entreprises, dict) or not isinstance(nouvelles_entreprises, dict):
         raise ValidationError("L'objet workspace doit contenir une liste d'entreprises valide.")
 
+    ids_a_valider = set(map(str, company_ids)) if company_ids is not None else None
     for company_id, previous in anciennes_entreprises.items():
+        if ids_a_valider is not None and str(company_id) not in ids_a_valider:
+            continue
         if company_id not in nouvelles_entreprises and isinstance(previous, dict):
             _valider_immutabilite_entreprise({}, previous)
 
     for company_id, company in nouvelles_entreprises.items():
+        if ids_a_valider is not None and str(company_id) not in ids_a_valider:
+            continue
         if not isinstance(company, dict):
             raise ValidationError("Données d'entreprise invalides.")
         previous = anciennes_entreprises.get(company_id) or {}
@@ -518,7 +567,7 @@ def valider_dates_snapshot(nouveau_workspace, ancien_workspace, roles_par_entrep
         _valider_immutabilite_entreprise(company, previous)
         _valider_numeros_uniques(company, previous)
         _valider_transactions_bancaires_simulees(company)
-        periods = company.get("fiscalPeriods")
+        periods = _periodes_pour_validation_snapshot(company_id, company, previous)
 
         sales_documents = _records(company.get("salesDocuments"), "Documents de vente")
         sales_by_id = _records_by_id(sales_documents, "Documents de vente")

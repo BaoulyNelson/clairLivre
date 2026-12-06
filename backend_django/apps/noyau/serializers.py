@@ -204,7 +204,7 @@ class PeriodeFiscaleSerializer(serializers.ModelSerializer):
     class Meta:
         model = PeriodeFiscale
         fields = "__all__"
-        read_only_fields = ["entreprise", "locked_at", "locked_by"]
+        read_only_fields = ["entreprise", "is_locked", "locked_at", "locked_by"]
 
     def validate(self, attrs: dict) -> dict:
         start_date = attrs.get("start_date", getattr(self.instance, "start_date", None))
