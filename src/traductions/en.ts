@@ -48,7 +48,7 @@ export const EN: DictionnaireTraduction = {
   },
   barreSuperieure: {
     boutonNouveau: '+ New',
-    recherchePlaceholder: 'Search customers, invoices, accounts, reports… (Ctrl+K)',
+    recherchePlaceholder: 'Search…',
     notifications: 'Notifications',
     assistant: 'Assistant',
     changerEntreprise: 'Switch Company',

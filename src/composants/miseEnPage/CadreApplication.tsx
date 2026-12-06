@@ -402,7 +402,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               title={dict.barreSuperieure.boutonNouveau}
             >
               <Plus className="w-4 h-4 shrink-0" />
-              {!sidebarCollapsed && <span>{dict.barreSuperieure.boutonNouveau}</span>}
+              {!sidebarCollapsed && <span>{dict.barreSuperieure.boutonNouveau.replace(/^\+\s*/, '')}</span>}
             </button>
           </div>
         )}
@@ -606,11 +606,11 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
       {/* Contenu principal */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Barre supérieure */}
-        <header className="no-print h-14 sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-3">
+        <header className="no-print h-14 sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
           {/* Gauche : Sélecteur d'entreprise + Menu "+ Nouveau" (ou libellé Console plateforme) */}
           {estSuperuserSansDossier ? (
             <div className="flex items-center gap-2 min-w-0">
-              <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-100">
+              <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-100">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="truncate">{t('cadre.consolePlateformeNom', undefined, { nom: plateforme.platformName })}</span>
               </div>
@@ -637,18 +637,19 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 shrink">
               {/* Sélecteur d'entreprise */}
-              <div className="relative">
+              <div className="relative min-w-0">
                 <button
                   type="button"
+                  title={entreprise.settings.name}
                   onClick={() => {
                     setMenuEntrepriseOuvert((o) => !o);
                     setMenuNouveauOuvert(false);
                     setNotifOuvertes(false);
                     setMenuProfilOuvert(false);
                   }}
-                  className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold max-w-[132px] sm:max-w-[260px] cursor-pointer"
+                  className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold w-full max-w-[132px] sm:max-w-[190px] xl:max-w-[230px] cursor-pointer"
                 >
                   {entreprise.settings.logoDataUrl ? (
                     <img
@@ -720,7 +721,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </div>
 
               {/* Menu rapide "+ Nouveau" */}
-              <div className="relative hidden sm:block">
+              <div className="relative hidden sm:block shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -780,18 +781,17 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
             </div>
           )}
 
-          {/* Centre : Recherche globale Ctrl+K */}
+          {/* Centre : Recherche globale (raccourci Ctrl+K conservé) */}
           {!estSuperuserSansDossier && (
             <button
               type="button"
               onClick={() => definirRechercheOuverte(true)}
-              className="hidden lg:flex items-center gap-2.5 flex-1 max-w-md px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer"
+              title={`${dict.cadre.rechercheGlobaleAria} (Ctrl+K)`}
+              aria-label={dict.cadre.rechercheGlobaleAria}
+              className="hidden lg:flex items-center gap-2 flex-1 min-w-0 max-w-[200px] xl:max-w-[260px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs text-slate-500 dark:text-slate-400 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer"
             >
               <Search className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate flex-1 text-left">{dict.barreSuperieure.recherchePlaceholder}</span>
-              <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded">
-                Ctrl+K
-              </kbd>
+              <span className="truncate text-left">{dict.barreSuperieure.recherchePlaceholder}</span>
             </button>
           )}
 
@@ -813,9 +813,10 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                   onClick={() => definirAssistantOuvert(true)}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                   title={dict.cadre.assistantIaTitre}
+                  aria-label={dict.barreSuperieure.assistant}
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                  <span className="hidden sm:inline">{dict.barreSuperieure.assistant}</span>
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="hidden xl:inline">{dict.barreSuperieure.assistant}</span>
                 </button>
               </>
             )}

@@ -48,7 +48,7 @@ export const HT: DictionnaireTraduction = {
   },
   barreSuperieure: {
     boutonNouveau: '+ Nouvo',
-    recherchePlaceholder: 'Chèche kliyan, fakti, kont, rapò… (Ctrl+K)',
+    recherchePlaceholder: 'Chèche…',
     notifications: 'Notifikasyon',
     assistant: 'Asistan',
     changerEntreprise: 'Chanje antrepriz',

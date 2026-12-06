@@ -48,7 +48,7 @@ export const ES: DictionnaireTraduction = {
   },
   barreSuperieure: {
     boutonNouveau: '+ Nuevo',
-    recherchePlaceholder: 'Buscar clientes, facturas, cuentas, informes… (Ctrl+K)',
+    recherchePlaceholder: 'Buscar…',
     notifications: 'Notificaciones',
     assistant: 'Asistente',
     changerEntreprise: 'Cambiar empresa',

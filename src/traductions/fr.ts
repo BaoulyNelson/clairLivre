@@ -48,7 +48,7 @@ export const FR = {
   },
   barreSuperieure: {
     boutonNouveau: '+ Nouveau',
-    recherchePlaceholder: 'Rechercher clients, factures, comptes, rapports… (Ctrl+K)',
+    recherchePlaceholder: 'Rechercher…',
     notifications: 'Notifications',
     assistant: 'Assistant',
     changerEntreprise: "Changer d'entreprise",
