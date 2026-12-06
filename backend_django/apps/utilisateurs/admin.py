@@ -5,6 +5,7 @@ from .models import (
     CodeVerificationSMS,
     DefiReinitialisationMotDePasse,
     InvitationUtilisateur,
+    JetonVerificationEmail,
     JournalLimiteAuth,
     MembreEntreprise,
     Utilisateur,
@@ -20,6 +21,7 @@ class UtilisateurAdmin(UserAdmin):
         "full_name",
         "phone_e164",
         "phone_verified",
+        "email_verified",
         "is_staff",
         "is_superuser",
         "is_active",
@@ -29,13 +31,14 @@ class UtilisateurAdmin(UserAdmin):
         "is_superuser",
         "is_staff",
         "is_active",
+        "email_verified",
         "phone_verified",
         "auth_provider",
         "two_factor_enabled",
     )
     search_fields = ("email", "username", "full_name", "phone_e164")
     ordering = ("email",)
-    readonly_fields = ("id", "last_login", "date_joined", "google_sub", "phone_verified_at")
+    readonly_fields = ("id", "last_login", "date_joined", "google_sub", "phone_verified_at", "email_verified_at")
 
     fieldsets = (
         ("Identifiants", {"fields": ("id", "email", "username", "password")}),
@@ -46,6 +49,8 @@ class UtilisateurAdmin(UserAdmin):
                     "full_name",
                     "job_title",
                     "bio",
+                    "email_verified",
+                    "email_verified_at",
                     "phone",
                     "phone_e164",
                     "phone_verified",
@@ -119,6 +124,25 @@ class CodeVerificationSMSAdmin(admin.ModelAdmin):
 class JournalLimiteAuthAdmin(admin.ModelAdmin):
     list_display = ("scope", "key_hash", "created_at")
     list_filter = ("scope",)
+
+
+@admin.register(JetonVerificationEmail)
+class JetonVerificationEmailAdmin(admin.ModelAdmin):
+    list_display = ("email", "utilisateur", "expires_at", "used_at", "invalidated_at", "created_at")
+    search_fields = ("email", "utilisateur__email")
+    readonly_fields = (
+        "id",
+        "utilisateur",
+        "email",
+        "token_hash",
+        "expires_at",
+        "used_at",
+        "invalidated_at",
+        "resend_available_at",
+        "request_ip",
+        "created_at",
+    )
+    ordering = ("-created_at",)
 
 
 @admin.register(DefiReinitialisationMotDePasse)

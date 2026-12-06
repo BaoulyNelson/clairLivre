@@ -645,6 +645,11 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           return {
             ok: false,
             error: res.error || obtenirDictionnaire().notifications.identifiantsInvalides,
+            code: res.code,
+            email: res.email,
+            requiresEmailVerification: Boolean(
+              res.requiresEmailVerification || res.code === 'EMAIL_NOT_VERIFIED'
+            ),
             retryAfterSeconds: res.retryAfterSeconds,
           };
         }
@@ -955,6 +960,26 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           return {
             ok: false,
             error: res.error || obtenirDictionnaire().notifications.impossibleCreerEspace,
+          };
+        }
+        if (res.requiresEmailVerification || res.status === 'email_verification_required') {
+          const emailCible = res.email || parametres.email.trim().toLowerCase();
+          get().afficherNotification({
+            title: 'Confirmez votre adresse e-mail',
+            description:
+              res.message ||
+              `Un lien de confirmation a été envoyé à ${emailCible}.`,
+            variant: 'info',
+          });
+          return {
+            ok: true,
+            requiresEmailVerification: true,
+            email: emailCible,
+            emailSent: res.emailSent,
+            message: res.message,
+            resendCooldownSeconds: res.resendCooldownSeconds,
+            devVerificationUrl: res.devVerificationUrl,
+            subscriptionStatus: res.subscription?.status,
           };
         }
         const ws =

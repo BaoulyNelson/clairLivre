@@ -27,7 +27,27 @@ const RATELIMIT_FILE = path.join(DATA_DIR, 'auth-limits.json');
 const IDEMPOTENCY_FILE = path.join(DATA_DIR, 'idempotency.json');
 const CONTACT_REQUESTS_FILE = path.join(DATA_DIR, 'contact-requests.json');
 const READ_NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications-lues.json');
+const EMAIL_VERIF_TOKENS_FILE = path.join(DATA_DIR, 'email-verif-tokens.json');
 const OTP_SECRET_FILE = path.join(DATA_DIR, '.otp-secret');
+const REQUIRE_EMAIL_VERIFICATION = ['1', 'true', 'yes', 'oui', 'on'].includes(
+  String(process.env.REQUIRE_EMAIL_VERIFICATION || 'false').trim().toLowerCase()
+);
+const EMAIL_VERIFICATION_TTL_MS = Math.max(
+  300,
+  Number(process.env.EMAIL_VERIFICATION_TTL_SECONDS || 86400) || 86400
+) * 1000;
+const EMAIL_VERIFICATION_COOLDOWN_MS = Math.max(
+  15,
+  Number(process.env.EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS || 60) || 60
+) * 1000;
+const PUBLIC_APP_URL_EXPRESS = String(
+  process.env.PUBLIC_APP_URL ||
+    (process.env.NODE_ENV === 'production'
+      ? 'https://clairlivre.pythonanywhere.com'
+      : 'http://127.0.0.1:3000')
+)
+  .trim()
+  .replace(/\/$/, '');
 const COOKIE_NAME = 'clairlivre_sid';
 
 const OTP_TTL_SECONDS = Math.max(60, Number(process.env.OTP_TTL_SECONDS || 300));
@@ -272,6 +292,97 @@ function calculerAlertesPaiementsExpress(
   }
 
   return alertes;
+}
+
+interface JetonVerifEmailExpress {
+  tokenHash: string;
+  userId: string;
+  email: string;
+  expiresAt: number;
+  resendAvailableAt: number;
+  usedAt: number | null;
+  invalidatedAt: number | null;
+  createdAt: number;
+}
+
+const REGEX_TOKEN_VERIF_EMAIL = /^[A-Za-z0-9_-]{24,180}$/;
+
+function hasherTokenEmailExpress(raw: string): string {
+  return crypto.createHash('sha256').update(raw, 'utf-8').digest('hex');
+}
+
+function chargerJetonsVerifEmail(): JetonVerifEmailExpress[] {
+  assurerDossierDonnees();
+  if (!fs.existsSync(EMAIL_VERIF_TOKENS_FILE)) return [];
+  try {
+    const data = JSON.parse(fs.readFileSync(EMAIL_VERIF_TOKENS_FILE, 'utf-8'));
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+function sauvegarderJetonsVerifEmail(liste: JetonVerifEmailExpress[]): void {
+  assurerDossierDonnees();
+  fs.writeFileSync(EMAIL_VERIF_TOKENS_FILE, JSON.stringify(liste.slice(-500), null, 2), 'utf-8');
+}
+
+function emettreJetonVerifEmailExpress(userId: string, email: string, forcer = false): {
+  cooldownActive: boolean;
+  retryAfterSeconds?: number;
+  resendCooldownSeconds: number;
+  expiresInSeconds: number;
+  devVerificationUrl?: string;
+} {
+  const maintenant = Date.now();
+  const emailNorm = email.trim().toLowerCase();
+  const liste = chargerJetonsVerifEmail();
+  const cooldownSec = Math.round(EMAIL_VERIFICATION_COOLDOWN_MS / 1000);
+  const ttlSec = Math.round(EMAIL_VERIFICATION_TTL_MS / 1000);
+
+  if (!forcer) {
+    const actif = [...liste]
+      .reverse()
+      .find((t) => t.userId === userId && !t.usedAt && !t.invalidatedAt);
+    if (actif && actif.resendAvailableAt > maintenant) {
+      return {
+        cooldownActive: true,
+        retryAfterSeconds: Math.max(1, Math.ceil((actif.resendAvailableAt - maintenant) / 1000)),
+        resendCooldownSeconds: cooldownSec,
+        expiresInSeconds: ttlSec,
+      };
+    }
+  }
+
+  for (const t of liste) {
+    if (t.userId === userId && !t.usedAt && !t.invalidatedAt) {
+      t.invalidatedAt = maintenant;
+    }
+  }
+  const brut = crypto.randomBytes(32).toString('base64url');
+  liste.push({
+    tokenHash: hasherTokenEmailExpress(brut),
+    userId,
+    email: emailNorm,
+    expiresAt: maintenant + EMAIL_VERIFICATION_TTL_MS,
+    resendAvailableAt: maintenant + EMAIL_VERIFICATION_COOLDOWN_MS,
+    usedAt: null,
+    invalidatedAt: null,
+    createdAt: maintenant,
+  });
+  sauvegarderJetonsVerifEmail(liste);
+
+  const lien = `${PUBLIC_APP_URL_EXPRESS}/#/verifier-email?token=${encodeURIComponent(brut)}`;
+  const devMode = process.env.NODE_ENV !== 'production';
+  if (devMode) {
+    console.log(`[EmailVerification][DEV] Lien pour ${emailNorm} : ${lien}`);
+  }
+  return {
+    cooldownActive: false,
+    resendCooldownSeconds: cooldownSec,
+    expiresInSeconds: ttlSec,
+    ...(devMode ? { devVerificationUrl: lien } : {}),
+  };
 }
 
 function extraireSession(req: Request): SessionServeur | null {
@@ -3787,6 +3898,22 @@ async function demarrerServeur(): Promise<void> {
         }
       }
 
+      if (
+        REQUIRE_EMAIL_VERIFICATION &&
+        !utilisateurTrouve.isSuperuser &&
+        utilisateurTrouve.emailVerified === false
+      ) {
+        res.status(403).json({
+          ok: false,
+          code: 'EMAIL_NOT_VERIFIED',
+          requiresEmailVerification: true,
+          email: utilisateurTrouve.email,
+          error:
+            "Votre adresse e-mail n'est pas encore confirmée. Cliquez sur le lien reçu par e-mail ou demandez un nouvel envoi.",
+        });
+        return;
+      }
+
       const maintenant = new Date().toISOString();
       if (entrepriseTrouvee) {
         entrepriseTrouvee.users = entrepriseTrouvee.users.map((u: any) =>
@@ -4543,9 +4670,38 @@ async function demarrerServeur(): Promise<void> {
           preferredLanguage: normaliserLangueServeur(p.language || packInsc.defaultLanguage || geoInsc.language),
         },
       });
+      if (REQUIRE_EMAIL_VERIFICATION && Array.isArray(jeuDonnees.users)) {
+        jeuDonnees.users = jeuDonnees.users.map((u: any) =>
+          u.id === ownerId ? { ...u, emailVerified: false, emailVerifiedAt: null } : u
+        );
+      }
       ws.activeCompanyId = compId;
       ws.companies[compId] = jeuDonnees;
       sauvegarderEspaceServeur(ws);
+
+      if (REQUIRE_EMAIL_VERIFICATION) {
+        const envoi = emettreJetonVerifEmailExpress(ownerId, email, true);
+        const corpsVerif = {
+          ok: true,
+          status: 'email_verification_required',
+          requiresEmailVerification: true,
+          email,
+          emailSent: Boolean(envoi.devVerificationUrl),
+          resendCooldownSeconds: envoi.resendCooldownSeconds,
+          expiresInSeconds: envoi.expiresInSeconds,
+          message: `Compte créé ! Un lien de confirmation a été préparé pour ${email}. Confirmez votre adresse avant de vous connecter.`,
+          subscription,
+          pendingPayment,
+          gatewayResponse,
+          quote: devis,
+          ...(envoi.devVerificationUrl ? { devVerificationUrl: envoi.devVerificationUrl } : {}),
+        };
+        if (idempotencyKey) {
+          enregistrerIdempotency(`signup:${idempotencyKey}`, 201, corpsVerif);
+        }
+        res.status(201).json(corpsVerif);
+        return;
+      }
 
       const session = creerSession(req, res, {
         userId: ownerId,
@@ -4576,6 +4732,126 @@ async function demarrerServeur(): Promise<void> {
         enregistrerIdempotency(`signup:${idempotencyKey}`, 201, corpsReponse);
       }
       res.status(201).json(corpsReponse);
+    });
+
+    app.post('/api/v1/auth/email/verifier/', async (req: Request, res: Response) => {
+      const token = String(req.body?.token || '').trim();
+      if (!REGEX_TOKEN_VERIF_EMAIL.test(token)) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_TOKEN',
+          error: 'Lien de confirmation invalide ou incomplet.',
+        });
+        return;
+      }
+      const hash = hasherTokenEmailExpress(token);
+      const liste = chargerJetonsVerifEmail();
+      const jeton = liste.find((t) => t.tokenHash === hash);
+      if (!jeton) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_TOKEN',
+          error: 'Ce lien de confirmation est introuvable ou invalide.',
+        });
+        return;
+      }
+      const maintenant = Date.now();
+      if (jeton.usedAt) {
+        res.json({
+          ok: true,
+          alreadyVerified: true,
+          email: jeton.email,
+          message: 'Votre adresse e-mail est déjà confirmée. Vous pouvez vous connecter.',
+        });
+        return;
+      }
+      if (jeton.invalidatedAt) {
+        res.status(400).json({
+          ok: false,
+          code: 'TOKEN_SUPERSEDED',
+          error: 'Un nouveau lien de confirmation a été envoyé. Utilisez le plus récent.',
+        });
+        return;
+      }
+      if (jeton.expiresAt <= maintenant) {
+        res.status(400).json({
+          ok: false,
+          code: 'TOKEN_EXPIRED',
+          email: jeton.email,
+          error: 'Ce lien de confirmation a expiré. Demandez un nouvel e-mail de confirmation.',
+        });
+        return;
+      }
+
+      jeton.usedAt = maintenant;
+      for (const autre of liste) {
+        if (autre.userId === jeton.userId && autre.tokenHash !== hash && !autre.usedAt && !autre.invalidatedAt) {
+          autre.invalidatedAt = maintenant;
+        }
+      }
+      sauvegarderJetonsVerifEmail(liste);
+
+      const ws = await chargerEspaceServeur();
+      const nowIso = new Date().toISOString();
+      for (const comp of Object.values<any>(ws.companies || {})) {
+        if (Array.isArray(comp?.users)) {
+          comp.users = comp.users.map((u: any) =>
+            u.id === jeton.userId || String(u.email || '').toLowerCase() === jeton.email
+              ? { ...u, emailVerified: true, emailVerifiedAt: nowIso }
+              : u
+          );
+        }
+      }
+      sauvegarderEspaceServeur(ws);
+      res.json({
+        ok: true,
+        alreadyVerified: false,
+        email: jeton.email,
+        message: 'Adresse e-mail confirmée avec succès ! Vous pouvez maintenant vous connecter.',
+      });
+    });
+
+    app.post('/api/v1/auth/email/renvoyer/', async (req: Request, res: Response) => {
+      const emailNorm = String(req.body?.email || '').trim().toLowerCase();
+      if (!emailNorm || !emailNorm.includes('@') || !emailNorm.split('@')[1]?.includes('.') || emailNorm.length > 254) {
+        res.status(400).json({ ok: false, error: 'Veuillez saisir une adresse e-mail valide.' });
+        return;
+      }
+      const cooldownSec = Math.round(EMAIL_VERIFICATION_COOLDOWN_MS / 1000);
+      const msgGenerique =
+        "Si un compte en attente de confirmation correspond à cette adresse, un nouvel e-mail de confirmation vient d'être envoyé.";
+      const ws = await chargerEspaceServeur();
+      let cible: any = null;
+      for (const comp of Object.values<any>(ws.companies || {})) {
+        const match = (comp?.users || []).find(
+          (u: any) => String(u.email || '').trim().toLowerCase() === emailNorm && u.active !== false
+        );
+        if (match) {
+          cible = match;
+          break;
+        }
+      }
+      if (!cible || cible.emailVerified !== false) {
+        res.json({ ok: true, message: msgGenerique, resendCooldownSeconds: cooldownSec });
+        return;
+      }
+      const envoi = emettreJetonVerifEmailExpress(cible.id, emailNorm, false);
+      if (envoi.cooldownActive) {
+        res.status(429).json({
+          ok: false,
+          code: 'RESEND_COOLDOWN',
+          retryAfterSeconds: envoi.retryAfterSeconds,
+          error: `Veuillez patienter ${envoi.retryAfterSeconds} seconde(s) avant de demander un nouvel envoi.`,
+        });
+        return;
+      }
+      res.json({
+        ok: true,
+        emailSent: Boolean(envoi.devVerificationUrl),
+        resendCooldownSeconds: envoi.resendCooldownSeconds,
+        message: msgGenerique,
+        ...(envoi.devVerificationUrl ? { devVerificationUrl: envoi.devVerificationUrl } : {}),
+      });
     });
 
     // Vérification en lecture seule d'une invitation (ne consomme jamais le code)

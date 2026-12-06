@@ -22,7 +22,9 @@ from .views import (
     ProfilTelephoneVerifierOtpView,
     ReinitialiserMotDePasseView,
     RenvoyerOtpTelephoneView,
+    RenvoyerVerificationEmailView,
     RepondreInvitationView,
+    VerifierEmailView,
     VerifierInvitationView,
     VerifierOtpTelephoneView,
 )
@@ -39,6 +41,8 @@ urlpatterns = [
     path("telephone/renvoyer-otp/", RenvoyerOtpTelephoneView.as_view(), name="auth-telephone-renvoyer-otp"),
     path("deconnexion/", DeconnexionJwtView.as_view(), name="auth-deconnexion"),
     path("inscription/", InscriptionEspaceView.as_view(), name="auth-inscription"),
+    path("email/verifier/", VerifierEmailView.as_view(), name="auth-email-verifier"),
+    path("email/renvoyer/", RenvoyerVerificationEmailView.as_view(), name="auth-email-renvoyer"),
     path("invitation/", AccepterInvitationView.as_view(), name="auth-invitation"),
     path("invitation/verifier/", VerifierInvitationView.as_view(), name="auth-invitation-verifier"),
     path("accepter-invitation/", AccepterInvitationView.as_view(), name="auth-accepter-invitation"),

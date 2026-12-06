@@ -102,6 +102,11 @@ from .services_telephone import (
     masquer_telephone,
     normaliser_telephone_e164,
 )
+from .services_verification_email import (
+    consommer_jeton_verification_email,
+    creer_et_envoyer_verification_email,
+    verification_email_requise,
+)
 
 logger = logging.getLogger("clairlivre.auth")
 
@@ -477,6 +482,29 @@ class ConnexionJwtView(APIView):
             return Response(
                 {"detail": "Identifiant ou mot de passe incorrect."},
                 status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        if (
+            verification_email_requise()
+            and not utilisateur.is_superuser
+            and not getattr(utilisateur, "email_verified", True)
+        ):
+            return Response(
+                {
+                    "ok": False,
+                    "code": "EMAIL_NOT_VERIFIED",
+                    "requiresEmailVerification": True,
+                    "email": utilisateur.email,
+                    "detail": (
+                        "Votre adresse e-mail n'est pas encore confirmée. "
+                        "Cliquez sur le lien reçu par e-mail ou demandez un nouvel envoi."
+                    ),
+                    "error": (
+                        "Votre adresse e-mail n'est pas encore confirmée. "
+                        "Cliquez sur le lien reçu par e-mail ou demandez un nouvel envoi."
+                    ),
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         utilisateur.last_login = timezone.now()
@@ -1079,6 +1107,8 @@ class InscriptionEspaceView(APIView):
             email=email,
             nom_societe=data["company_name"].strip(),
         )
+        exiger_verif_email = verification_email_requise()
+        maintenant_inscription = timezone.now()
         utilisateur = Utilisateur.objects.create_user(
             email=email,
             username=username or email,
@@ -1087,9 +1117,11 @@ class InscriptionEspaceView(APIView):
             phone=phone_e164 or "",
             phone_e164=phone_e164,
             phone_verified=False,
+            email_verified=not exiger_verif_email,
+            email_verified_at=None if exiger_verif_email else maintenant_inscription,
             two_factor_enabled=data["two_factor_enabled"],
             preferred_language=entreprise.language,
-            password_updated_at=timezone.now(),
+            password_updated_at=maintenant_inscription,
             last_active_company=entreprise,
         )
         MembreEntreprise.objects.create(
@@ -1142,6 +1174,39 @@ class InscriptionEspaceView(APIView):
             periode=periode_initiale,
             set_active=True,
         )
+        if exiger_verif_email:
+            envoi = creer_et_envoyer_verification_email(
+                utilisateur,
+                request_ip=extraire_ip_cliente(request),
+                language=entreprise.language,
+                forcer=True,
+            )
+            message_verif = (
+                f"Compte créé ! Un lien de confirmation a été envoyé à {utilisateur.email}. "
+                "Cliquez sur ce lien avant de vous connecter."
+                if envoi.get("sent")
+                else (
+                    f"Compte créé pour {utilisateur.email}, mais l'envoi automatique de l'e-mail "
+                    "n'est pas encore configuré sur le serveur. Contactez l'administrateur ou réessayez plus tard."
+                )
+            )
+            payload_verif = {
+                "ok": True,
+                "status": "email_verification_required",
+                "requiresEmailVerification": True,
+                "email": utilisateur.email,
+                "emailSent": bool(envoi.get("sent")),
+                "resendCooldownSeconds": int(envoi.get("resendCooldownSeconds", 60)),
+                "expiresInSeconds": int(envoi.get("expiresInSeconds", 86400)),
+                "message": message_verif,
+                "subscription": AbonnementEntrepriseSerializer(abonnement).data,
+                "quote": devis_final,
+                "payment": PaiementAbonnementSerializer(paiement).data if paiement else None,
+            }
+            if envoi.get("devVerificationUrl"):
+                payload_verif["devVerificationUrl"] = envoi["devVerificationUrl"]
+            return Response(payload_verif, status=status.HTTP_201_CREATED)
+
         return _reponse_auth_avec_cookies(
             request,
             {
@@ -1156,6 +1221,159 @@ class InscriptionEspaceView(APIView):
             },
             status_code=status.HTTP_201_CREATED,
         )
+
+
+class VerifierEmailView(APIView):
+    """Confirme une adresse e-mail à partir d'un jeton à usage unique (POST uniquement)."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        ip = extraire_ip_cliente(request)
+        try:
+            verifier_limite("email_verify_ip", ip, 20)
+        except ErreurLimiteDebit as exc:
+            return Response(
+                {
+                    "ok": False,
+                    "error": str(exc),
+                    "detail": str(exc),
+                    "retryAfterSeconds": exc.retry_after_seconds,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        body = request.data if isinstance(request.data, dict) else {}
+        token = str(body.get("token") or "").strip()
+        if not token:
+            return Response(
+                {
+                    "ok": False,
+                    "code": "INVALID_TOKEN",
+                    "error": "Jeton de confirmation manquant.",
+                    "detail": "Jeton de confirmation manquant.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        enregistrer_evenement_limite("email_verify_ip", ip)
+        res = consommer_jeton_verification_email(token)
+        if not res.get("ok"):
+            code_http = (
+                status.HTTP_503_SERVICE_UNAVAILABLE
+                if res.get("code") == "SCHEMA_NOT_READY"
+                else status.HTTP_400_BAD_REQUEST
+            )
+            return Response(
+                {
+                    **res,
+                    "detail": res.get("error") or "Lien de confirmation invalide.",
+                },
+                status=code_http,
+            )
+        return Response(res, status=status.HTTP_200_OK)
+
+
+class RenvoyerVerificationEmailView(APIView):
+    """Renvoie un lien de confirmation à usage unique (protégé par limite de débit et anti-énumération)."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        ip = extraire_ip_cliente(request)
+        body = request.data if isinstance(request.data, dict) else {}
+        email_norm = str(body.get("email") or "").strip().lower()
+        if not email_norm or "@" not in email_norm or "." not in email_norm.split("@")[-1] or len(email_norm) > 254:
+            return Response(
+                {
+                    "ok": False,
+                    "error": "Veuillez saisir une adresse e-mail valide.",
+                    "detail": "Veuillez saisir une adresse e-mail valide.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            verifier_limite("email_resend_ip", ip, 10)
+            verifier_limite("email_resend_addr", email_norm, 5)
+        except ErreurLimiteDebit as exc:
+            return Response(
+                {
+                    "ok": False,
+                    "error": str(exc),
+                    "detail": str(exc),
+                    "retryAfterSeconds": exc.retry_after_seconds,
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        enregistrer_evenement_limite("email_resend_ip", ip)
+        enregistrer_evenement_limite("email_resend_addr", email_norm)
+
+        cooldown_defaut = max(
+            15, int(getattr(settings, "EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS", 60) or 60)
+        )
+        msg_generique = (
+            "Si un compte en attente de confirmation correspond à cette adresse, "
+            "un nouvel e-mail de confirmation vient d'être envoyé."
+        )
+
+        try:
+            utilisateur = Utilisateur.objects.filter(email__iexact=email_norm).first()
+            if not utilisateur or not utilisateur.is_active or getattr(utilisateur, "email_verified", True):
+                return Response(
+                    {
+                        "ok": True,
+                        "message": msg_generique,
+                        "resendCooldownSeconds": cooldown_defaut,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+            envoi = creer_et_envoyer_verification_email(
+                utilisateur,
+                request_ip=ip,
+                language=resoudre_langue_requete(request),
+                forcer=False,
+            )
+        except DatabaseError:
+            return Response(
+                {
+                    "ok": False,
+                    "error": "La table de vérification e-mail n'est pas encore migrée (python manage.py migrate).",
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if envoi.get("cooldownActive"):
+            restant = int(envoi.get("retryAfterSeconds") or cooldown_defaut)
+            return Response(
+                {
+                    "ok": False,
+                    "code": "RESEND_COOLDOWN",
+                    "retryAfterSeconds": restant,
+                    "error": f"Veuillez patienter {restant} seconde(s) avant de demander un nouvel envoi.",
+                    "detail": f"Veuillez patienter {restant} seconde(s) avant de demander un nouvel envoi.",
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        reponse = {
+            "ok": True,
+            "emailSent": bool(envoi.get("sent")),
+            "resendCooldownSeconds": int(envoi.get("resendCooldownSeconds", cooldown_defaut)),
+            "message": (
+                msg_generique
+                if envoi.get("sent")
+                else (
+                    "Impossible d'envoyer l'e-mail car le serveur SMTP n'est pas encore configuré. "
+                    "Contactez l'administrateur de la plateforme."
+                )
+            ),
+        }
+        if envoi.get("devVerificationUrl"):
+            reponse["devVerificationUrl"] = envoi["devVerificationUrl"]
+        return Response(reponse, status=status.HTTP_200_OK)
 
 
 class VerifierInvitationView(APIView):
@@ -1753,8 +1971,13 @@ class ConnexionGoogleView(APIView):
             utilisateur.auth_provider = Utilisateur.FournisseurAuth.GOOGLE
             utilisateur.google_sub = google_sub
             utilisateur.google_email = email
+            champs_maj = ["auth_provider", "google_sub", "google_email", "last_login"]
+            if not getattr(utilisateur, "email_verified", True):
+                utilisateur.email_verified = True
+                utilisateur.email_verified_at = timezone.now()
+                champs_maj.extend(["email_verified", "email_verified_at"])
             utilisateur.last_login = timezone.now()
-            utilisateur.save(update_fields=["auth_provider", "google_sub", "google_email", "last_login"])
+            utilisateur.save(update_fields=champs_maj)
             _synchroniser_session_admin(request, utilisateur)
             workspace = _charger_workspace_connexion(utilisateur)
             return _reponse_auth_avec_cookies(
@@ -1860,6 +2083,8 @@ class ConnexionGoogleView(APIView):
                 phone=phone_e164 or "",
                 phone_e164=phone_e164,
                 phone_verified=False,
+                email_verified=True,
+                email_verified_at=timezone.now(),
                 two_factor_enabled=bool(data.get("two_factor_enabled", False)),
                 preferred_language=entreprise.language,
                 auth_provider=Utilisateur.FournisseurAuth.GOOGLE,
@@ -1999,6 +2224,8 @@ class ConnexionGoogleView(APIView):
                 phone=phone_e164 or "",
                 phone_e164=phone_e164,
                 phone_verified=False,
+                email_verified=True,
+                email_verified_at=timezone.now(),
                 two_factor_enabled=bool(data.get("two_factor_enabled", False)),
                 preferred_language=resoudre_langue_requete(request, entreprise=inv.entreprise),
                 auth_provider=Utilisateur.FournisseurAuth.GOOGLE,

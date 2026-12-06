@@ -332,6 +332,17 @@ EMAIL_BACKEND = os.environ.get(
     else ("django.core.mail.backends.console.EmailBackend" if DEBUG else "django.core.mail.backends.smtp.EmailBackend"),
 )
 PASSWORD_RESET_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TTL_SECONDS", "900") or "900")
+PUBLIC_APP_URL = (
+    os.environ.get("PUBLIC_APP_URL")
+    or ("http://127.0.0.1:3000" if DEBUG else "https://clairlivre.pythonanywhere.com")
+).strip().rstrip("/")
+REQUIRE_EMAIL_VERIFICATION = _env_bool("REQUIRE_EMAIL_VERIFICATION", default=False)
+EMAIL_VERIFICATION_TTL_SECONDS = max(
+    300, int(os.environ.get("EMAIL_VERIFICATION_TTL_SECONDS", "86400") or "86400")
+)
+EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS = max(
+    15, int(os.environ.get("EMAIL_VERIFICATION_RESEND_COOLDOWN_SECONDS", "60") or "60")
+)
 CONTACT_NOTIFICATION_EMAIL = os.environ.get("CONTACT_NOTIFICATION_EMAIL", "").strip()
 CONTACT_RATE_LIMIT_IP_15M = int(os.environ.get("CONTACT_RATE_LIMIT_IP_15M", "10") or "10")
 

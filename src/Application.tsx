@@ -2,8 +2,12 @@
 // POINT D'ENTRÉE APPLICATIF — CLAIRLIVRE
 // ============================================================================
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Building2, LogOut, Plus, User } from 'lucide-react';
+import {
+  PageVerificationEmail,
+  extraireJetonVerificationDepuisHash,
+} from './composants/authentification/VerificationEmailComposants';
 import {
   BoutonPrincipal,
   BoutonSecondaire,
@@ -65,9 +69,22 @@ export default function Application() {
   const entrepriseActive = workspace.companies[workspace.activeCompanyId];
   const estSuperuserSansDossier = isAuthenticated && isSuperuser && attachedCompaniesCount === 0;
 
+  const [routeVerifEmail, setRouteVerifEmail] = useState(() =>
+    extraireJetonVerificationDepuisHash()
+  );
+  const [emailPreRempliVerif, setEmailPreRempliVerif] = useState<string | undefined>(undefined);
+
   useEffect(() => {
     void initialiserDepuisApi();
   }, [initialiserDepuisApi]);
+
+  useEffect(() => {
+    const syncVerifRoute = () => {
+      setRouteVerifEmail(extraireJetonVerificationDepuisHash());
+    };
+    window.addEventListener('hashchange', syncVerifRoute);
+    return () => window.removeEventListener('hashchange', syncVerifRoute);
+  }, []);
 
   useEffect(() => {
     document.title = `${plateforme.platformName} — ${plateforme.tagline}`;
@@ -76,6 +93,9 @@ export default function Application() {
   // Synchronisation avec la navigation navigateur (boutons Précédent / Suivant & changement d'entreprise via URL)
   useEffect(() => {
     const onHashChange = () => {
+      if (extraireJetonVerificationDepuisHash().estRouteVerification) {
+        return;
+      }
       const nav = analyserNavigationUrl();
       if (
         nav.companyIdFromUrl &&
@@ -204,6 +224,25 @@ export default function Application() {
     }
   };
 
+  if (routeVerifEmail.estRouteVerification) {
+    return (
+      <>
+        <PageVerificationEmail
+          token={routeVerifEmail.token}
+          platformName={plateforme.platformName}
+          onTerminer={(emailConfirme) => {
+            if (emailConfirme) {
+              setEmailPreRempliVerif(emailConfirme);
+            }
+            window.location.hash = '#/';
+            setRouteVerifEmail({ estRouteVerification: false, token: '' });
+          }}
+        />
+        <ConteneurNotifications />
+      </>
+    );
+  }
+
   if (!apiReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
@@ -218,7 +257,10 @@ export default function Application() {
   return (
     <>
       {!isAuthenticated || viewingPublicLanding ? (
-        <PageAccueilPublique />
+        <PageAccueilPublique
+          initialVerifiedEmail={emailPreRempliVerif}
+          onInitialVerifiedEmailConsumed={() => setEmailPreRempliVerif(undefined)}
+        />
       ) : (
         <>
           <CadreApplication>

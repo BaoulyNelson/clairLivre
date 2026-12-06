@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import heroBureauImg from '../assets/images/hero_clairlivre_bureau_1795441720252.jpg';
 import { SelecteurForfaitSouscription } from '../composants/abonnement/SelecteurForfaitSouscription';
+import { CarteConfirmationEmailEnAttente } from '../composants/authentification/VerificationEmailComposants';
 import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
 import { ChampTelephoneInternational } from '../composants/interface/ChampTelephoneInternational';
 import {
@@ -94,7 +95,13 @@ function IconeGoogle({ className = 'w-4 h-4' }: { className?: string }) {
   );
 }
 
-export function PageAccueilPublique() {
+export function PageAccueilPublique({
+  initialVerifiedEmail,
+  onInitialVerifiedEmailConsumed,
+}: {
+  initialVerifiedEmail?: string;
+  onInitialVerifiedEmailConsumed?: () => void;
+} = {}) {
   const {
     workspace,
     isAuthenticated,
@@ -230,6 +237,7 @@ export function PageAccueilPublique() {
   const [connexionEnCours, setConnexionEnCours] = useState(false);
   const [maintenantMs, setMaintenantMs] = useState(() => Date.now());
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
+  const [emailNonVerifieConnexion, setEmailNonVerifieConnexion] = useState<string | null>(null);
   const [succesConnexion, setSuccesConnexion] = useState<string | null>(null);
   const [modaleDonOuverte, setModaleDonOuverte] = useState(false);
 
@@ -274,6 +282,28 @@ export function PageAccueilPublique() {
   const [inscriptionEnCours, setInscriptionEnCours] = useState(false);
   const [ins2FA, setIns2FA] = useState(false);
   const [erreurInscription, setErreurInscription] = useState<string | null>(null);
+  const [attenteVerifEmailInscription, setAttenteVerifEmailInscription] = useState<{
+    email: string;
+    message?: string;
+    emailSent?: boolean;
+    cooldown?: number;
+    devVerificationUrl?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!initialVerifiedEmail) return;
+    setOngletAcces('connexion');
+    setModeConnexion('identifiant');
+    setLoginIdentifiant(initialVerifiedEmail);
+    setErreurConnexion(null);
+    setEmailNonVerifieConnexion(null);
+    setAttenteVerifEmailInscription(null);
+    const cible = document.getElementById('acces-espace');
+    if (cible) {
+      cible.scrollIntoView({ behavior: 'smooth' });
+    }
+    onInitialVerifiedEmailConsumed?.();
+  }, [initialVerifiedEmail, onInitialVerifiedEmailConsumed]);
 
   const appliquerPackSignup = (codePack: CodePackPays) => {
     const pack = obtenirPackPays(codePack);
@@ -725,6 +755,7 @@ export function PageAccueilPublique() {
   const gererSoumissionConnexion = async (e: React.FormEvent) => {
     e.preventDefault();
     setErreurConnexion(null);
+    setEmailNonVerifieConnexion(null);
     setConnexionEnCours(true);
     try {
       const res = await connecterParIdentifiants({
@@ -738,6 +769,11 @@ export function PageAccueilPublique() {
         return;
       }
       if (!res.ok) {
+        if (res.requiresEmailVerification || res.code === 'EMAIL_NOT_VERIFIED') {
+          const emailCible =
+            res.email || (loginIdentifiant.includes('@') ? loginIdentifiant.trim().toLowerCase() : '');
+          setEmailNonVerifieConnexion(emailCible || null);
+        }
         setErreurConnexion(res.error || tr.acces.errConnexion);
       }
     } finally {
@@ -1046,6 +1082,17 @@ export function PageAccueilPublique() {
       });
       if (!res.ok) {
         setErreurInscription(res.error || tr.acces.insErrCreation);
+        return;
+      }
+      if (res.requiresEmailVerification) {
+        setErreurInscription(null);
+        setAttenteVerifEmailInscription({
+          email: res.email || insCourriel.trim().toLowerCase(),
+          message: res.message,
+          emailSent: res.emailSent,
+          cooldown: res.resendCooldownSeconds ?? 60,
+          devVerificationUrl: res.devVerificationUrl,
+        });
       }
     } finally {
       setInscriptionEnCours(false);
@@ -1911,7 +1958,13 @@ export function PageAccueilPublique() {
 
                             {erreurConnexion && (
                               <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-                                {erreurConnexion}
+                                <p>{erreurConnexion}</p>
+                                {emailNonVerifieConnexion && (
+                                  <CarteConfirmationEmailEnAttente
+                                    variante="inline"
+                                    email={emailNonVerifieConnexion}
+                                  />
+                                )}
                               </div>
                             )}
 
@@ -2491,29 +2544,48 @@ export function PageAccueilPublique() {
                       </div>
                     )}
 
-                    <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {tr.acces.insNoteIsolement}
-                      </span>
-                      <BoutonPrincipal
-                        type="submit"
-                        disabled={
-                          inscriptionEnCours ||
-                          (insPlanCode !== 'gratuit_limite' &&
-                            insModalite === 'achat' &&
-                            Boolean(insDevis && !insDevis.pricingConfigured))
-                        }
-                      >
-                        {inscriptionEnCours
-                          ? tr.acces.insCreationEnCours
-                          : insPlanCode === 'gratuit_limite'
-                            ? tr.acces.insCreerGratuit
-                            : insModalite === 'essai'
-                              ? tr.acces.insDemarrerEssai
-                              : tr.acces.insCreerEtPayer}{' '}
-                        <ArrowRight className="w-4 h-4" />
-                      </BoutonPrincipal>
-                    </div>
+                    {attenteVerifEmailInscription ? (
+                      <CarteConfirmationEmailEnAttente
+                        variante="carte"
+                        email={attenteVerifEmailInscription.email}
+                        messageInitial={attenteVerifEmailInscription.message}
+                        emailSentInitial={attenteVerifEmailInscription.emailSent}
+                        cooldownInitial={attenteVerifEmailInscription.cooldown ?? 60}
+                        devVerificationUrlInitial={attenteVerifEmailInscription.devVerificationUrl}
+                        onAllerConnexion={(emailConfirme) => {
+                          setLoginIdentifiant(emailConfirme);
+                          setModeConnexion('identifiant');
+                          setErreurConnexion(null);
+                          setEmailNonVerifieConnexion(null);
+                          setAttenteVerifEmailInscription(null);
+                          setOngletAcces('connexion');
+                        }}
+                      />
+                    ) : (
+                      <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {tr.acces.insNoteIsolement}
+                        </span>
+                        <BoutonPrincipal
+                          type="submit"
+                          disabled={
+                            inscriptionEnCours ||
+                            (insPlanCode !== 'gratuit_limite' &&
+                              insModalite === 'achat' &&
+                              Boolean(insDevis && !insDevis.pricingConfigured))
+                          }
+                        >
+                          {inscriptionEnCours
+                            ? tr.acces.insCreationEnCours
+                            : insPlanCode === 'gratuit_limite'
+                              ? tr.acces.insCreerGratuit
+                              : insModalite === 'essai'
+                                ? tr.acces.insDemarrerEssai
+                                : tr.acces.insCreerEtPayer}{' '}
+                          <ArrowRight className="w-4 h-4" />
+                        </BoutonPrincipal>
+                      </div>
+                    )}
                   </form>
                 )}
 

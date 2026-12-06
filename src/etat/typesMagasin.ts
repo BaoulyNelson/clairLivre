@@ -173,6 +173,9 @@ export interface EtatMagasinApplication {
     ok: boolean;
     requires2FA?: boolean;
     userPreview?: { name: string; role: TypeRole; companyName: string };
+    requiresEmailVerification?: boolean;
+    code?: string;
+    email?: string;
     error?: string;
     retryAfterSeconds?: number;
   }>;
@@ -243,7 +246,18 @@ export interface EtatMagasinApplication {
     billingCycle?: FrequenceFacturation;
     idempotencyKey?: string;
     twoFactorEnabled?: boolean;
-  }) => Promise<{ ok: boolean; error?: string; requiresPayment?: boolean; subscriptionStatus?: StatutAbonnement }>;
+  }) => Promise<{
+    ok: boolean;
+    error?: string;
+    requiresPayment?: boolean;
+    requiresEmailVerification?: boolean;
+    email?: string;
+    emailSent?: boolean;
+    message?: string;
+    resendCooldownSeconds?: number;
+    devVerificationUrl?: string;
+    subscriptionStatus?: StatutAbonnement;
+  }>;
   accepterInvitation: (parametres: {
     codeOrEmail: string;
     fullName?: string;

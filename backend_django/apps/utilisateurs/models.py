@@ -32,6 +32,8 @@ class GestionnaireUtilisateur(BaseUserManager):
     def create_superuser(self, email: str, password: str, **extra_fields):
         extra_fields.setdefault("is_staff", True)
         extra_fields.setdefault("is_superuser", True)
+        extra_fields.setdefault("email_verified", True)
+        extra_fields.setdefault("email_verified_at", timezone.now())
         return self._create_user(email, password, **extra_fields)
 
 
@@ -49,6 +51,8 @@ class Utilisateur(AbstractUser):
     phone_e164 = models.CharField(max_length=24, unique=True, null=True, blank=True, default=None, db_index=True)
     phone_verified = models.BooleanField(default=False)
     phone_verified_at = models.DateTimeField(null=True, blank=True)
+    email_verified = models.BooleanField(default=True, db_index=True)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
     bio = models.TextField(blank=True, default="")
     two_factor_enabled = models.BooleanField(default=False)
     auth_provider = models.CharField(max_length=16, choices=FournisseurAuth.choices, default=FournisseurAuth.LOCAL)
@@ -231,5 +235,37 @@ class DefiReinitialisationMotDePasse(models.Model):
         indexes = [
             models.Index(fields=["utilisateur", "created_at"]),
         ]
+
+
+class JetonVerificationEmail(models.Model):
+    """Jeton haché (SHA-256) à usage unique et durée limitée pour confirmer une adresse e-mail."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey(
+        Utilisateur,
+        on_delete=models.CASCADE,
+        related_name="jetons_verification_email",
+    )
+    email = models.EmailField()
+    token_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+    resend_available_at = models.DateTimeField()
+    request_ip = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Jeton de vérification e-mail"
+        verbose_name_plural = "Jetons de vérification e-mail"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["utilisateur", "created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        etat = "utilisé" if self.used_at else ("invalidé" if self.invalidated_at else "actif")
+        return f"{self.email} ({etat})"
+
 
 

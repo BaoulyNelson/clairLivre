@@ -84,9 +84,12 @@ export interface ReponseEspaceApi {
 
 export interface ReponseAuthApi {
   ok: boolean;
-  status?: 'authenticated' | 'onboarding_required';
+  status?: 'authenticated' | 'onboarding_required' | 'email_verification_required';
   requires2FA?: boolean;
   requiresPhoneOtp?: boolean;
+  requiresEmailVerification?: boolean;
+  emailSent?: boolean;
+  devVerificationUrl?: string;
   challengeId?: string;
   channel?: 'email' | 'sms';
   maskedPhone?: string;
@@ -156,6 +159,8 @@ const CHEMINS_SANS_AUTO_REFRESH = [
   '/api/v1/auth/connexion/',
   '/api/v1/auth/connexion-rapide/',
   '/api/v1/auth/inscription/',
+  '/api/v1/auth/email/verifier/',
+  '/api/v1/auth/email/renvoyer/',
   '/api/v1/auth/jeton/rafraichir/',
   '/api/v1/auth/deconnexion/',
   '/api/v1/auth/google/',
@@ -711,6 +716,9 @@ export const clientApi = {
       return {
         ok: false,
         error: res.data.detail,
+        code: res.data.code,
+        email: res.data.email,
+        requiresEmailVerification: res.data.requiresEmailVerification,
         requires2FA: res.data.requires2FA,
         userPreview: res.data.userPreview,
         retryAfterSeconds: res.data.retryAfterSeconds,
@@ -913,6 +921,86 @@ export const clientApi = {
       };
     }
     return res.data;
+  },
+
+  async verifierEmailServeur(token: string): Promise<{
+    ok: boolean;
+    alreadyVerified?: boolean;
+    email?: string;
+    code?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      alreadyVerified?: boolean;
+      email?: string;
+      code?: string;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/verifier/', {
+      method: 'POST',
+      body: JSON.stringify({ token: token.trim() }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: res.data.code,
+        email: res.data.email,
+        error: extraireMessageErreurApi(
+          res.data,
+          'Ce lien de confirmation est invalide ou expiré.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      alreadyVerified: Boolean(res.data.alreadyVerified),
+      email: res.data.email,
+      message: res.data.message,
+    };
+  },
+
+  async renvoyerVerificationEmailServeur(email: string): Promise<{
+    ok: boolean;
+    emailSent?: boolean;
+    resendCooldownSeconds?: number;
+    retryAfterSeconds?: number;
+    devVerificationUrl?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      emailSent?: boolean;
+      resendCooldownSeconds?: number;
+      retryAfterSeconds?: number;
+      devVerificationUrl?: string;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/renvoyer/', {
+      method: 'POST',
+      body: JSON.stringify({ email: email.trim().toLowerCase() }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        retryAfterSeconds: res.data.retryAfterSeconds,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible de renvoyer l'e-mail de confirmation."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      emailSent: res.data.emailSent,
+      resendCooldownSeconds: res.data.resendCooldownSeconds,
+      devVerificationUrl: res.data.devVerificationUrl,
+      message: res.data.message,
+    };
   },
 
   async accepterInvitation(parametres: {

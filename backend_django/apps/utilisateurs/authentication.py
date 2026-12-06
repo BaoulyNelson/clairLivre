@@ -85,6 +85,8 @@ class ClairLivreJWTAuthentication(JWTAuthentication):
         "/api/v1/auth/telephone/verifier-otp/",
         "/api/v1/auth/telephone/renvoyer-otp/",
         "/api/v1/auth/inscription/",
+        "/api/v1/auth/email/verifier/",
+        "/api/v1/auth/email/renvoyer/",
         "/api/v1/auth/invitation/",
         "/api/v1/auth/accepter-invitation/",
         "/api/v1/auth/invitation/verifier/",
@@ -152,6 +154,18 @@ class ClairLivreJWTAuthentication(JWTAuthentication):
         if via_cookie:
             verifier_origine_cookie_csrf(request)
 
+        if (
+            getattr(settings, "REQUIRE_EMAIL_VERIFICATION", False)
+            and not getattr(utilisateur, "is_superuser", False)
+            and not getattr(utilisateur, "email_verified", True)
+        ):
+            if via_cookie and methode == "GET" and chemin in self.CHEMINS_GET_TOLERANT_COOKIE_EXPIRE:
+                return None
+            raise AuthenticationFailed(
+                "Veuillez confirmer votre adresse e-mail avant d'accéder à l'application.",
+                code="email_not_verified",
+            )
+
         if getattr(utilisateur, "must_change_password", False) and not self._chemin_autorise_pour_mot_de_passe(
             request
         ):
@@ -195,6 +209,12 @@ class ClairLivreTokenRefreshSerializer(TokenRefreshSerializer):
         version_courante = int(getattr(utilisateur, "credential_version", 0) or 0)
         if version_jeton != version_courante:
             raise InvalidToken("La session a été révoquée après une modification du mot de passe.")
+        if (
+            getattr(settings, "REQUIRE_EMAIL_VERIFICATION", False)
+            and not getattr(utilisateur, "is_superuser", False)
+            and not getattr(utilisateur, "email_verified", True)
+        ):
+            raise InvalidToken("Veuillez confirmer votre adresse e-mail avant de continuer.")
         if getattr(utilisateur, "must_change_password", False):
             raise InvalidToken("Vous devez changer votre mot de passe temporaire.")
         return super().validate(attrs)
