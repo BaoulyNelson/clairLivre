@@ -52,6 +52,13 @@ export function definirContexteApi(options: {
   }
 }
 
+export interface AlertesPaiementsEnAttente {
+  companyPendingCount: number;
+  companyVerificationCount: number;
+  platformPendingCount: number;
+  platformVerificationCount: number;
+}
+
 export interface ReponseEspaceApi {
   authenticated: boolean;
   hasRefreshCookie?: boolean;
@@ -66,6 +73,8 @@ export interface ReponseEspaceApi {
   mustChangePassword?: boolean;
   passwordUpdatedAt?: string | null;
   pendingInvitations?: InvitationUtilisateur[];
+  readNotificationKeys?: string[];
+  pendingPaymentAlerts?: AlertesPaiementsEnAttente;
   platform?: ConfigPlateforme;
   workspace: InstantaneEspace | null;
   migrationSaveError?: string;
@@ -427,6 +436,88 @@ export const clientApi = {
       companyId: res.data.companyId || companyId,
       currentUserRole: res.data.currentUserRole,
       pendingInvitations: res.data.pendingInvitations,
+    };
+  },
+
+  async chargerEtatNotificationsServeur(): Promise<{
+    ok: boolean;
+    readNotificationKeys: string[];
+    pendingPaymentAlerts: AlertesPaiementsEnAttente;
+    error?: string;
+  }> {
+    const defaut: AlertesPaiementsEnAttente = {
+      companyPendingCount: 0,
+      companyVerificationCount: 0,
+      platformPendingCount: 0,
+      platformVerificationCount: 0,
+    };
+    const res = await appelApi<{
+      ok?: boolean;
+      readNotificationKeys?: string[];
+      pendingPaymentAlerts?: Partial<AlertesPaiementsEnAttente>;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/noyau/notifications/');
+    if (!res.ok) {
+      return {
+        ok: false,
+        readNotificationKeys: [],
+        pendingPaymentAlerts: defaut,
+        error: extraireMessageErreurApi(res.data, 'Impossible de charger les notifications.'),
+      };
+    }
+    const alertes = res.data.pendingPaymentAlerts || {};
+    return {
+      ok: true,
+      readNotificationKeys: Array.isArray(res.data.readNotificationKeys)
+        ? res.data.readNotificationKeys.filter((k): k is string => typeof k === 'string')
+        : [],
+      pendingPaymentAlerts: {
+        companyPendingCount: Number(alertes.companyPendingCount) || 0,
+        companyVerificationCount: Number(alertes.companyVerificationCount) || 0,
+        platformPendingCount: Number(alertes.platformPendingCount) || 0,
+        platformVerificationCount: Number(alertes.platformVerificationCount) || 0,
+      },
+    };
+  },
+
+  async marquerNotificationsLuesServeur(
+    keys: string[],
+    action: 'lire' | 'non_lu' = 'lire'
+  ): Promise<{
+    ok: boolean;
+    readNotificationKeys?: string[];
+    error?: string;
+  }> {
+    const clesPropres = Array.from(
+      new Set(keys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+    );
+    if (clesPropres.length === 0) {
+      return { ok: true };
+    }
+    const res = await appelApi<{
+      ok?: boolean;
+      readNotificationKeys?: string[];
+      error?: string;
+      detail?: string;
+    }>('/api/v1/noyau/notifications/lues/', {
+      method: 'POST',
+      body: JSON.stringify({ keys: clesPropres, action }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          'Impossible de mettre à jour le statut de lecture des notifications.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      readNotificationKeys: Array.isArray(res.data.readNotificationKeys)
+        ? res.data.readNotificationKeys.filter((k): k is string => typeof k === 'string')
+        : undefined,
     };
   },
 

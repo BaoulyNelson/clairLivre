@@ -2,6 +2,7 @@
 import hashlib
 import json
 import uuid
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from .devises import valider_code_devise_iso
@@ -564,4 +565,27 @@ class HistoriqueAbonnement(models.Model):
         verbose_name = "Historique d'abonnement"
         verbose_name_plural = "Historiques d'abonnement"
         ordering = ["-created_at"]
+
+
+class NotificationLue(models.Model):
+    """Enregistre par utilisateur les alertes de la cloche marquées comme lues."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    utilisateur = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="notifications_lues",
+    )
+    notification_key = models.CharField(max_length=120, db_index=True)
+    read_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Notification lue"
+        verbose_name_plural = "Notifications lues"
+        unique_together = [("utilisateur", "notification_key")]
+        ordering = ["-read_at"]
+
+    def __str__(self) -> str:
+        return f"{self.utilisateur_id} · {self.notification_key}"
+
 

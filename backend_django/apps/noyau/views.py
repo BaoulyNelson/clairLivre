@@ -36,6 +36,10 @@ from .services_snapshot import (
     synchroniser_langue_utilisateur_depuis_snapshot,
 )
 from .validations_dates import valider_dates_snapshot
+from .views_notifications import (
+    calculer_alertes_paiements_en_attente,
+    charger_cles_notifications_lues,
+)
 from .models import (
     CentreCout,
     DeclarationTaxe,
@@ -553,6 +557,12 @@ class EspaceSnapshotView(APIView):
             payload_retour["activeCompanyId"] = active_company_id or None
 
         pending_invitations = collecter_invitations_en_attente_utilisateur(request.user.email)
+        read_notification_keys = charger_cles_notifications_lues(request.user)
+        pending_payment_alerts = calculer_alertes_paiements_en_attente(
+            request.user,
+            entreprise_id=membre_actif.entreprise_id if membre_actif else None,
+            role_courant=role_courant,
+        )
         return Response(
             {
                 "authenticated": True,
@@ -569,6 +579,8 @@ class EspaceSnapshotView(APIView):
                     else None
                 ),
                 "pendingInvitations": pending_invitations,
+                "readNotificationKeys": read_notification_keys,
+                "pendingPaymentAlerts": pending_payment_alerts,
                 "platform": plateforme_data,
                 "workspace": payload_retour,
                 "usedBytes": calculer_octets_snapshot(payload_retour),

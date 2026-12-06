@@ -26,6 +26,7 @@ const OTP_FILE = path.join(DATA_DIR, 'otp-challenges.json');
 const RATELIMIT_FILE = path.join(DATA_DIR, 'auth-limits.json');
 const IDEMPOTENCY_FILE = path.join(DATA_DIR, 'idempotency.json');
 const CONTACT_REQUESTS_FILE = path.join(DATA_DIR, 'contact-requests.json');
+const READ_NOTIFICATIONS_FILE = path.join(DATA_DIR, 'notifications-lues.json');
 const OTP_SECRET_FILE = path.join(DATA_DIR, '.otp-secret');
 const COOKIE_NAME = 'clairlivre_sid';
 
@@ -182,6 +183,95 @@ function chargerSessions(): Record<string, SessionServeur> {
 function sauvegarderSessions(sessions: Record<string, SessionServeur>): void {
   assurerDossierDonnees();
   fs.writeFileSync(SESSIONS_FILE, JSON.stringify(sessions, null, 2), 'utf-8');
+}
+
+const REGEX_CLE_NOTIFICATION = /^[a-z0-9:_-]{2,120}$/;
+const MAX_CLES_NOTIF_REQUETE = 50;
+const MAX_CLES_NOTIF_UTILISATEUR = 200;
+
+function normaliserClesNotificationsExpress(brut: unknown): string[] {
+  if (!Array.isArray(brut)) return [];
+  const res: string[] = [];
+  const vues = new Set<string>();
+  for (const item of brut) {
+    if (typeof item !== 'string') continue;
+    const cle = item.trim().toLowerCase();
+    if (!REGEX_CLE_NOTIFICATION.test(cle) || vues.has(cle)) continue;
+    vues.add(cle);
+    res.push(cle);
+    if (res.length >= MAX_CLES_NOTIF_REQUETE) break;
+  }
+  return res;
+}
+
+function chargerRegistreNotificationsLues(): Record<string, string[]> {
+  assurerDossierDonnees();
+  if (!fs.existsSync(READ_NOTIFICATIONS_FILE)) return Object.create(null);
+  try {
+    const data = JSON.parse(fs.readFileSync(READ_NOTIFICATIONS_FILE, 'utf-8'));
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return Object.create(null);
+    const propre: Record<string, string[]> = Object.create(null);
+    for (const [uid, val] of Object.entries(data)) {
+      if (Array.isArray(val)) {
+        propre[uid] = val
+          .filter((k): k is string => typeof k === 'string' && REGEX_CLE_NOTIFICATION.test(k))
+          .slice(0, MAX_CLES_NOTIF_UTILISATEUR);
+      }
+    }
+    return propre;
+  } catch {
+    return Object.create(null);
+  }
+}
+
+function chargerClesNotificationsLuesExpress(userId?: string | null): string[] {
+  if (!userId) return [];
+  const reg = chargerRegistreNotificationsLues();
+  return Object.prototype.hasOwnProperty.call(reg, userId) ? reg[userId] : [];
+}
+
+function sauvegarderRegistreNotificationsLues(reg: Record<string, string[]>): void {
+  assurerDossierDonnees();
+  fs.writeFileSync(READ_NOTIFICATIONS_FILE, JSON.stringify(reg, null, 2), 'utf-8');
+}
+
+function calculerAlertesPaiementsExpress(
+  ws: any,
+  session: SessionServeur | null,
+  companyId?: string | null,
+  roleCourant?: string | null
+) {
+  const alertes = {
+    companyPendingCount: 0,
+    companyVerificationCount: 0,
+    platformPendingCount: 0,
+    platformVerificationCount: 0,
+  };
+  if (!session) return alertes;
+
+  const peutGererAbo =
+    roleCourant === 'Propriétaire' || roleCourant === 'Administrateur';
+  if (companyId && peutGererAbo && ws?.companies?.[companyId]) {
+    const paiements: any[] = Array.isArray(ws.companies[companyId].payments)
+      ? ws.companies[companyId].payments
+      : [];
+    for (const p of paiements) {
+      if (p?.status === 'EN_ATTENTE') alertes.companyPendingCount += 1;
+      else if (p?.status === 'EN_VERIFICATION') alertes.companyVerificationCount += 1;
+    }
+  }
+
+  if (session.isSuperuser) {
+    for (const comp of Object.values<any>(ws?.companies || {})) {
+      const paiements: any[] = Array.isArray(comp?.payments) ? comp.payments : [];
+      for (const p of paiements) {
+        if (p?.status === 'EN_ATTENTE') alertes.platformPendingCount += 1;
+        else if (p?.status === 'EN_VERIFICATION') alertes.platformVerificationCount += 1;
+      }
+    }
+  }
+
+  return alertes;
 }
 
 function extraireSession(req: Request): SessionServeur | null {
@@ -3014,6 +3104,16 @@ async function demarrerServeur(): Promise<void> {
         ? trouverInfosUtilisateurDansEspace(workspacePourSession, session.userId)
         : null;
 
+      const readNotificationKeys = session
+        ? chargerClesNotificationsLuesExpress(session.userId)
+        : [];
+      const pendingPaymentAlerts = calculerAlertesPaiementsExpress(
+        workspacePourSession,
+        session,
+        workspacePourSession?.activeCompanyId,
+        roleCourant
+      );
+
       res.json({
         authenticated: Boolean(session),
         sessionToken: session?.id,
@@ -3026,9 +3126,74 @@ async function demarrerServeur(): Promise<void> {
         mustChangePassword: Boolean(userInfosSession?.mustChangePassword),
         passwordUpdatedAt: userInfosSession?.passwordUpdatedAt || null,
         pendingInvitations,
+        readNotificationKeys,
+        pendingPaymentAlerts,
         platform: { ...seed.CONFIG_PLATEFORME_DEFAUT, ...(ws.platform || {}) },
         workspace: workspacePourSession,
         usedBytes,
+      });
+    });
+
+    app.get('/api/v1/noyau/notifications/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, error: 'Authentification requise.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const compId = String(
+        req.headers['x-company-id'] || req.query.entreprise || session.companyId || ws.activeCompanyId || ''
+      ).trim();
+      const comp = compId ? ws.companies?.[compId] : null;
+      const verif = comp ? verifierAccesUtilisateurEntreprise(ws, session, comp) : { autorise: false, user: null };
+      const roleActif = verif.autorise ? verif.user?.role || session.userRole : null;
+      res.json({
+        ok: true,
+        readNotificationKeys: chargerClesNotificationsLuesExpress(session.userId),
+        pendingPaymentAlerts: calculerAlertesPaiementsExpress(
+          ws,
+          session,
+          verif.autorise ? compId : null,
+          roleActif
+        ),
+      });
+    });
+
+    app.post('/api/v1/noyau/notifications/lues/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, error: 'Authentification requise.' });
+        return;
+      }
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const action = String(body.action || 'lire').trim().toLowerCase();
+      if (action !== 'lire' && action !== 'non_lu') {
+        res.status(400).json({ ok: false, error: 'Action invalide (attendu : lire ou non_lu).' });
+        return;
+      }
+      const brutes = body.keys ?? (typeof body.key === 'string' ? [body.key] : []);
+      const cles = normaliserClesNotificationsExpress(brutes);
+      if (cles.length === 0) {
+        res.status(400).json({ ok: false, error: 'Aucune clé de notification valide fournie.' });
+        return;
+      }
+      const reg = chargerRegistreNotificationsLues();
+      const actuelles = Object.prototype.hasOwnProperty.call(reg, session.userId)
+        ? reg[session.userId]
+        : [];
+      let suivantes: string[];
+      if (action === 'non_lu') {
+        const aRetirer = new Set(cles);
+        suivantes = actuelles.filter((k) => !aRetirer.has(k));
+      } else {
+        const fusion = [...cles, ...actuelles.filter((k) => !cles.includes(k))];
+        suivantes = fusion.slice(0, MAX_CLES_NOTIF_UTILISATEUR);
+      }
+      reg[session.userId] = suivantes;
+      sauvegarderRegistreNotificationsLues(reg);
+      res.json({
+        ok: true,
+        readNotificationKeys: suivantes,
       });
     });
 

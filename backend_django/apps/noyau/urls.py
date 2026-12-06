@@ -20,6 +20,10 @@ from .views import (
     TauxChangeViewSet,
     TauxTaxeViewSet,
 )
+from .views_notifications import (
+    NotificationsEtatView,
+    NotificationsMarquerLuesView,
+)
 from .views_plateforme_admin import (
     PlateformeAdminApercuView,
     PlateformeAdminEntrepriseAbonnementView,
@@ -64,5 +68,7 @@ urlpatterns = [
     path("espace/", EspaceSnapshotView.as_view(), name="espace-snapshot"),
     path("espace/reinitialiser/", ReinitialiserEspaceView.as_view(), name="espace-reinitialiser"),
     path("entreprise-active/", EntrepriseActiveView.as_view(), name="entreprise-active"),
+    path("notifications/", NotificationsEtatView.as_view(), name="noyau-notifications"),
+    path("notifications/lues/", NotificationsMarquerLuesView.as_view(), name="noyau-notifications-lues"),
     path("", include(router.urls)),
 ]

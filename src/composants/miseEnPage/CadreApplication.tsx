@@ -14,6 +14,7 @@ import {
   Building2,
   Calculator,
   Check,
+  CheckCheck,
   CheckSquare,
   ChevronDown,
   CircleHelp,
@@ -152,6 +153,10 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     isSuperuser,
     attachedCompaniesCount,
     pendingInvitations,
+    readNotificationKeys,
+    pendingPaymentAlerts,
+    rafraichirNotificationsServeur,
+    marquerNotificationsLues,
     repondreInvitation,
     newCompanyModalOpen,
     definirModaleNouvelleEntrepriseOuverte,
@@ -274,30 +279,158 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [definirRechercheOuverte]);
 
-  // Calcul des alertes réelles pour les notifications (inclut invitations en attente pour tout utilisateur)
-  const facturesEnRetard =
-    !estSuperuserSansDossier && entreprise
-      ? entreprise.salesDocuments.filter((d) => d.type === 'facture' && d.status === 'en_retard').length
-      : 0;
-  const txBancairesEnAttente =
-    !estSuperuserSansDossier && entreprise
-      ? entreprise.bankTransactions.filter((t) => t.status === 'à_catégoriser').length
-      : 0;
-  const taxesEnAttente =
-    !estSuperuserSansDossier && entreprise
-      ? entreprise.taxDeclarations.filter((t) => t.status === 'préparée').length
-      : 0;
-  const congesEnAttente =
-    !estSuperuserSansDossier && entreprise
-      ? entreprise.leaveRequests.filter((l) => l.status === 'en_attente').length
-      : 0;
-  const nbInvitations = pendingInvitations.length;
-  const nbNotifs =
-    nbInvitations +
-    (facturesEnRetard > 0 ? 1 : 0) +
-    (txBancairesEnAttente > 0 ? 1 : 0) +
-    (taxesEnAttente > 0 ? 1 : 0) +
-    (congesEnAttente > 0 ? 1 : 0);
+  // Permissions d'accès aux alertes selon le rôle de l'utilisateur connecté
+  const aEntrepriseActive = !estSuperuserSansDossier && Boolean(entreprise);
+  const peutVoirVentes = aEntrepriseActive && peutAccederRoute(currentUserRole, 'ventes', isSuperuser);
+  const peutVoirBanque = aEntrepriseActive && peutAccederRoute(currentUserRole, 'banque', isSuperuser);
+  const peutVoirTaxes = aEntrepriseActive && peutAccederRoute(currentUserRole, 'taxes', isSuperuser);
+  const peutValiderConges =
+    aEntrepriseActive &&
+    (currentUserRole === 'Propriétaire' ||
+      currentUserRole === 'Administrateur' ||
+      currentUserRole === 'Comptable');
+  const peutVoirAbonnement =
+    aEntrepriseActive && peutAccederRoute(currentUserRole, 'abonnement', isSuperuser);
+
+  // Calcul des alertes réelles filtrées par rôle
+  const facturesEnRetard = peutVoirVentes
+    ? entreprise!.salesDocuments.filter((d) => d.type === 'facture' && d.status === 'en_retard').length
+    : 0;
+  const txBancairesEnAttente = peutVoirBanque
+    ? entreprise!.bankTransactions.filter((tx) => tx.status === 'à_catégoriser').length
+    : 0;
+  const taxesEnAttente = peutVoirTaxes
+    ? entreprise!.taxDeclarations.filter((decl) => decl.status === 'préparée').length
+    : 0;
+  const congesEnAttente = peutValiderConges
+    ? entreprise!.leaveRequests.filter((l) => l.status === 'en_attente').length
+    : 0;
+
+  const paiementsAboCharges = Array.isArray(subscriptionSummary?.payments)
+    ? subscriptionSummary!.payments
+    : null;
+  const paiementsAboVerif = peutVoirAbonnement
+    ? paiementsAboCharges
+      ? paiementsAboCharges.filter((p) => p.status === 'EN_VERIFICATION').length
+      : pendingPaymentAlerts.companyVerificationCount
+    : 0;
+  const paiementsAboAttente = peutVoirAbonnement
+    ? paiementsAboCharges
+      ? paiementsAboCharges.filter((p) => p.status === 'EN_ATTENTE').length
+      : pendingPaymentAlerts.companyPendingCount
+    : 0;
+  const paiementsPlateformeVerif = isSuperuser ? pendingPaymentAlerts.platformVerificationCount : 0;
+  const paiementsPlateformeAttente = isSuperuser ? pendingPaymentAlerts.platformPendingCount : 0;
+
+  const compKeyNotif =
+    (entreprise?.settings.id || 'none')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 48) || 'none';
+
+  const construireCleInvitation = (idOuCode: string) => {
+    const slug = idOuCode
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, '')
+      .slice(0, 80);
+    return `inv:${slug || 'pending'}`;
+  };
+
+  interface ElementAlerteCloche {
+    key: string;
+    titre: string;
+    sousTitre: string;
+    ton: 'danger' | 'alerte' | 'info' | 'neutre';
+    route: RouteApplication;
+    sousOnglet?: string | null;
+  }
+
+  const alertesCloche: ElementAlerteCloche[] = [];
+  if (paiementsPlateformeVerif > 0) {
+    alertesCloche.push({
+      key: `plat_verif:${paiementsPlateformeVerif}`,
+      titre: t('cadre.paiementsPlateformeVerifTitre', undefined, { count: paiementsPlateformeVerif }),
+      sousTitre: dict.cadre.paiementsPlateformeVerifSousTitre,
+      ton: 'alerte',
+      route: 'admin-plateforme',
+    });
+  }
+  if (paiementsPlateformeAttente > 0) {
+    alertesCloche.push({
+      key: `plat_attente:${paiementsPlateformeAttente}`,
+      titre: t('cadre.paiementsPlateformeAttenteTitre', undefined, { count: paiementsPlateformeAttente }),
+      sousTitre: dict.cadre.paiementsPlateformeAttenteSousTitre,
+      ton: 'info',
+      route: 'admin-plateforme',
+    });
+  }
+  if (paiementsAboVerif > 0) {
+    alertesCloche.push({
+      key: `abo_verif:${compKeyNotif}:${paiementsAboVerif}`,
+      titre: t('cadre.paiementAboVerifTitre', undefined, { count: paiementsAboVerif }),
+      sousTitre: dict.cadre.paiementAboVerifSousTitre,
+      ton: 'info',
+      route: 'abonnement',
+    });
+  }
+  if (paiementsAboAttente > 0) {
+    alertesCloche.push({
+      key: `abo_attente:${compKeyNotif}:${paiementsAboAttente}`,
+      titre: t('cadre.paiementAboAttenteTitre', undefined, { count: paiementsAboAttente }),
+      sousTitre: dict.cadre.paiementAboAttenteSousTitre,
+      ton: 'alerte',
+      route: 'abonnement',
+    });
+  }
+  if (facturesEnRetard > 0) {
+    alertesCloche.push({
+      key: `factures_retard:${compKeyNotif}:${facturesEnRetard}`,
+      titre: t('cadre.facturesEnRetardTitre', undefined, { count: facturesEnRetard }),
+      sousTitre: dict.cadre.facturesEnRetardSousTitre,
+      ton: 'danger',
+      route: 'ventes',
+      sousOnglet: 'factures',
+    });
+  }
+  if (txBancairesEnAttente > 0) {
+    alertesCloche.push({
+      key: `tx_banque:${compKeyNotif}:${txBancairesEnAttente}`,
+      titre: t('cadre.txBancairesTitre', undefined, { count: txBancairesEnAttente }),
+      sousTitre: dict.cadre.txBancairesSousTitre,
+      ton: 'alerte',
+      route: 'banque',
+      sousOnglet: 'flux',
+    });
+  }
+  if (taxesEnAttente > 0) {
+    alertesCloche.push({
+      key: `taxes_preparees:${compKeyNotif}:${taxesEnAttente}`,
+      titre: t('cadre.declarationPreteTitre', undefined, {
+        taxe: entreprise?.settings.indirectTaxLabel || dict.cadre.declarationFiscaleMot,
+      }),
+      sousTitre: t('cadre.consulterOnglet', undefined, { onglet: dict.navigation.taxes }),
+      ton: 'neutre',
+      route: 'taxes',
+    });
+  }
+  if (congesEnAttente > 0) {
+    alertesCloche.push({
+      key: `conges_attente:${compKeyNotif}:${congesEnAttente}`,
+      titre: t('cadre.congesAttenteTitre', undefined, { count: congesEnAttente }),
+      sousTitre: t('cadre.ouvrirPaie', undefined, { onglet: dict.navigation.paie }),
+      ton: 'neutre',
+      route: 'paie',
+    });
+  }
+
+  const ensembleClesLues = new Set(readNotificationKeys.map((k) => k.toLowerCase()));
+  const toutesClesVisibles = [
+    ...pendingInvitations.map((inv) => construireCleInvitation(inv.id || inv.code)),
+    ...alertesCloche.map((a) => a.key),
+  ];
+  const clesNonLues = toutesClesVisibles.filter((k) => !ensembleClesLues.has(k));
+  const nbNotifsTotal = toutesClesVisibles.length;
+  const nbNotifsNonLues = clesNonLues.length;
 
   const gererActionInvitation = async (identifiant: string, action: 'accepter' | 'refuser') => {
     setActionInvitationEnCours(identifiant);
@@ -838,63 +971,109 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               ))}
             </select>
 
-            {/* Notifications (alertes entreprise + invitations en attente pour tout utilisateur) */}
+            {/* Notifications (filtrées par rôle + statut lu/non lu persisté côté serveur) */}
             <div className="relative">
               <button
                 type="button"
                 onClick={() => {
-                  setNotifOuvertes((o) => !o);
+                  const ouvrir = !notifOuvertes;
+                  setNotifOuvertes(ouvrir);
                   setMenuEntrepriseOuvert(false);
                   setMenuNouveauOuvert(false);
                   setMenuProfilOuvert(false);
+                  if (ouvrir) {
+                    void rafraichirNotificationsServeur();
+                  }
                 }}
                 className="relative p-2 rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                 aria-label={dict.barreSuperieure.notifications}
               >
                 <Bell className="w-4 h-4" />
-                {nbNotifs > 0 && (
+                {nbNotifsNonLues > 0 && (
                   <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-600 text-white text-[10px] font-mono flex items-center justify-center">
-                    {nbNotifs}
+                    {nbNotifsNonLues}
                   </span>
                 )}
               </button>
 
               {notifOuvertes && (
                 <div className="absolute right-0 mt-1.5 w-80 sm:w-96 max-h-[75vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-3 z-40">
-                  <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-                    <span className="text-xs font-semibold">
-                      {dict.cadre.alertesEtInvitations}{nbNotifs > 0 ? ` (${nbNotifs})` : ''}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+                    <span className="text-xs font-semibold truncate">
+                      {dict.cadre.alertesEtInvitations}
+                      {nbNotifsNonLues > 0 ? ` (${nbNotifsNonLues})` : ''}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setNotifOuvertes(false)}
-                      className="text-slate-400 hover:text-slate-600 cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {nbNotifsNonLues > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void marquerNotificationsLues(clesNonLues, 'lire')}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                          title={dict.cadre.toutMarquerLu}
+                        >
+                          <CheckCheck className="w-3.5 h-3.5" />
+                          <span>{dict.cadre.toutMarquerLu}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setNotifOuvertes(false)}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                        aria-label={dict.actions.fermer}
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="mt-2 space-y-2 text-xs">
                     {pendingInvitations.map((inv) => {
                       const cleInv = inv.id || inv.code;
+                      const cleNotifInv = construireCleInvitation(cleInv);
+                      const estLue = ensembleClesLues.has(cleNotifInv);
                       const occupe = actionInvitationEnCours === cleInv;
                       return (
                         <div
                           key={cleInv}
-                          className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2"
+                          className={`p-2.5 rounded-lg border space-y-2 transition-opacity ${
+                            estLue
+                              ? 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/30 opacity-75'
+                              : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
+                          }`}
                         >
                           <div className="flex items-start gap-2">
                             <MailPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                             <div className="min-w-0 flex-1">
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                                {t('cadre.invitationPour', undefined, {
-                                  entreprise: inv.companyName || dict.cadre.entrepriseParDefaut,
-                                })}
+                              <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                                {!estLue && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 shrink-0" />
+                                )}
+                                <span className="truncate">
+                                  {t('cadre.invitationPour', undefined, {
+                                    entreprise: inv.companyName || dict.cadre.entrepriseParDefaut,
+                                  })}
+                                </span>
                               </div>
                               <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                                {dict.cadre.rolePropose} <strong>{(dict.roles as Record<string, string>)[inv.role] || inv.role}</strong> · {dict.cadre.codeLabel}{' '}
-                                <span className="font-mono">{inv.code}</span>
+                                {dict.cadre.rolePropose}{' '}
+                                <strong>{(dict.roles as Record<string, string>)[inv.role] || inv.role}</strong> ·{' '}
+                                {dict.cadre.codeLabel} <span className="font-mono">{inv.code}</span>
                               </div>
                             </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void marquerNotificationsLues([cleNotifInv], estLue ? 'non_lu' : 'lire')
+                              }
+                              title={estLue ? dict.cadre.marquerCommeNonLu : dict.cadre.marquerCommeLu}
+                              aria-label={estLue ? dict.cadre.marquerCommeNonLu : dict.cadre.marquerCommeLu}
+                              className={`p-1 rounded-md shrink-0 cursor-pointer transition-colors ${
+                                estLue
+                                  ? 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700'
+                                  : 'text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -917,73 +1096,77 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                         </div>
                       );
                     })}
-                    {facturesEnRetard > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOuvertes(false);
-                          definirRoute('ventes', 'factures');
-                        }}
-                        className="w-full text-left p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <div className="font-semibold text-red-600 dark:text-red-400">
-                          {t('cadre.facturesEnRetardTitre', undefined, { count: facturesEnRetard })}
+
+                    {alertesCloche.map((alerte) => {
+                      const estLue = ensembleClesLues.has(alerte.key);
+                      const classeTitre = estLue
+                        ? 'text-slate-600 dark:text-slate-400'
+                        : alerte.ton === 'danger'
+                          ? 'text-red-600 dark:text-red-400'
+                          : alerte.ton === 'alerte'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : alerte.ton === 'info'
+                              ? 'text-blue-700 dark:text-blue-400'
+                              : 'text-slate-800 dark:text-slate-200';
+                      const classePoint =
+                        alerte.ton === 'danger'
+                          ? 'bg-red-600'
+                          : alerte.ton === 'alerte'
+                            ? 'bg-amber-600'
+                            : alerte.ton === 'info'
+                              ? 'bg-blue-600'
+                              : 'bg-emerald-600';
+                      return (
+                        <div
+                          key={alerte.key}
+                          className={`flex items-start gap-1.5 rounded-lg border transition-colors ${
+                            estLue
+                              ? 'border-transparent bg-slate-50/50 dark:bg-slate-800/25 opacity-70 hover:opacity-100'
+                              : 'border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNotifOuvertes(false);
+                              if (!estLue) {
+                                void marquerNotificationsLues([alerte.key], 'lire');
+                              }
+                              definirRoute(alerte.route, alerte.sousOnglet ?? null);
+                            }}
+                            className="flex-1 min-w-0 text-left p-2 cursor-pointer"
+                          >
+                            <div className={`flex items-center gap-1.5 font-semibold ${classeTitre}`}>
+                              {!estLue && (
+                                <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${classePoint}`} />
+                              )}
+                              <span className="truncate">{alerte.titre}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {alerte.sousTitre}
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void marquerNotificationsLues([alerte.key], estLue ? 'non_lu' : 'lire')
+                            }
+                            title={estLue ? dict.cadre.marquerCommeNonLu : dict.cadre.marquerCommeLu}
+                            aria-label={estLue ? dict.cadre.marquerCommeNonLu : dict.cadre.marquerCommeLu}
+                            className={`m-1.5 px-1.5 py-1 rounded-md text-[10px] font-medium shrink-0 inline-flex items-center gap-1 cursor-pointer transition-colors ${
+                              estLue
+                                ? 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-700'
+                                : 'text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            {estLue && <span>{dict.cadre.statutLu}</span>}
+                          </button>
                         </div>
-                        <div className="text-slate-500">{dict.cadre.facturesEnRetardSousTitre}</div>
-                      </button>
-                    )}
-                    {txBancairesEnAttente > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOuvertes(false);
-                          definirRoute('banque', 'flux');
-                        }}
-                        className="w-full text-left p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <div className="font-semibold text-amber-700 dark:text-amber-400">
-                          {t('cadre.txBancairesTitre', undefined, { count: txBancairesEnAttente })}
-                        </div>
-                        <div className="text-slate-500">{dict.cadre.txBancairesSousTitre}</div>
-                      </button>
-                    )}
-                    {taxesEnAttente > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOuvertes(false);
-                          definirRoute('taxes');
-                        }}
-                        className="w-full text-left p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {t('cadre.declarationPreteTitre', undefined, {
-                            taxe: entreprise?.settings.indirectTaxLabel || dict.cadre.declarationFiscaleMot,
-                          })}
-                        </div>
-                        <div className="text-slate-500">
-                          {t('cadre.consulterOnglet', undefined, { onglet: dict.navigation.taxes })}
-                        </div>
-                      </button>
-                    )}
-                    {congesEnAttente > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotifOuvertes(false);
-                          definirRoute('paie');
-                        }}
-                        className="w-full text-left p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <div className="font-semibold text-slate-800 dark:text-slate-200">
-                          {t('cadre.congesAttenteTitre', undefined, { count: congesEnAttente })}
-                        </div>
-                        <div className="text-slate-500">
-                          {t('cadre.ouvrirPaie', undefined, { onglet: dict.navigation.paie })}
-                        </div>
-                      </button>
-                    )}
-                    {nbNotifs === 0 && (
+                      );
+                    })}
+
+                    {nbNotifsTotal === 0 && (
                       <div className="py-4 text-center text-slate-500 dark:text-slate-400">
                         {dict.cadre.aucuneAlerte}
                       </div>

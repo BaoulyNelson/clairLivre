@@ -61,7 +61,10 @@ import type {
   VueRapportEnregistree,
   Client,
 } from '../types/comptabilite';
-import type { ReponseMonAbonnementApi } from '../services/clientApi';
+import type {
+  AlertesPaiementsEnAttente,
+  ReponseMonAbonnementApi,
+} from '../services/clientApi';
 
 export type TypeModaleRapide =
   | null
@@ -127,6 +130,8 @@ export interface EtatMagasinApplication {
   attachedCompaniesCount: number;
   mustChangePassword: boolean;
   pendingInvitations: InvitationUtilisateur[];
+  readNotificationKeys: string[];
+  pendingPaymentAlerts: AlertesPaiementsEnAttente;
   companySwitchCount: number;
   platformAdminOverview: ApercuAdminPlateforme | null;
   platformAdminLoading: boolean;
@@ -298,6 +303,11 @@ export interface EtatMagasinApplication {
   chargerPlansPublics: () => Promise<PlanAbonnement[]>;
   rafraichirMonAbonnement: () => Promise<ReponseMonAbonnementApi | null>;
   rafraichirMesInvitations: () => Promise<InvitationUtilisateur[]>;
+  rafraichirNotificationsServeur: () => Promise<void>;
+  marquerNotificationsLues: (
+    keys: string[],
+    action?: 'lire' | 'non_lu'
+  ) => Promise<{ ok: boolean; error?: string }>;
   repondreInvitation: (
     identifiant: string,
     action: 'accepter' | 'refuser'

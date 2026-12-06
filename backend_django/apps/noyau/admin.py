@@ -12,6 +12,7 @@ from .models import (
     HistoriqueAbonnement,
     IntegrationExterne,
     JournalAudit,
+    NotificationLue,
     PaiementAbonnement,
     PeriodeFiscale,
     PieceJointe,
@@ -139,6 +140,14 @@ class HistoriqueAbonnementAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(NotificationLue)
+class NotificationLueAdmin(admin.ModelAdmin):
+    list_display = ("utilisateur", "notification_key", "read_at")
+    search_fields = ("utilisateur__email", "notification_key")
+    readonly_fields = ("id", "utilisateur", "notification_key", "read_at")
+    ordering = ("-read_at",)
 
 
 @admin.register(Entreprise)

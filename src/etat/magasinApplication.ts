@@ -236,6 +236,13 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     attachedCompaniesCount: 0,
     mustChangePassword: false,
     pendingInvitations: [],
+    readNotificationKeys: [],
+    pendingPaymentAlerts: {
+      companyPendingCount: 0,
+      companyVerificationCount: 0,
+      platformPendingCount: 0,
+      platformVerificationCount: 0,
+    },
     companySwitchCount: 0,
     platformAdminOverview: null,
     platformAdminLoading: false,
@@ -357,6 +364,16 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           saveError: res.migrationSaveError || null,
           mustChangePassword: authentifie ? Boolean(res.mustChangePassword) : false,
           pendingInvitations: authentifie ? res.pendingInvitations || [] : [],
+          readNotificationKeys: authentifie ? res.readNotificationKeys || [] : [],
+          pendingPaymentAlerts:
+            authentifie && res.pendingPaymentAlerts
+              ? res.pendingPaymentAlerts
+              : {
+                  companyPendingCount: 0,
+                  companyVerificationCount: 0,
+                  platformPendingCount: 0,
+                  platformVerificationCount: 0,
+                },
           activeRoute: routeFinale,
           activeSubTab: subTabFinal,
         });
@@ -1240,9 +1257,19 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
 
     rafraichirMesInvitations: async () => {
       if (!get().isAuthenticated) {
-        set({ pendingInvitations: [] });
+        set({
+          pendingInvitations: [],
+          readNotificationKeys: [],
+          pendingPaymentAlerts: {
+            companyPendingCount: 0,
+            companyVerificationCount: 0,
+            platformPendingCount: 0,
+            platformVerificationCount: 0,
+          },
+        });
         return [];
       }
+      void get().rafraichirNotificationsServeur();
       try {
         const res = await clientApi.chargerMesInvitations();
         if (res.ok) {
@@ -1253,6 +1280,64 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         // Ignorer erreur transitoire
       }
       return get().pendingInvitations;
+    },
+
+    rafraichirNotificationsServeur: async () => {
+      if (!get().isAuthenticated) {
+        set({
+          readNotificationKeys: [],
+          pendingPaymentAlerts: {
+            companyPendingCount: 0,
+            companyVerificationCount: 0,
+            platformPendingCount: 0,
+            platformVerificationCount: 0,
+          },
+        });
+        return;
+      }
+      try {
+        const res = await clientApi.chargerEtatNotificationsServeur();
+        if (res.ok) {
+          set({
+            readNotificationKeys: res.readNotificationKeys,
+            pendingPaymentAlerts: res.pendingPaymentAlerts,
+          });
+        }
+      } catch {
+        // Ignorer erreur transitoire
+      }
+    },
+
+    marquerNotificationsLues: async (keys, action = 'lire') => {
+      if (!get().isAuthenticated) {
+        return { ok: false, error: 'Authentification requise.' };
+      }
+      const clesPropres = Array.from(
+        new Set(keys.map((k) => k.trim().toLowerCase()).filter(Boolean))
+      );
+      if (clesPropres.length === 0) return { ok: true };
+
+      const precedent = get().readNotificationKeys;
+      const optimiste =
+        action === 'non_lu'
+          ? precedent.filter((k) => !clesPropres.includes(k))
+          : Array.from(new Set([...clesPropres, ...precedent]));
+      set({ readNotificationKeys: optimiste });
+
+      const res = await clientApi.marquerNotificationsLuesServeur(clesPropres, action);
+      if (!res.ok) {
+        set({ readNotificationKeys: precedent });
+        get().afficherNotification({
+          title: obtenirDictionnaire().notifications.actionImpossible,
+          description: res.error || obtenirDictionnaire().notifications.veuillezReessayer,
+          variant: 'erreur',
+        });
+        return { ok: false, error: res.error };
+      }
+      if (res.readNotificationKeys) {
+        set({ readNotificationKeys: res.readNotificationKeys });
+      }
+      return { ok: true };
     },
 
     repondreInvitation: async (identifiant, action) => {
@@ -1428,6 +1513,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           set({ workspace: res.workspace });
         }
         await get().rafraichirMonAbonnement();
+        void get().rafraichirNotificationsServeur();
         get().afficherNotification({
           title: 'Preuve de paiement transmise',
           description: `La référence ${parametres.proofReference} a été enregistrée pour vérification (${parametres.transactionReference}).`,
@@ -1454,6 +1540,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           set({ workspace: res.workspace });
         }
         await get().rafraichirMonAbonnement();
+        void get().rafraichirNotificationsServeur();
         get().afficherNotification({
           title:
             parametres.outcome === 'REUSSI'
@@ -1858,6 +1945,13 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         attachedCompaniesCount: 0,
         mustChangePassword: false,
         pendingInvitations: [],
+        readNotificationKeys: [],
+        pendingPaymentAlerts: {
+          companyPendingCount: 0,
+          companyVerificationCount: 0,
+          platformPendingCount: 0,
+          platformVerificationCount: 0,
+        },
         platformAdminOverview: null,
         platformAdminLoading: false,
         subscriptionSummary: null,
