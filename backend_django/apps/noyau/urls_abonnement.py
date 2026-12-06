@@ -9,6 +9,8 @@ from .views_abonnement import (
     MonAbonnementView,
     PlanAdminDetailView,
     PlansCatalogueView,
+    SoumettrePreuvePaiementView,
+    ValiderPaiementAdminView,
     WebhookPaiementAbonnementView,
 )
 
@@ -20,6 +22,8 @@ urlpatterns = [
     path("changer/", ChangerAbonnementView.as_view(), name="abonnements-changer"),
     path("annuler-renouvellement/", AnnulerRenouvellementView.as_view(), name="abonnements-annuler-renouvellement"),
     path("initier-paiement/", InitierPaiementAbonnementView.as_view(), name="abonnements-initier-paiement"),
+    path("paiements/soumettre-preuve/", SoumettrePreuvePaiementView.as_view(), name="abonnements-soumettre-preuve"),
+    path("paiements/valider-admin/", ValiderPaiementAdminView.as_view(), name="abonnements-valider-admin"),
     path("paiements/webhook/", WebhookPaiementAbonnementView.as_view(), name="abonnements-webhook"),
     path("paiements/confirmer-dev/", ConfirmerPaiementDevView.as_view(), name="abonnements-confirmer-dev"),
 ]

@@ -10,6 +10,7 @@ import {
   ConteneurNotifications,
 } from './composants/interface/ComposantsCommuns';
 import { CadreApplication } from './composants/miseEnPage/CadreApplication';
+import { SuperpositionPwa } from './composants/pwa/ComposantsPwa';
 import { ModaleChangementMotDePasseRequis } from './composants/superpositions/ModaleChangementMotDePasseRequis';
 import { ModaleDeconnexion } from './composants/superpositions/ModaleDeconnexion';
 import { SuperpositionsGlobales } from './composants/superpositions/SuperpositionsGlobales';
@@ -230,6 +231,13 @@ export default function Application() {
       <ModaleChangementMotDePasseRequis />
       <ModaleDeconnexion />
       <ConteneurNotifications />
+      <SuperpositionPwa
+        onReconnexion={() => {
+          if (!isAuthenticated) {
+            void initialiserDepuisApi();
+          }
+        }}
+      />
     </>
   );
 }

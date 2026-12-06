@@ -355,10 +355,21 @@ class PaiementAbonnementSerializer(serializers.ModelSerializer):
     companyId = serializers.UUIDField(source="entreprise_id", read_only=True)
     subscriptionId = serializers.UUIDField(source="abonnement_id", read_only=True)
     planCode = serializers.CharField(source="plan_code", read_only=True)
+    planName = serializers.CharField(source="plan_name_snapshot", read_only=True)
     planNameSnapshot = serializers.CharField(source="plan_name_snapshot", read_only=True)
     billingCycle = serializers.CharField(source="billing_cycle", read_only=True)
+    initiatedByUserId = serializers.CharField(source="initiated_by_id", read_only=True)
+    initiatedByName = serializers.CharField(source="initiated_by_name", read_only=True)
     amountCents = serializers.IntegerField(source="amount_cents", read_only=True)
     gatewayCode = serializers.CharField(source="gateway_code", read_only=True)
+    provider = serializers.SerializerMethodField()
+    paymentMethod = serializers.CharField(source="payment_method", read_only=True)
+    exchangeRateApplied = serializers.SerializerMethodField()
+    convertedAmountCents = serializers.IntegerField(source="converted_amount_cents", read_only=True)
+    convertedCurrency = serializers.CharField(source="converted_currency", read_only=True)
+    proofReference = serializers.CharField(source="proof_reference", read_only=True)
+    proofNote = serializers.CharField(source="proof_note", read_only=True)
+    proofSubmittedAt = serializers.DateTimeField(source="proof_submitted_at", read_only=True)
     transactionReference = serializers.CharField(source="transaction_reference", read_only=True)
     providerTransactionId = serializers.CharField(source="provider_transaction_id", read_only=True)
     checkoutUrl = serializers.CharField(source="checkout_url", read_only=True)
@@ -369,6 +380,21 @@ class PaiementAbonnementSerializer(serializers.ModelSerializer):
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
 
+    def get_provider(self, obj):
+        from .moyens_paiement import obtenir_moyen_paiement
+
+        moyen = obtenir_moyen_paiement(obj.payment_method or obj.gateway_code)
+        if moyen:
+            return moyen["name"]
+        if obj.gateway_code and obj.gateway_code != "non_configuree":
+            return obj.gateway_code
+        return "Transfert manuel / Mobile Money"
+
+    def get_exchangeRateApplied(self, obj):
+        if obj.exchange_rate_applied is None:
+            return None
+        return float(obj.exchange_rate_applied)
+
     class Meta:
         model = PaiementAbonnement
         fields = [
@@ -376,12 +402,23 @@ class PaiementAbonnementSerializer(serializers.ModelSerializer):
             "companyId",
             "subscriptionId",
             "planCode",
+            "planName",
             "planNameSnapshot",
             "billingCycle",
+            "initiatedByUserId",
+            "initiatedByName",
             "amountCents",
             "currency",
             "status",
             "gatewayCode",
+            "provider",
+            "paymentMethod",
+            "exchangeRateApplied",
+            "convertedAmountCents",
+            "convertedCurrency",
+            "proofReference",
+            "proofNote",
+            "proofSubmittedAt",
             "transactionReference",
             "providerTransactionId",
             "checkoutUrl",

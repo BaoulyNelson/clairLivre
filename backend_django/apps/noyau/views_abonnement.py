@@ -15,7 +15,12 @@ from .models import (
     PaiementAbonnement,
     PlanAbonnement,
 )
+from .moyens_paiement import (
+    MOYENS_PAIEMENT,
+    calculer_montant_converti_serveur,
+)
 from .passerelles_paiement import obtenir_passerelle_paiement
+from .permissions import EstSuperutilisateurPlateforme
 from .serializers import (
     AbonnementEntrepriseSerializer,
     HistoriqueAbonnementSerializer,
@@ -101,17 +106,14 @@ class PlansCatalogueView(APIView):
 
 
 class PlanAdminDetailView(APIView):
-    """PATCH réservé aux administrateurs/propriétaires pour configurer les tarifs officiels d'un forfait."""
+    """PATCH strictement réservé aux superadministrateurs de la plateforme (is_superuser=True)."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, EstSuperutilisateurPlateforme]
 
     def patch(self, request, code: str):
-        est_autorise = request.user.is_superuser or request.user.appartenances.filter(
-            role=MembreEntreprise.Role.PROPRIETAIRE, is_active=True
-        ).exists()
-        if not est_autorise:
+        if not getattr(request.user, "is_superuser", False):
             return Response(
-                {"detail": "Seul un administrateur ou propriétaire peut modifier les tarifs des forfaits."},
+                {"detail": "Seul un administrateur de la plateforme peut modifier les tarifs commerciaux."},
                 status=status.HTTP_403_FORBIDDEN,
             )
         assurer_forfaits_par_defaut()
@@ -186,6 +188,10 @@ class MonAbonnementView(APIView):
             {
                 "ok": True,
                 "canManage": membre.role == MembreEntreprise.Role.PROPRIETAIRE,
+                "canManagePricing": bool(
+                    getattr(request.user, "is_superuser", False)
+                    and getattr(request.user, "is_active", False)
+                ),
                 "subscription": AbonnementEntrepriseSerializer(sub).data,
                 "plan": PlanAbonnementSerializer(plan_actuel).data,
                 "plans": PlanAbonnementSerializer([p for p in plans if p.is_active], many=True).data,
@@ -201,6 +207,7 @@ class MonAbonnementView(APIView):
                 "history": HistoriqueAbonnementSerializer(
                     entreprise.historiques_abonnement.all()[:40], many=True
                 ).data,
+                "paymentMethods": MOYENS_PAIEMENT,
                 "gateway": {
                     "code": passerelle.code,
                     "configured": passerelle.est_configuree,
@@ -534,6 +541,194 @@ class WebhookPaiementAbonnementView(APIView):
         )
 
 
+class SoumettrePreuvePaiementView(APIView):
+    """Soumission du moyen de paiement choisi et de la référence de transfert pour une transaction en attente."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        entreprise, membre = _resoudre_entreprise_et_membre(request, body.get("companyId"))
+        if not entreprise or not membre or (
+            membre.role != MembreEntreprise.Role.PROPRIETAIRE
+            and not getattr(request.user, "is_superuser", False)
+        ):
+            return Response(
+                {"detail": "Seul le propriétaire de l'entreprise peut soumettre une preuve de paiement."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        ref = str(body.get("transactionReference") or body.get("paymentId") or "").strip()
+        if not ref:
+            return Response(
+                {"detail": "Référence de transaction ClairLivre requise."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        paiement = (
+            entreprise.paiements_abonnement.select_for_update()
+            .filter(transaction_reference=ref)
+            .first()
+        )
+        if not paiement:
+            try:
+                import uuid as _uuid
+
+                _uuid.UUID(ref)
+                paiement = (
+                    entreprise.paiements_abonnement.select_for_update()
+                    .filter(id=ref)
+                    .first()
+                )
+            except (ValueError, TypeError):
+                paiement = None
+
+        if not paiement:
+            return Response({"detail": "Paiement introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        if paiement.status in {
+            PaiementAbonnement.Statut.REUSSI,
+            PaiementAbonnement.Statut.ECHOUE,
+            PaiementAbonnement.Statut.REMBOURSE,
+        }:
+            return Response(
+                {"detail": "Cette transaction est déjà finalisée et ne peut plus être modifiée."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        method_code = str(body.get("paymentMethod") or body.get("payment_method") or "").strip().lower()
+        try:
+            conversion = calculer_montant_converti_serveur(
+                amount_cents=paiement.amount_cents,
+                base_currency=paiement.currency,
+                method_code=method_code,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        proof_ref_brut = str(
+            body.get("proofReference")
+            or body.get("proof_reference")
+            or body.get("providerTransactionId")
+            or ""
+        )
+        proof_ref = " ".join(ch for ch in proof_ref_brut.splitlines()).strip()
+        if len(proof_ref) < 3 or len(proof_ref) > 120:
+            return Response(
+                {"detail": "Veuillez saisir une référence de transfert valide (entre 3 et 120 caractères)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        proof_note = str(body.get("proofNote") or body.get("proof_note") or "").strip()[:500]
+        moyen = conversion["method"]
+        now = timezone.now()
+
+        paiement.payment_method = moyen["code"]
+        paiement.gateway_code = moyen["code"]
+        paiement.exchange_rate_applied = conversion["exchangeRateApplied"]
+        paiement.converted_amount_cents = conversion["convertedAmountCents"]
+        paiement.converted_currency = conversion["convertedCurrency"]
+        paiement.proof_reference = proof_ref
+        paiement.provider_transaction_id = proof_ref
+        paiement.proof_note = proof_note
+        paiement.proof_submitted_at = now
+        paiement.status = PaiementAbonnement.Statut.EN_VERIFICATION
+        paiement.save(
+            update_fields=[
+                "payment_method",
+                "gateway_code",
+                "exchange_rate_applied",
+                "converted_amount_cents",
+                "converted_currency",
+                "proof_reference",
+                "provider_transaction_id",
+                "proof_note",
+                "proof_submitted_at",
+                "status",
+                "updated_at",
+            ]
+        )
+
+        montant_conv_txt = f"{conversion['convertedAmountCents'] / 100:.2f} {conversion['convertedCurrency']}"
+        actor_name = request.user.full_name or request.user.email
+        HistoriqueAbonnement.objects.create(
+            entreprise=entreprise,
+            abonnement=paiement.abonnement,
+            action="preuve_paiement_soumise",
+            previous_plan_code=paiement.abonnement.plan_code,
+            new_plan_code=paiement.plan_code,
+            previous_status=paiement.abonnement.status,
+            new_status=paiement.abonnement.status,
+            previous_cycle=paiement.abonnement.billing_cycle,
+            new_cycle=paiement.billing_cycle,
+            amount_cents=paiement.amount_cents,
+            currency=paiement.currency,
+            actor_user_id=str(request.user.id),
+            actor_name=actor_name,
+            reason=(
+                f"Preuve soumise via {moyen['name']} ({moyen['rateDisplay']} · {montant_conv_txt}) "
+                f"— réf. transfert : {proof_ref}"
+            ),
+        )
+        JournalAudit.enregistrer_scelle(
+            entreprise=entreprise,
+            user_id=str(request.user.id),
+            user_name=actor_name,
+            user_role=membre.role,
+            action=JournalAudit.Action.MODIFICATION,
+            entity_type="Paiement abonnement",
+            entity_id=str(paiement.id),
+            entity_label=paiement.transaction_reference,
+            after_summary=f"Preuve {moyen['name']} soumise ({proof_ref} · {montant_conv_txt})",
+        )
+
+        return Response(
+            {
+                "ok": True,
+                "payment": PaiementAbonnementSerializer(paiement).data,
+                "subscription": AbonnementEntrepriseSerializer(paiement.abonnement).data,
+            }
+        )
+
+
+class ValiderPaiementAdminView(APIView):
+    """Validation ou refus d'une preuve de paiement manuel — réservé aux superadministrateurs plateforme."""
+
+    permission_classes = [permissions.IsAuthenticated, EstSuperutilisateurPlateforme]
+
+    @transaction.atomic
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        ref = str(body.get("transactionReference") or body.get("paymentId") or "").strip()
+        outcome = str(body.get("outcome") or "").strip().upper()
+        if not ref or outcome not in {"REUSSI", "ECHOUE"}:
+            return Response(
+                {"detail": "Paramètres requis : transactionReference et outcome (REUSSI ou ECHOUE)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        paiement = PaiementAbonnement.objects.filter(transaction_reference=ref).first()
+        if not paiement:
+            return Response({"detail": "Paiement introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        paiement_maj, idempotent = appliquer_transition_paiement(
+            paiement=paiement,
+            nouveau_statut=outcome,
+            provider_transaction_id=str(body.get("providerTransactionId") or paiement.proof_reference or ""),
+            reason=str(body.get("reason") or ""),
+            actor_name=f"{request.user.full_name or request.user.email} (Admin plateforme)",
+        )
+        return Response(
+            {
+                "ok": True,
+                "idempotent": idempotent,
+                "payment": PaiementAbonnementSerializer(paiement_maj).data,
+                "subscription": AbonnementEntrepriseSerializer(paiement_maj.abonnement).data,
+            }
+        )
+
+
 class ConfirmerPaiementDevView(APIView):
     """Callback de test STRICTEMENT désactivé lorsque DEBUG=False ou ALLOW_DEV_PAYMENT_SIMULATION=False."""
 
@@ -553,15 +748,59 @@ class ConfirmerPaiementDevView(APIView):
         ref = (body.get("transactionReference") or body.get("paymentId") or "").strip()
         paiement = entreprise.paiements_abonnement.filter(transaction_reference=ref).first()
         if not paiement and ref:
-            paiement = entreprise.paiements_abonnement.filter(id=ref).first()
+            try:
+                import uuid as _uuid
+
+                _uuid.UUID(ref)
+                paiement = entreprise.paiements_abonnement.filter(id=ref).first()
+            except (ValueError, TypeError):
+                paiement = None
         if not paiement:
             return Response({"detail": "Paiement introuvable."}, status=status.HTTP_404_NOT_FOUND)
 
+        method_code = str(body.get("paymentMethod") or body.get("payment_method") or "").strip().lower()
+        proof_ref = str(body.get("proofReference") or body.get("proof_reference") or "").strip()[:120]
+        proof_note = str(body.get("proofNote") or body.get("proof_note") or "").strip()[:500]
+        if method_code:
+            try:
+                conversion = calculer_montant_converti_serveur(
+                    amount_cents=paiement.amount_cents,
+                    base_currency=paiement.currency,
+                    method_code=method_code,
+                )
+                paiement.payment_method = conversion["method"]["code"]
+                paiement.gateway_code = conversion["method"]["code"]
+                paiement.exchange_rate_applied = conversion["exchangeRateApplied"]
+                paiement.converted_amount_cents = conversion["convertedAmountCents"]
+                paiement.converted_currency = conversion["convertedCurrency"]
+            except ValueError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if proof_ref:
+            paiement.proof_reference = proof_ref
+        if proof_note:
+            paiement.proof_note = proof_note
+        if method_code or proof_ref or proof_note:
+            paiement.proof_submitted_at = paiement.proof_submitted_at or timezone.now()
+            paiement.save(
+                update_fields=[
+                    "payment_method",
+                    "gateway_code",
+                    "exchange_rate_applied",
+                    "converted_amount_cents",
+                    "converted_currency",
+                    "proof_reference",
+                    "proof_note",
+                    "proof_submitted_at",
+                    "updated_at",
+                ]
+            )
+
         outcome = "ECHOUE" if body.get("outcome") == "ECHOUE" else "REUSSI"
+        provider_tx = proof_ref or paiement.proof_reference or f"dev_cb_{paiement.transaction_reference}"
         paiement_maj, idempotent = appliquer_transition_paiement(
             paiement=paiement,
             nouveau_statut=outcome,
-            provider_transaction_id=f"dev_cb_{paiement.transaction_reference}",
+            provider_transaction_id=provider_tx,
             reason=str(body.get("reason") or "Paiement refusé (test développement)") if outcome == "ECHOUE" else "",
             actor_name=f"{request.user.full_name or request.user.email} (Callback dev)",
         )

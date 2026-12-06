@@ -2,14 +2,18 @@
 // PAGE ABONNEMENT, FORFAITS, ESSAI & PAIEMENTS — CLAIRLIVRE
 // ============================================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
   CreditCard,
+  Download,
+  Heart,
   Lock,
+  Receipt,
   RefreshCw,
+  Send,
   Settings,
   ShieldCheck,
   X,
@@ -24,11 +28,28 @@ import {
   EntetePage,
 } from '../composants/interface/ComposantsCommuns';
 import {
+  ApercuRecuPaiementModal,
+  BoutonCopier,
+  CarteCoordonneesMoyen,
+  GrilleMoyensPaiement,
+  LogoMoyenPaiement,
+  RepertoireCoordonneesComplet,
+} from '../composants/paiement/ElementsPaiement';
+import { ModaleDonPlateforme } from '../composants/paiement/ModaleDonPlateforme';
+import {
   libelleDeviseSelonLangue,
   listerDevises,
   obtenirDecimalesDevise,
 } from '../configuration/devises';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
+import {
+  MOYENS_PAIEMENT_OFFICIELS,
+  calculerConversionPaiement,
+  formaterMontantDeviseSimple,
+  trouverMoyenPaiement,
+  type CodeMoyenPaiement,
+  type DonneesRecuPaiement,
+} from '../services/moyensPaiement';
 import {
   formaterMontantAbonnement,
   obtenirAlertePreExpiration,
@@ -41,6 +62,7 @@ import type {
   DevisSouscription,
   FrequenceFacturation,
   ModaliteSouscription,
+  PaiementAbonnement,
 } from '../types/comptabilite';
 import {
   depuisCentimes,
@@ -53,16 +75,37 @@ function formaterDateTimeFr(iso?: string | null): string {
   return formaterDateLongue(iso);
 }
 
-function libelleModalite(ab: DictionnaireTraduction['abonnementPage'], mod?: ModaliteSouscription): string {
+function libelleModalite(
+  ab: DictionnaireTraduction['abonnementPage'],
+  mod?: ModaliteSouscription
+): string {
   if (mod === 'essai') return ab.modEssai;
   if (mod === 'achat') return ab.modAchat;
   return ab.modGratuit;
 }
 
-function libelleCycle(ab: DictionnaireTraduction['abonnementPage'], cycle?: FrequenceFacturation): string {
+function libelleCycle(
+  ab: DictionnaireTraduction['abonnementPage'],
+  cycle?: FrequenceFacturation
+): string {
   if (cycle === 'annuel') return ab.cycleAnnuel;
   if (cycle === 'mensuel') return ab.cycleMensuel;
   return ab.cycleAucune;
+}
+
+function libelleStatutPaiementRecu(status: PaiementAbonnement['status']): string {
+  switch (status) {
+    case 'REUSSI':
+      return 'Payé · Confirmé';
+    case 'EN_VERIFICATION':
+      return 'Preuve soumise · En vérification';
+    case 'ECHOUE':
+      return 'Échoué / Refusé';
+    case 'REMBOURSE':
+      return 'Remboursé';
+    default:
+      return 'En attente de paiement';
+  }
 }
 
 export function PageAbonnement() {
@@ -70,11 +113,16 @@ export function PageAbonnement() {
     workspace,
     subscriptionSummary,
     currentUserRole,
+    currentUserName,
+    isSuperuser,
     obtenirEntrepriseActive,
+    obtenirConfigPlateforme,
     rafraichirMonAbonnement,
     changerForfaitOuFrequence,
     basculerRenouvellementAuto,
     initierPaiementAbonnementAction,
+    soumettrePreuvePaiementAction,
+    validerPaiementAdminAction,
     confirmerPaiementDevAction,
     mettreAJourTarifPlanAction,
     afficherNotification,
@@ -83,8 +131,10 @@ export function PageAbonnement() {
   const { langue, dict, t } = utiliserTraduction();
   const ab = dict.abonnementPage;
   const entreprise = obtenirEntrepriseActive();
+  const plateforme = obtenirConfigPlateforme();
   const activeCompanyId = entreprise.settings.id;
   const fallbackDevise = entreprise.settings.primaryCurrency || 'USD';
+  const blocPaiementRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void rafraichirMonAbonnement();
@@ -116,6 +166,8 @@ export function PageAbonnement() {
 
   const estProprietaire =
     currentUserRole === 'Propriétaire' || Boolean(subscriptionSummary?.canManage);
+  // Seul un superadmin / administrateur global de la plateforme peut modifier la grille tarifaire
+  const estAdminPlateforme = Boolean(isSuperuser || subscriptionSummary?.canManagePricing);
 
   const planActuel = trouverPlanParCode(plansCatalogue, abonnement?.planCode);
   const planPro = trouverPlanParCode(plansCatalogue, 'pro');
@@ -133,7 +185,53 @@ export function PageAbonnement() {
   const [devisSelection, setDevisSelection] = useState<DevisSouscription | null>(null);
   const [actionEnCours, setActionEnCours] = useState(false);
 
-  // Formulaire de configuration des tarifs (Propriétaire)
+  // Paiement en attente : sélection parmi les 7 moyens + preuve
+  const paiementEnAttente = useMemo(
+    () => paiements.find((p) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'),
+    [paiements]
+  );
+
+  const [selectedMethodCode, setSelectedMethodCode] = useState<CodeMoyenPaiement>('moncash');
+  const [proofReference, setProofReference] = useState<string>('');
+  const [proofNote, setProofNote] = useState<string>('');
+  const [preuveEnCours, setPreuveEnCours] = useState<boolean>(false);
+  const [afficherToutesCoordonnees, setAfficherToutesCoordonnees] = useState<boolean>(false);
+  const [recuActif, setRecuActif] = useState<DonneesRecuPaiement | null>(null);
+  const [modaleDonOuverte, setModaleDonOuverte] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!paiementEnAttente) return;
+    const existant = trouverMoyenPaiement(
+      paiementEnAttente.paymentMethod || paiementEnAttente.gatewayCode || paiementEnAttente.provider
+    );
+    if (existant) {
+      setSelectedMethodCode(existant.code);
+    }
+    if (paiementEnAttente.proofReference) {
+      setProofReference(paiementEnAttente.proofReference);
+    }
+    if (paiementEnAttente.proofNote) {
+      setProofNote(paiementEnAttente.proofNote);
+    }
+  }, [paiementEnAttente?.id, paiementEnAttente?.paymentMethod, paiementEnAttente?.proofReference, paiementEnAttente?.proofNote]);
+
+  const moyenSelectionne = useMemo(
+    () =>
+      MOYENS_PAIEMENT_OFFICIELS.find((m) => m.code === selectedMethodCode) ||
+      MOYENS_PAIEMENT_OFFICIELS[0],
+    [selectedMethodCode]
+  );
+
+  const conversionAttente = useMemo(() => {
+    if (!paiementEnAttente) return null;
+    return calculerConversionPaiement(
+      paiementEnAttente.amountCents,
+      paiementEnAttente.currency,
+      moyenSelectionne
+    );
+  }, [paiementEnAttente, moyenSelectionne]);
+
+  // Formulaire de configuration des tarifs (lecture seule pour tout non-superadmin)
   const deviseInitiale = planPro?.currency || fallbackDevise;
   const [tarifMensuelUnite, setTarifMensuelUnite] = useState<string>(
     planPro ? String(depuisCentimes(planPro.monthlyPriceCents || 0, deviseInitiale)) : '0'
@@ -163,11 +261,6 @@ export function PageAbonnement() {
     fallbackDevise,
   ]);
 
-  const paiementEnAttente = useMemo(
-    () => paiements.find((p) => p.status === 'EN_ATTENTE'),
-    [paiements]
-  );
-
   const accesProOuvert = useMemo(() => {
     if (!abonnement) return true;
     if (abonnement.status === 'expire' || abonnement.status === 'annule') return false;
@@ -187,6 +280,40 @@ export function PageAbonnement() {
     ],
     [accesProOuvert, planActuel, ab]
   );
+
+  const construireDonneesRecu = (
+    p: PaiementAbonnement,
+    moyenForcage?: CodeMoyenPaiement
+  ): DonneesRecuPaiement => {
+    const moyen =
+      trouverMoyenPaiement(
+        moyenForcage || p.paymentMethod || p.gatewayCode || p.provider
+      ) || moyenSelectionne;
+    const conv = calculerConversionPaiement(p.amountCents, p.currency, moyen);
+    const convertedCents =
+      typeof p.convertedAmountCents === 'number' && p.convertedAmountCents > 0
+        ? p.convertedAmountCents
+        : conv.convertedAmountCents;
+    const convertedCurr = p.convertedCurrency || conv.convertedCurrency;
+    return {
+      type: 'abonnement',
+      platformName: plateforme.platformName || 'ClairLivre',
+      transactionReference: p.transactionReference,
+      proofReference: p.proofReference || p.providerTransactionId || undefined,
+      statusLabel: libelleStatutPaiementRecu(p.status),
+      dateIso: p.paidAt || p.proofSubmittedAt || p.createdAt,
+      payerName: p.initiatedByName || currentUserName || 'Client ClairLivre',
+      companyName: entreprise.settings.name,
+      planLabel: `${p.planNameSnapshot || p.planName || p.planCode} (${libelleCycle(ab, p.billingCycle)})`,
+      baseAmountCents: p.amountCents,
+      baseCurrency: p.currency,
+      moyen,
+      convertedAmountCents: convertedCents,
+      convertedCurrency: convertedCurr,
+      rateDisplay: moyen.rateDisplay,
+      note: p.proofNote || undefined,
+    };
+  };
 
   const gererChangementForfait = async () => {
     const estGratuit = selectedPlanCode === 'gratuit_limite';
@@ -209,19 +336,81 @@ export function PageAbonnement() {
 
     setActionEnCours(true);
     try {
-      await changerForfaitOuFrequence({
+      const res = await changerForfaitOuFrequence({
         planCode: selectedPlanCode,
         modality: mod,
         billingCycle: cycle,
         idempotencyKey,
       });
+      if (res.ok && res.requiresPayment) {
+        window.setTimeout(() => {
+          blocPaiementRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 120);
+      }
     } finally {
       setActionEnCours(false);
     }
   };
 
+  const gererSoumissionPreuve = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paiementEnAttente) return;
+    const refNet = proofReference.trim();
+    if (refNet.length < 3) {
+      afficherNotification({
+        title: 'Référence de transfert requise',
+        description: 'Saisissez la référence de votre transfert (au moins 3 caractères).',
+        variant: 'erreur',
+      });
+      return;
+    }
+    setPreuveEnCours(true);
+    try {
+      const res = await soumettrePreuvePaiementAction({
+        transactionReference: paiementEnAttente.transactionReference,
+        paymentMethod: selectedMethodCode,
+        proofReference: refNet,
+        proofNote: proofNote.trim() || undefined,
+      });
+      if (res.ok && res.payment) {
+        setRecuActif(construireDonneesRecu(res.payment, selectedMethodCode));
+      }
+    } finally {
+      setPreuveEnCours(false);
+    }
+  };
+
+  const gererConfirmationDev = async (outcome: 'REUSSI' | 'ECHOUE') => {
+    if (!paiementEnAttente) return;
+    setPreuveEnCours(true);
+    try {
+      const res = await confirmerPaiementDevAction({
+        transactionReference: paiementEnAttente.transactionReference,
+        outcome,
+        reason: outcome === 'ECHOUE' ? ab.refusSimuleDev : undefined,
+        paymentMethod: selectedMethodCode,
+        proofReference: proofReference.trim() || undefined,
+        proofNote: proofNote.trim() || undefined,
+      });
+      if (res.ok && outcome === 'REUSSI' && res.payment) {
+        setRecuActif(construireDonneesRecu(res.payment, selectedMethodCode));
+      }
+    } finally {
+      setPreuveEnCours(false);
+    }
+  };
+
   const gererEnregistrementTarifs = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!estAdminPlateforme) {
+      afficherNotification({
+        title: 'Action non autorisée',
+        description:
+          "Seul l'administrateur de la plateforme peut modifier les tarifs commerciaux.",
+        variant: 'erreur',
+      });
+      return;
+    }
     const mensuel = versCentimes(Math.max(0, Number(tarifMensuelUnite) || 0), tarifDevise);
     const annuel = versCentimes(Math.max(0, Number(tarifAnnuelUnite) || 0), tarifDevise);
     const essai = Math.max(0, Math.round(Number(joursEssai) || 0));
@@ -257,9 +446,14 @@ export function PageAbonnement() {
         title={ab.titre}
         subtitle={t('abonnementPage.sousTitre', { nom: entreprise.settings.name })}
         actions={
-          <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
-            <RefreshCw className="w-3.5 h-3.5" /> {ab.actualiserEtatServeur}
-          </BoutonSecondaire>
+          <div className="flex flex-wrap items-center gap-2">
+            <BoutonSecondaire onClick={() => setModaleDonOuverte(true)}>
+              <Heart className="w-3.5 h-3.5 text-rose-600" /> Faire un don
+            </BoutonSecondaire>
+            <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
+              <RefreshCw className="w-3.5 h-3.5" /> {ab.actualiserEtatServeur}
+            </BoutonSecondaire>
+          </div>
         }
       />
 
@@ -270,8 +464,7 @@ export function PageAbonnement() {
           <div className="space-y-1">
             <div className="font-bold text-sm">{ab.banExpireTitre}</div>
             <p>
-              <strong>{ab.banExpireDesc1}</strong>{' '}
-              {ab.banExpireDesc2}
+              <strong>{ab.banExpireDesc1}</strong> {ab.banExpireDesc2}
             </p>
           </div>
         </div>
@@ -308,7 +501,11 @@ export function PageAbonnement() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <CarteStatistique
           label={ab.kpiForfaitActif}
-          value={abonnement?.planNameSnapshot || planActuel?.name || dict.abonnementSelecteur.plansDefaults.proName}
+          value={
+            abonnement?.planNameSnapshot ||
+            planActuel?.name ||
+            dict.abonnementSelecteur.plansDefaults.proName
+          }
           meta={libelleModalite(ab, abonnement?.modality)}
           tone={abonnement?.status === 'expire' ? 'danger' : 'positive'}
         />
@@ -318,19 +515,30 @@ export function PageAbonnement() {
             planActuel?.isFree
               ? `0 ${planActuel.currency}`
               : abonnement && abonnement.unitPriceCentsSnapshot > 0
-                ? formaterMontantAbonnement(abonnement.unitPriceCentsSnapshot, abonnement.currencySnapshot)
+                ? formaterMontantAbonnement(
+                    abonnement.unitPriceCentsSnapshot,
+                    abonnement.currencySnapshot
+                  )
                 : ab.tarifAConfigurer
           }
-          meta={t('abonnementPage.cycleMeta', { cycle: libelleCycle(ab, abonnement?.billingCycle) })}
+          meta={t('abonnementPage.cycleMeta', {
+            cycle: libelleCycle(ab, abonnement?.billingCycle),
+          })}
         />
         <CarteStatistique
-          label={abonnement?.status === 'essai' ? ab.kpiFinEssai : ab.kpiProchaineEcheance}
+          label={
+            abonnement?.status === 'essai' ? ab.kpiFinEssai : ab.kpiProchaineEcheance
+          }
           value={
             abonnement?.status === 'essai'
               ? formaterDateTimeFr(abonnement.trialEndAt)
-              : formaterDateTimeFr(abonnement?.currentPeriodEnd || abonnement?.nextBillingAt)
+              : formaterDateTimeFr(
+                  abonnement?.currentPeriodEnd || abonnement?.nextBillingAt
+                )
           }
-          meta={t('abonnementPage.demarreLe', { date: formaterDateTimeFr(abonnement?.startedAt) })}
+          meta={t('abonnementPage.demarreLe', {
+            date: formaterDateTimeFr(abonnement?.startedAt),
+          })}
           tone={alerteEssai.isWarning ? 'warning' : 'neutral'}
         />
         <CarteStatistique
@@ -341,129 +549,421 @@ export function PageAbonnement() {
               : `${limiteUtilisateurs.currentActiveUsers} / ${ab.illimite}`
           }
           meta={
-            limiteUtilisateurs.allowed
-              ? ab.quotaDisponible
-              : ab.limiteAtteinte
+            limiteUtilisateurs.allowed ? ab.quotaDisponible : ab.limiteAtteinte
           }
           tone={limiteUtilisateurs.allowed ? 'neutral' : 'warning'}
         />
       </div>
 
-      {/* Paiement en attente / Finalisation */}
+      {/* Paiement en attente / Finalisation avec les 7 moyens de paiement */}
       {(paiementEnAttente ||
         abonnement?.status === 'en_attente_paiement' ||
         abonnement?.pendingUpgradePlanCode) && (
-        <Carte
-          title={ab.cartePaiementTitre}
-          subtitle={ab.cartePaiementSousTitre}
-          action={
-            <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
-              <RefreshCw className="w-3.5 h-3.5" /> {ab.verifierStatut}
-            </BoutonSecondaire>
-          }
-        >
-          <div className="space-y-4 text-xs">
-            {paiementEnAttente ? (
-              <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-slate-500 dark:text-slate-400">{ab.referenceTransaction}</div>
-                    <div className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">
-                      {paiementEnAttente.transactionReference}
+        <div ref={blocPaiementRef}>
+          <Carte
+            title={ab.cartePaiementTitre}
+            subtitle="Sélectionnez un moyen de paiement ci-dessous pour afficher le montant converti, copier les coordonnées et soumettre votre référence de transfert."
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                {paiementEnAttente && (
+                  <BoutonSecondaire
+                    onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
+                  >
+                    <Download className="w-3.5 h-3.5" /> Reçu
+                  </BoutonSecondaire>
+                )}
+                <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
+                  <RefreshCw className="w-3.5 h-3.5" /> {ab.verifierStatut}
+                </BoutonSecondaire>
+              </div>
+            }
+          >
+            <div className="space-y-5 text-xs">
+              {paiementEnAttente && conversionAttente ? (
+                <>
+                  {/* En-tête de la transaction en attente */}
+                  <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {ab.referenceTransaction}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">
+                            {paiementEnAttente.transactionReference}
+                          </span>
+                          <BoutonCopier valeur={paiementEnAttente.transactionReference} compact />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <div className="text-right">
+                          <div className="font-mono tabular-nums font-bold text-base text-slate-900 dark:text-slate-100">
+                            {formaterMontantAbonnement(
+                              paiementEnAttente.amountCents,
+                              paiementEnAttente.currency
+                            )}
+                          </div>
+                          <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
+                            →{' '}
+                            {formaterMontantDeviseSimple(
+                              conversionAttente.convertedAmountCents,
+                              conversionAttente.convertedCurrency
+                            )}{' '}
+                            ({moyenSelectionne.name})
+                          </div>
+                        </div>
+                        <BadgeStatut status={paiementEnAttente.status} />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                      <div className="flex items-center gap-2">
+                        <LogoMoyenPaiement moyen={moyenSelectionne} taille="xs" />
+                        <div className="min-w-0">
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            Moyen sélectionné
+                          </div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {moyenSelectionne.name} · {moyenSelectionne.actionLabel}
+                          </div>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {ab.forfaitViseLabel}
+                        </div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {paiementEnAttente.planNameSnapshot ||
+                            paiementEnAttente.planName ||
+                            paiementEnAttente.planCode}{' '}
+                          ({libelleCycle(ab, paiementEnAttente.billingCycle)})
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                          Taux de change appliqué
+                        </div>
+                        <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {conversionAttente.rateLabel}
+                        </div>
+                      </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono tabular-nums font-bold text-base text-slate-900 dark:text-slate-100">
-                      {formaterMontantAbonnement(paiementEnAttente.amountCents, paiementEnAttente.currency)}
-                    </span>
-                    <BadgeStatut status={paiementEnAttente.status} />
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400">{ab.passerelleLabel} </span>
-                    <span className="font-semibold">{paiementEnAttente.provider}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400">{ab.forfaitViseLabel} </span>
-                    <span className="font-semibold">
-                      {paiementEnAttente.planCode} ({libelleCycle(ab, paiementEnAttente.billingCycle)})
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-slate-500 dark:text-slate-400">{ab.configPasserelleLabel} </span>
-                    <span className="font-semibold">
-                      {gateway.configured ? ab.configPasserelleOui : ab.configPasserelleNon}
-                    </span>
-                  </div>
-                </div>
-
-                {paiementEnAttente.providerTransactionId && (
-                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                    {ab.idTxPasserelle}{' '}
-                    <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 font-mono">
-                      {paiementEnAttente.providerTransactionId}
-                    </code>
-                  </div>
-                )}
-
-                {estProprietaire && gateway.devSimulationAllowed && (
-                  <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      {ab.envDevActif}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <BoutonPrincipal
-                        onClick={() =>
-                          void confirmerPaiementDevAction({
-                            transactionReference: paiementEnAttente.transactionReference,
-                            outcome: 'REUSSI',
-                          })
-                        }
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" /> {ab.simulerPaiementReussi}
-                      </BoutonPrincipal>
+                  {/* Bandeau si une preuve a déjà été transmise */}
+                  {paiementEnAttente.status === 'EN_VERIFICATION' && (
+                    <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/35 text-sky-900 dark:text-sky-100 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-2.5 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="font-bold">
+                            Preuve de paiement transmise — en cours de vérification
+                          </div>
+                          <div className="text-[11px] mt-0.5 text-sky-800 dark:text-sky-200">
+                            Moyen :{' '}
+                            <strong>
+                              {trouverMoyenPaiement(paiementEnAttente.paymentMethod)?.name ||
+                                paiementEnAttente.provider ||
+                                moyenSelectionne.name}
+                            </strong>{' '}
+                            · Réf. transfert :{' '}
+                            <code className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900 font-mono font-bold">
+                              {paiementEnAttente.proofReference ||
+                                paiementEnAttente.providerTransactionId}
+                            </code>
+                            {paiementEnAttente.proofSubmittedAt && (
+                              <span>
+                                {' '}
+                                · Envoyée le {formaterDateTimeFr(paiementEnAttente.proofSubmittedAt)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
                       <BoutonSecondaire
-                        onClick={() =>
-                          void confirmerPaiementDevAction({
-                            transactionReference: paiementEnAttente.transactionReference,
-                            outcome: 'ECHOUE',
-                            reason: ab.refusSimuleDev,
-                          })
-                        }
+                        onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
                       >
-                        <X className="w-3.5 h-3.5" /> {ab.simulerPaiementEchec}
+                        <Receipt className="w-3.5 h-3.5" /> Voir le reçu
                       </BoutonSecondaire>
                     </div>
+                  )}
+
+                  {/* Étape 1 : Les 7 moyens de paiement avec taux & montant converti */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                        1. Choisissez votre moyen de paiement (7 options disponibles)
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => setAfficherToutesCoordonnees((v) => !v)}
+                        className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                      >
+                        {afficherToutesCoordonnees
+                          ? 'Masquer le répertoire complet'
+                          : 'Afficher toutes les coordonnées'}
+                      </button>
+                    </div>
+                    <GrilleMoyensPaiement
+                      selectedCode={selectedMethodCode}
+                      onSelect={setSelectedMethodCode}
+                      baseAmountCents={paiementEnAttente.amountCents}
+                      baseCurrency={paiementEnAttente.currency}
+                    />
                   </div>
-                )}
-              </div>
-            ) : (
-              estProprietaire && (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-slate-600 dark:text-slate-300">
-                    {ab.aucuneTentativeActive}
-                  </p>
-                  <BoutonPrincipal
-                    onClick={() =>
-                      void initierPaiementAbonnementAction({
-                        planCode: abonnement?.pendingUpgradePlanCode || abonnement?.planCode || 'pro',
-                        billingCycle:
-                          abonnement?.pendingUpgradeCycle ||
-                          (abonnement?.billingCycle && abonnement.billingCycle !== 'aucun'
-                            ? abonnement.billingCycle
-                            : 'mensuel'),
-                      })
-                    }
-                  >
-                    <CreditCard className="w-3.5 h-3.5" /> {ab.initierPaiement}
-                  </BoutonPrincipal>
-                </div>
-              )
-            )}
-          </div>
-        </Carte>
+
+                  {/* Étape 2 : Coordonnées détaillées & copiables du moyen sélectionné */}
+                  <div className="space-y-2.5">
+                    <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                      2. Effectuez le transfert avec ces coordonnées ({moyenSelectionne.name})
+                    </h3>
+                    <CarteCoordonneesMoyen
+                      moyen={moyenSelectionne}
+                      referenceMemo={paiementEnAttente.transactionReference}
+                      convertedAmountCents={conversionAttente.convertedAmountCents}
+                      convertedCurrency={conversionAttente.convertedCurrency}
+                    />
+                    {afficherToutesCoordonnees && (
+                      <RepertoireCoordonneesComplet
+                        selectedCode={selectedMethodCode}
+                        onSelectMethod={setSelectedMethodCode}
+                      />
+                    )}
+                  </div>
+
+                  {/* Étape 3 : Saisie de la preuve / référence de transaction & récapitulatif */}
+                  {estProprietaire && (
+                    <form
+                      onSubmit={gererSoumissionPreuve}
+                      className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4"
+                    >
+                      <h3 className="font-bold text-slate-900 dark:text-slate-100">
+                        3. Confirmez votre référence de transaction / preuve de paiement
+                      </h3>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="preuve-reference"
+                            className="block font-semibold mb-1 text-slate-800 dark:text-slate-200"
+                          >
+                            Référence de transfert / ID SMS / bordereau *
+                          </label>
+                          <input
+                            id="preuve-reference"
+                            type="text"
+                            required
+                            minLength={3}
+                            maxLength={120}
+                            value={proofReference}
+                            onChange={(e) => setProofReference(e.target.value)}
+                            placeholder={
+                              moyenSelectionne.code === 'moncash'
+                                ? 'Ex. MC-98234102'
+                                : moyenSelectionne.code === 'natcash_agent'
+                                  ? 'Ex. NC-774512'
+                                  : moyenSelectionne.code === 'zelle_usd'
+                                    ? 'Ex. ZELLE-AB123456'
+                                    : 'Ex. BORD-2026-00481'
+                            }
+                            className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="preuve-note"
+                            className="block font-semibold mb-1 text-slate-800 dark:text-slate-200"
+                          >
+                            Nom de l'expéditeur ou note (optionnel)
+                          </label>
+                          <input
+                            id="preuve-note"
+                            type="text"
+                            maxLength={500}
+                            value={proofNote}
+                            onChange={(e) => setProofNote(e.target.value)}
+                            placeholder="Ex. Envoyé depuis 509 3XXX-XXXX"
+                            className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Récapitulatif complet avant confirmation */}
+                      <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-3.5 space-y-2">
+                        <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                          Récapitulatif avant confirmation
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <LogoMoyenPaiement moyen={moyenSelectionne} taille="sm" />
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 dark:text-slate-100">
+                                {moyenSelectionne.name}{' '}
+                                <span className="font-normal text-slate-500">
+                                  ({moyenSelectionne.actionLabel})
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                                {moyenSelectionne.accountLabel} :{' '}
+                                <span className="font-mono font-semibold">
+                                  {moyenSelectionne.accountValue}
+                                </span>{' '}
+                                · Titulaire : <strong>{moyenSelectionne.holderName}</strong>
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Réf. :{' '}
+                                <span className="font-mono">
+                                  {paiementEnAttente.transactionReference}
+                                </span>{' '}
+                                · Taux :{' '}
+                                <span className="font-mono">{conversionAttente.rateLabel}</span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-mono font-bold text-sm text-emerald-700 dark:text-emerald-400">
+                              {formaterMontantDeviseSimple(
+                                conversionAttente.convertedAmountCents,
+                                conversionAttente.convertedCurrency
+                              )}
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500">
+                              Base :{' '}
+                              {formaterMontantAbonnement(
+                                paiementEnAttente.amountCents,
+                                paiementEnAttente.currency
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <BoutonSecondaire
+                          onClick={() =>
+                            setRecuActif(
+                              construireDonneesRecu(
+                                {
+                                  ...paiementEnAttente,
+                                  paymentMethod: selectedMethodCode,
+                                  proofReference:
+                                    proofReference.trim() || paiementEnAttente.proofReference,
+                                  proofNote: proofNote.trim() || paiementEnAttente.proofNote,
+                                  convertedAmountCents: conversionAttente.convertedAmountCents,
+                                  convertedCurrency: conversionAttente.convertedCurrency,
+                                },
+                                selectedMethodCode
+                              )
+                            )
+                          }
+                        >
+                          <Download className="w-3.5 h-3.5" /> Aperçu / Reçu
+                        </BoutonSecondaire>
+                        <BoutonPrincipal type="submit" disabled={preuveEnCours}>
+                          <Send className="w-3.5 h-3.5" />{' '}
+                          {preuveEnCours
+                            ? 'Envoi en cours...'
+                            : paiementEnAttente.status === 'EN_VERIFICATION'
+                              ? 'Mettre à jour la référence de paiement'
+                              : 'Soumettre la confirmation de paiement'}
+                        </BoutonPrincipal>
+                      </div>
+                    </form>
+                  )}
+
+                  {/* Validation superadmin plateforme (approbation manuelle des preuves en production) */}
+                  {estAdminPlateforme && (
+                    <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        Superadmin plateforme : valider ou refuser cette transaction après contrôle.
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <BoutonPrincipal
+                          disabled={preuveEnCours}
+                          onClick={() =>
+                            void validerPaiementAdminAction({
+                              transactionReference: paiementEnAttente.transactionReference,
+                              outcome: 'REUSSI',
+                            })
+                          }
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Valider & activer Pro
+                        </BoutonPrincipal>
+                        <BoutonSecondaire
+                          disabled={preuveEnCours}
+                          onClick={() =>
+                            void validerPaiementAdminAction({
+                              transactionReference: paiementEnAttente.transactionReference,
+                              outcome: 'ECHOUE',
+                              reason: 'Preuve de paiement refusée par l’administrateur.',
+                            })
+                          }
+                        >
+                          <X className="w-3.5 h-3.5" /> Refuser
+                        </BoutonSecondaire>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Simulation dev / test (strictement désactivée en production côté serveur) */}
+                  {estProprietaire && gateway.devSimulationAllowed && (
+                    <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {ab.envDevActif} (enregistre le moyen « {moyenSelectionne.name} » et génère le reçu)
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <BoutonPrincipal
+                          disabled={preuveEnCours}
+                          onClick={() => void gererConfirmationDev('REUSSI')}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {ab.simulerPaiementReussi}
+                        </BoutonPrincipal>
+                        <BoutonSecondaire
+                          disabled={preuveEnCours}
+                          onClick={() => void gererConfirmationDev('ECHOUE')}
+                        >
+                          <X className="w-3.5 h-3.5" /> {ab.simulerPaiementEchec}
+                        </BoutonSecondaire>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                estProprietaire && (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p className="text-slate-600 dark:text-slate-300">
+                        {ab.aucuneTentativeActive}
+                      </p>
+                      <BoutonPrincipal
+                        onClick={() =>
+                          void initierPaiementAbonnementAction({
+                            planCode:
+                              abonnement?.pendingUpgradePlanCode ||
+                              abonnement?.planCode ||
+                              'pro',
+                            billingCycle:
+                              abonnement?.pendingUpgradeCycle ||
+                              (abonnement?.billingCycle && abonnement.billingCycle !== 'aucun'
+                                ? abonnement.billingCycle
+                                : 'mensuel'),
+                          })
+                        }
+                      >
+                        <CreditCard className="w-3.5 h-3.5" /> {ab.initierPaiement}
+                      </BoutonPrincipal>
+                    </div>
+                    <RepertoireCoordonneesComplet
+                      selectedCode={selectedMethodCode}
+                      onSelectMethod={setSelectedMethodCode}
+                    />
+                  </div>
+                )
+              )}
+            </div>
+          </Carte>
+        </div>
       )}
 
       {/* Détails de l'abonnement & droits inclus */}
@@ -477,11 +977,15 @@ export function PageAbonnement() {
             <dl className="space-y-2">
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500 dark:text-slate-400">{ab.entrepriseLabel}</dt>
-                <dd className="font-semibold text-slate-900 dark:text-slate-100">{entreprise.settings.name}</dd>
+                <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                  {entreprise.settings.name}
+                </dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500 dark:text-slate-400">{ab.codeForfaitLabel}</dt>
-                <dd className="font-mono text-slate-900 dark:text-slate-100">{abonnement?.planCode || 'pro'}</dd>
+                <dd className="font-mono text-slate-900 dark:text-slate-100">
+                  {abonnement?.planCode || 'pro'}
+                </dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500 dark:text-slate-400">{ab.modaliteLabel}</dt>
@@ -496,7 +1000,9 @@ export function PageAbonnement() {
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-slate-500 dark:text-slate-400">{ab.renouvellementAutoLabel}</dt>
+                <dt className="text-slate-500 dark:text-slate-400">
+                  {ab.renouvellementAutoLabel}
+                </dt>
                 <dd className="font-medium text-slate-900 dark:text-slate-100">
                   {planActuel?.isFree
                     ? ab.nonApplicableGratuit
@@ -509,17 +1015,22 @@ export function PageAbonnement() {
               </div>
             </dl>
 
-            {estProprietaire && abonnement && !planActuel?.isFree && abonnement.status === 'actif' && (
-              <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
-                <BoutonSecondaire
-                  onClick={() => void basculerRenouvellementAuto(!abonnement.cancelAtPeriodEnd)}
-                >
-                  {abonnement.cancelAtPeriodEnd
-                    ? ab.reactiverRenouvellement
-                    : ab.annulerRenouvellement}
-                </BoutonSecondaire>
-              </div>
-            )}
+            {estProprietaire &&
+              abonnement &&
+              !planActuel?.isFree &&
+              abonnement.status === 'actif' && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800">
+                  <BoutonSecondaire
+                    onClick={() =>
+                      void basculerRenouvellementAuto(!abonnement.cancelAtPeriodEnd)
+                    }
+                  >
+                    {abonnement.cancelAtPeriodEnd
+                      ? ab.reactiverRenouvellement
+                      : ab.annulerRenouvellement}
+                  </BoutonSecondaire>
+                </div>
+              )}
           </div>
         </Carte>
 
@@ -552,10 +1063,7 @@ export function PageAbonnement() {
 
       {/* Changer de forfait ou fréquence */}
       {estProprietaire && (
-        <Carte
-          title={ab.changerForfaitTitre}
-          subtitle={ab.changerForfaitSousTitre}
-        >
+        <Carte title={ab.changerForfaitTitre} subtitle={ab.changerForfaitSousTitre}>
           <div className="space-y-4">
             <SelecteurForfaitSouscription
               mode="gestion"
@@ -597,14 +1105,36 @@ export function PageAbonnement() {
         </Carte>
       )}
 
-      {/* Configuration des tarifs administrateur / propriétaire */}
-      {estProprietaire && (
+      {/* Configuration des tarifs commerciaux — strictement modifiable par le superadmin plateforme */}
+      {(estProprietaire || estAdminPlateforme) && (
         <Carte
           title={ab.configTarifsTitre}
-          subtitle={ab.configTarifsSousTitre}
-          action={<Settings className="w-4 h-4 text-slate-400" />}
+          subtitle={
+            estAdminPlateforme
+              ? ab.configTarifsSousTitre
+              : "Grille tarifaire officielle définie par l'administrateur de la plateforme (consultation en lecture seule)."
+          }
+          action={
+            estAdminPlateforme ? (
+              <Settings className="w-4 h-4 text-emerald-600" />
+            ) : (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <Lock className="w-3 h-3" /> Lecture seule · Admin plateforme
+              </span>
+            )
+          }
         >
           <form onSubmit={gererEnregistrementTarifs} className="space-y-4 text-xs">
+            {!estAdminPlateforme && (
+              <div className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-2">
+                <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                <span>
+                  Ces tarifs commerciaux sont verrouillés pour les comptes entreprises et réservés
+                  exclusivement au superadministrateur de la plateforme.
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
               <div>
                 <label htmlFor="tarif-mensuel" className="block font-semibold mb-1">
@@ -614,10 +1144,24 @@ export function PageAbonnement() {
                   id="tarif-mensuel"
                   type="number"
                   min={0}
-                  step={obtenirDecimalesDevise(tarifDevise) === 0 ? '1' : obtenirDecimalesDevise(tarifDevise) === 3 ? '0.001' : '0.01'}
+                  disabled={!estAdminPlateforme}
+                  readOnly={!estAdminPlateforme}
+                  step={
+                    obtenirDecimalesDevise(tarifDevise) === 0
+                      ? '1'
+                      : obtenirDecimalesDevise(tarifDevise) === 3
+                        ? '0.001'
+                        : '0.01'
+                  }
                   value={tarifMensuelUnite}
-                  onChange={(e) => setTarifMensuelUnite(e.target.value)}
-                  className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  onChange={(e) => {
+                    if (estAdminPlateforme) setTarifMensuelUnite(e.target.value);
+                  }}
+                  className={`w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 ${
+                    estAdminPlateforme
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+                      : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                  }`}
                 />
               </div>
               <div>
@@ -628,10 +1172,24 @@ export function PageAbonnement() {
                   id="tarif-annuel"
                   type="number"
                   min={0}
-                  step={obtenirDecimalesDevise(tarifDevise) === 0 ? '1' : obtenirDecimalesDevise(tarifDevise) === 3 ? '0.001' : '0.01'}
+                  disabled={!estAdminPlateforme}
+                  readOnly={!estAdminPlateforme}
+                  step={
+                    obtenirDecimalesDevise(tarifDevise) === 0
+                      ? '1'
+                      : obtenirDecimalesDevise(tarifDevise) === 3
+                        ? '0.001'
+                        : '0.01'
+                  }
                   value={tarifAnnuelUnite}
-                  onChange={(e) => setTarifAnnuelUnite(e.target.value)}
-                  className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  onChange={(e) => {
+                    if (estAdminPlateforme) setTarifAnnuelUnite(e.target.value);
+                  }}
+                  className={`w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 ${
+                    estAdminPlateforme
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+                      : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                  }`}
                 />
               </div>
               <div>
@@ -640,9 +1198,16 @@ export function PageAbonnement() {
                 </label>
                 <select
                   id="tarif-devise"
+                  disabled={!estAdminPlateforme}
                   value={tarifDevise}
-                  onChange={(e) => setTarifDevise(e.target.value as CodeDevise)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  onChange={(e) => {
+                    if (estAdminPlateforme) setTarifDevise(e.target.value as CodeDevise);
+                  }}
+                  className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${
+                    estAdminPlateforme
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+                      : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                  }`}
                 >
                   {listerDevises().map((d) => (
                     <option key={d.code} value={d.code}>
@@ -660,9 +1225,17 @@ export function PageAbonnement() {
                   type="number"
                   min={0}
                   max={90}
+                  disabled={!estAdminPlateforme}
+                  readOnly={!estAdminPlateforme}
                   value={joursEssai}
-                  onChange={(e) => setJoursEssai(e.target.value)}
-                  className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  onChange={(e) => {
+                    if (estAdminPlateforme) setJoursEssai(e.target.value);
+                  }}
+                  className={`w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 ${
+                    estAdminPlateforme
+                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
+                      : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 cursor-not-allowed'
+                  }`}
                 />
               </div>
             </div>
@@ -681,9 +1254,11 @@ export function PageAbonnement() {
                   <span>{ab.aucuneRemiseAnnuelle}</span>
                 )}
               </div>
-              <BoutonPrincipal type="submit" disabled={tarifEnCours}>
-                {tarifEnCours ? ab.enregistrement : ab.enregistrerTarifs}
-              </BoutonPrincipal>
+              {estAdminPlateforme && (
+                <BoutonPrincipal type="submit" disabled={tarifEnCours}>
+                  {tarifEnCours ? ab.enregistrement : ab.enregistrerTarifs}
+                </BoutonPrincipal>
+              )}
             </div>
           </form>
         </Carte>
@@ -694,7 +1269,9 @@ export function PageAbonnement() {
         <Carte
           className="lg:col-span-6"
           title={ab.historiquePaiementsTitre}
-          subtitle={t('abonnementPage.historiquePaiementsSousTitre', { count: paiements.length })}
+          subtitle={t('abonnementPage.historiquePaiementsSousTitre', {
+            count: paiements.length,
+          })}
         >
           {paiements.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400 py-4">
@@ -706,29 +1283,83 @@ export function PageAbonnement() {
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                     <th className="py-2 pr-3 font-medium">{ab.colReference}</th>
-                    <th className="py-2 pr-3 font-medium">{ab.colCycle}</th>
+                    <th className="py-2 pr-3 font-medium">Moyen</th>
                     <th className="py-2 pr-3 font-medium text-right">{ab.colMontant}</th>
-                    <th className="py-2 font-medium">{ab.colStatut}</th>
+                    <th className="py-2 pr-2 font-medium">{ab.colStatut}</th>
+                    <th className="py-2 font-medium text-right">Reçu</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-                  {paiements.map((p) => (
-                    <tr key={p.id}>
-                      <td className="py-2 pr-3 font-mono text-slate-900 dark:text-slate-100">
-                        <div>{p.transactionReference}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {formaterDateTimeFr(p.createdAt)}
-                        </div>
-                      </td>
-                      <td className="py-2 pr-3">{libelleCycle(ab, p.billingCycle)}</td>
-                      <td className="py-2 pr-3 text-right font-mono tabular-nums font-semibold">
-                        {formaterMontantAbonnement(p.amountCents, p.currency)}
-                      </td>
-                      <td className="py-2">
-                        <BadgeStatut status={p.status} />
-                      </td>
-                    </tr>
-                  ))}
+                  {paiements.map((p) => {
+                    const moyenLigne = trouverMoyenPaiement(
+                      p.paymentMethod || p.gatewayCode || p.provider
+                    );
+                    return (
+                      <tr key={p.id}>
+                        <td className="py-2.5 pr-3 font-mono text-slate-900 dark:text-slate-100">
+                          <div className="font-semibold">{p.transactionReference}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                            {formaterDateTimeFr(p.createdAt)} · {libelleCycle(ab, p.billingCycle)}
+                          </div>
+                          {(p.proofReference || p.providerTransactionId) && (
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Réf. : {p.proofReference || p.providerTransactionId}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          {moyenLigne ? (
+                            <div className="flex items-center gap-2">
+                              <LogoMoyenPaiement moyen={moyenLigne} taille="xs" />
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                                  {moyenLigne.name}
+                                </div>
+                                <div className="text-[10px] font-mono text-slate-500">
+                                  {moyenLigne.rateDisplay}
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-500 dark:text-slate-400 text-[11px]">
+                              {p.provider && p.provider !== 'non_configuree'
+                                ? p.provider
+                                : 'À choisir'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {formaterMontantAbonnement(p.amountCents, p.currency)}
+                          </div>
+                          {typeof p.convertedAmountCents === 'number' &&
+                            p.convertedAmountCents > 0 &&
+                            p.convertedCurrency &&
+                            p.convertedCurrency !== p.currency && (
+                              <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                                {formaterMontantDeviseSimple(
+                                  p.convertedAmountCents,
+                                  p.convertedCurrency
+                                )}
+                              </div>
+                            )}
+                        </td>
+                        <td className="py-2.5 pr-2">
+                          <BadgeStatut status={p.status} />
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button
+                            type="button"
+                            onClick={() => setRecuActif(construireDonneesRecu(p))}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            title="Voir ou télécharger le reçu"
+                          >
+                            <Download className="w-3 h-3" /> Reçu
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -738,7 +1369,9 @@ export function PageAbonnement() {
         <Carte
           className="lg:col-span-6"
           title={ab.journalEvenementsTitre}
-          subtitle={t('abonnementPage.journalEvenementsSousTitre', { count: historique.length })}
+          subtitle={t('abonnementPage.journalEvenementsSousTitre', {
+            count: historique.length,
+          })}
         >
           {historique.length === 0 ? (
             <p className="text-xs text-slate-500 dark:text-slate-400 py-4">
@@ -761,11 +1394,15 @@ export function PageAbonnement() {
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap gap-2">
                     <span>{t('abonnementPage.parActeur', { nom: ev.actorName })}</span>
-                    {ev.newPlanCode && <span>{t('abonnementPage.evtForfait', { code: ev.newPlanCode })}</span>}
+                    {ev.newPlanCode && (
+                      <span>{t('abonnementPage.evtForfait', { code: ev.newPlanCode })}</span>
+                    )}
                     {ev.newStatus && (
                       <span>
                         {t('abonnementPage.evtStatut', {
-                          statut: (dict.statuts as Record<string, string>)[ev.newStatus] || ev.newStatus,
+                          statut:
+                            (dict.statuts as Record<string, string>)[ev.newStatus] ||
+                            ev.newStatus,
                         })}
                       </span>
                     )}
@@ -781,6 +1418,21 @@ export function PageAbonnement() {
           )}
         </Carte>
       </div>
+
+      {/* Modale d'aperçu & téléchargement de reçu */}
+      <ApercuRecuPaiementModal
+        donnees={recuActif}
+        onClose={() => setRecuActif(null)}
+      />
+
+      {/* Modale de don avec logos dédiés et coordonnées copiables */}
+      <ModaleDonPlateforme
+        open={modaleDonOuverte}
+        onClose={() => setModaleDonOuverte(false)}
+        platformName={plateforme.platformName || 'ClairLivre'}
+        defaultDonorName={currentUserName || ''}
+        companyName={entreprise.settings.name}
+      />
     </div>
   );
 }

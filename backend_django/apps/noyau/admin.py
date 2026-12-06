@@ -96,13 +96,15 @@ class PaiementAbonnementAdmin(admin.ModelAdmin):
         "billing_cycle",
         "amount_cents",
         "currency",
+        "payment_method",
+        "proof_reference",
         "status",
         "gateway_code",
         "paid_at",
         "created_at",
     )
-    list_filter = ("status", "billing_cycle", "gateway_code", "currency")
-    search_fields = ("transaction_reference", "provider_transaction_id", "entreprise__name")
+    list_filter = ("status", "billing_cycle", "payment_method", "gateway_code", "currency")
+    search_fields = ("transaction_reference", "proof_reference", "provider_transaction_id", "entreprise__name")
     readonly_fields = (
         "id",
         "entreprise",
@@ -111,6 +113,7 @@ class PaiementAbonnementAdmin(admin.ModelAdmin):
         "idempotency_key",
         "amount_cents",
         "currency",
+        "proof_submitted_at",
         "created_at",
         "updated_at",
     )

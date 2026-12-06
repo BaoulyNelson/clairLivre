@@ -487,6 +487,7 @@ class PaiementAbonnement(models.Model):
 
     class Statut(models.TextChoices):
         EN_ATTENTE = "EN_ATTENTE", "En attente"
+        EN_VERIFICATION = "EN_VERIFICATION", "En vérification"
         REUSSI = "REUSSI", "Réussi"
         ECHOUE = "ECHOUE", "Échoué"
         REMBOURSE = "REMBOURSE", "Remboursé"
@@ -510,6 +511,13 @@ class PaiementAbonnement(models.Model):
     )
     status = models.CharField(max_length=16, choices=Statut.choices, default=Statut.EN_ATTENTE, db_index=True)
     gateway_code = models.CharField(max_length=40, default="non_configuree")
+    payment_method = models.CharField(max_length=32, blank=True, default="")
+    exchange_rate_applied = models.DecimalField(max_digits=14, decimal_places=6, null=True, blank=True)
+    converted_amount_cents = models.BigIntegerField(null=True, blank=True)
+    converted_currency = models.CharField(max_length=3, blank=True, default="")
+    proof_reference = models.CharField(max_length=120, blank=True, default="")
+    proof_note = models.TextField(blank=True, default="")
+    proof_submitted_at = models.DateTimeField(null=True, blank=True)
     transaction_reference = models.CharField(max_length=80, unique=True, db_index=True)
     provider_transaction_id = models.CharField(max_length=120, blank=True, default="")
     checkout_url = models.TextField(blank=True, default="")

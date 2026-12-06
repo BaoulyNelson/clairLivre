@@ -40,17 +40,25 @@ def verifier_origine_cookie_csrf(request) -> None:
     if not parsed.scheme or not parsed.netloc:
         raise AuthenticationFailed("En-tête Origin invalide.", code="invalid_origin")
 
+    def _normaliser_hote(h: str) -> str:
+        val_norm = h.strip().lower()
+        if val_norm.endswith(":443"):
+            return val_norm[:-4]
+        if val_norm.endswith(":80"):
+            return val_norm[:-3]
+        return val_norm
+
     hotes_autorises = set()
     for entete in ("X-Forwarded-Host", "Host"):
         val = (request.headers.get(entete) or "").strip()
         if val:
-            hotes_autorises.add(val.split(",")[0].strip().lower())
+            hotes_autorises.add(_normaliser_hote(val.split(",")[0]))
     try:
-        hotes_autorises.add(request.get_host().strip().lower())
+        hotes_autorises.add(_normaliser_hote(request.get_host()))
     except Exception:
         pass
 
-    if parsed.netloc.lower() in hotes_autorises:
+    if _normaliser_hote(parsed.netloc) in hotes_autorises:
         return
 
     origines_confiance = {

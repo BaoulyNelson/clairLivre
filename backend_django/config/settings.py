@@ -54,9 +54,12 @@ if not DEBUG:
 else:
     SECRET_KEY = _raw_secret_key or get_random_secret_key()
 
+_PROD_DEFAULT_HOSTS = ["clairlivre.pythonanywhere.com"]
+_PROD_DEFAULT_ORIGINS = ["https://clairlivre.pythonanywhere.com"]
+
 ALLOWED_HOSTS = _env_list(
     "ALLOWED_HOSTS",
-    _env_list("DJANGO_ALLOWED_HOSTS", ["localhost", "127.0.0.1"] if DEBUG else []),
+    _env_list("DJANGO_ALLOWED_HOSTS", ["localhost", "127.0.0.1"] if DEBUG else _PROD_DEFAULT_HOSTS),
 )
 if not DEBUG and (not ALLOWED_HOSTS or "*" in ALLOWED_HOSTS):
     raise ImproperlyConfigured(
@@ -185,6 +188,14 @@ if _HAS_WHITENOISE and not DEBUG:
         },
     }
 
+FRONTEND_DIST_DIR = Path(
+    os.environ.get("FRONTEND_DIST_DIR", str(BASE_DIR.parent / "dist"))
+).resolve()
+# Sur PythonAnywhere (origine unique HTTPS), activer SERVE_FRONTEND_DIST=True pour servir
+# dist/index.html, sw.js, manifest.webmanifest et les icônes PWA depuis Django.
+# En local (Vite sur le port 3000), laisser False afin que http://127.0.0.1:8000/ renvoie 404.
+SERVE_FRONTEND_DIST = _env_bool("SERVE_FRONTEND_DIST", default=False)
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # DRF & Authentification JWT Bearer partagée entre Web, PWA, Desktop et Mobile
@@ -232,7 +243,7 @@ _DEV_CORS_ORIGINS = [
 ]
 CORS_ALLOWED_ORIGINS = _env_list(
     "CORS_ALLOWED_ORIGINS",
-    _DEV_CORS_ORIGINS if DEBUG else [],
+    _DEV_CORS_ORIGINS if DEBUG else _PROD_DEFAULT_ORIGINS,
 )
 if "*" in CORS_ALLOWED_ORIGINS:
     raise ImproperlyConfigured(
@@ -242,12 +253,13 @@ CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = [
     *default_headers,
     "x-company-id",
+    "x-csrftoken",
     "x-idempotency-key",
     "x-requested-with",
 ]
 CSRF_TRUSTED_ORIGINS = _env_list(
     "CSRF_TRUSTED_ORIGINS",
-    ["http://localhost:3000", "http://127.0.0.1:3000"] if DEBUG else [],
+    ["http://localhost:3000", "http://127.0.0.1:3000"] if DEBUG else _PROD_DEFAULT_ORIGINS,
 )
 
 # Sécurité HTTPS / cookies / proxy (activée par défaut en production, surchargeable par variables d'environnement)

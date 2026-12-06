@@ -314,12 +314,26 @@ export interface EtatMagasinApplication {
     billingCycle?: FrequenceFacturation;
     idempotencyKey?: string;
   }) => Promise<{ ok: boolean; payment?: PaiementAbonnement; error?: string }>;
+  soumettrePreuvePaiementAction: (parametres: {
+    transactionReference: string;
+    paymentMethod: string;
+    proofReference: string;
+    proofNote?: string;
+  }) => Promise<{ ok: boolean; payment?: PaiementAbonnement; error?: string }>;
+  validerPaiementAdminAction: (parametres: {
+    transactionReference: string;
+    outcome: 'REUSSI' | 'ECHOUE';
+    reason?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   confirmerPaiementDevAction: (parametres: {
     transactionReference?: string;
     paymentId?: string;
     outcome: 'REUSSI' | 'ECHOUE';
     reason?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+    paymentMethod?: string;
+    proofReference?: string;
+    proofNote?: string;
+  }) => Promise<{ ok: boolean; payment?: PaiementAbonnement; error?: string }>;
   mettreAJourTarifPlanAction: (
     code: string,
     partiel: Partial<PlanAbonnement>

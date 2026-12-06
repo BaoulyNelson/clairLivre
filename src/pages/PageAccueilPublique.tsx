@@ -10,6 +10,7 @@ import {
   Building2,
   Calculator,
   CheckCircle2,
+  Heart,
   Info,
   KeyRound,
   Landmark,
@@ -36,6 +37,8 @@ import {
   OngletsSegmentes,
 } from '../composants/interface/ComposantsCommuns';
 import { IndicateurRobustesseMotDePasse } from '../composants/interface/IndicateurRobustesseMotDePasse';
+import { BoutonInstallerPwa } from '../composants/pwa/ComposantsPwa';
+import { ModaleDonPlateforme } from '../composants/paiement/ModaleDonPlateforme';
 import { listerDevises, libelleDeviseSelonLangue } from '../configuration/devises';
 import {
   listerPacksPays,
@@ -228,6 +231,7 @@ export function PageAccueilPublique() {
   const [maintenantMs, setMaintenantMs] = useState(() => Date.now());
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
   const [succesConnexion, setSuccesConnexion] = useState<string | null>(null);
+  const [modaleDonOuverte, setModaleDonOuverte] = useState(false);
 
   // Parcours Mot de passe oublié (2 étapes OTP)
   const [motDePasseOublieOuvert, setMotDePasseOublieOuvert] = useState(false);
@@ -1211,6 +1215,7 @@ export function PageAccueilPublique() {
                 </option>
               ))}
             </select>
+            <BoutonInstallerPwa variante="public" />
             <BoutonPrincipal onClick={gererConnexionSession}>
               {isAuthenticated ? tr.nav.reprendreSession : tr.nav.seConnecter}
               <ArrowRight className="w-4 h-4" />
@@ -2902,6 +2907,15 @@ export function PageAccueilPublique() {
                     {tr.contact.titre}
                   </a>
                 </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => setModaleDonOuverte(true)}
+                    className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold hover:underline underline-offset-4 text-left cursor-pointer"
+                  >
+                    <Heart className="w-3.5 h-3.5 shrink-0" /> Faire un don
+                  </button>
+                </li>
               </ul>
             </div>
 
@@ -3152,6 +3166,12 @@ export function PageAccueilPublique() {
           </div>
         </div>
       </Modale>
+
+      <ModaleDonPlateforme
+        open={modaleDonOuverte}
+        onClose={() => setModaleDonOuverte(false)}
+        platformName={plateforme.platformName || 'ClairLivre'}
+      />
     </div>
   );
 }

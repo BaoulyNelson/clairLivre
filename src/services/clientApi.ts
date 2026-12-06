@@ -118,6 +118,7 @@ export interface ReponseAuthApi {
 export interface ReponseMonAbonnementApi {
   ok: boolean;
   canManage: boolean;
+  canManagePricing?: boolean;
   subscription?: AbonnementEntreprise;
   plan?: PlanAbonnement;
   plans: PlanAbonnement[];
@@ -155,20 +156,66 @@ const CHEMINS_SANS_AUTO_REFRESH = [
   '/api/v1/contact/demandes/',
 ];
 
+function lireCookieCsrf(): string | null {
+  if (typeof document === 'undefined' || !document.cookie) return null;
+  const cookies = document.cookie.split(';');
+  for (const brut of cookies) {
+    const idx = brut.indexOf('=');
+    if (idx <= 0) continue;
+    const nom = brut.slice(0, idx).trim();
+    if (nom === 'csrftoken') {
+      try {
+        return decodeURIComponent(brut.slice(idx + 1).trim());
+      } catch {
+        return brut.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+function construireErreurReseau<T>(): { status: number; ok: boolean; data: T } {
+  const estHorsLigne = typeof navigator !== 'undefined' && !navigator.onLine;
+  const message = estHorsLigne
+    ? 'Vous êtes hors ligne. Vérifiez votre connexion internet puis réessayez.'
+    : 'Impossible de joindre le serveur ClairLivre. Vérifiez votre connexion puis réessayez.';
+  return {
+    status: 0,
+    ok: false,
+    data: {
+      ok: false,
+      offline: true,
+      authenticated: false,
+      workspace: null,
+      error: message,
+      detail: message,
+    } as T,
+  };
+}
+
 async function rafraichirJetonSession(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return false;
+  }
   if (promesseRafraichissementEnCours) {
     return promesseRafraichissementEnCours;
   }
   promesseRafraichissementEnCours = (async () => {
     try {
+      const entetesRefresh: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      };
+      const csrf = lireCookieCsrf();
+      if (csrf) {
+        entetesRefresh['X-CSRFToken'] = csrf;
+      }
       const reponse = await fetch(`${BASE_API}/api/v1/auth/jeton/rafraichir/`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
+        headers: entetesRefresh,
         body: JSON.stringify({}),
         credentials: 'include',
+        cache: 'no-store',
       });
       if (!reponse.ok) {
         jetonSessionMemoire = null;
@@ -205,12 +252,23 @@ async function appelApi<T>(
   ok: boolean;
   data: T;
 }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return construireErreurReseau<T>();
+  }
+
+  const methode = (init.method || 'GET').toUpperCase();
   const entetes = new Headers(init.headers);
   if (!entetes.has('Content-Type') && init.body) {
     entetes.set('Content-Type', 'application/json');
   }
   if (!entetes.has('X-Requested-With')) {
     entetes.set('X-Requested-With', 'XMLHttpRequest');
+  }
+  if (!['GET', 'HEAD', 'OPTIONS', 'TRACE'].includes(methode) && !entetes.has('X-CSRFToken')) {
+    const csrf = lireCookieCsrf();
+    if (csrf) {
+      entetes.set('X-CSRFToken', csrf);
+    }
   }
   if (jetonSessionMemoire) {
     entetes.set('Authorization', `Bearer ${jetonSessionMemoire}`);
@@ -219,11 +277,17 @@ async function appelApi<T>(
     entetes.set('X-Company-Id', entrepriseActiveMemoire);
   }
 
-  const reponse = await fetch(`${BASE_API}${chemin}`, {
-    ...init,
-    headers: entetes,
-    credentials: 'include',
-  });
+  let reponse: Response;
+  try {
+    reponse = await fetch(`${BASE_API}${chemin}`, {
+      ...init,
+      headers: entetes,
+      credentials: 'include',
+      cache: init.cache ?? 'no-store',
+    });
+  } catch {
+    return construireErreurReseau<T>();
+  }
 
   if (
     reponse.status === 401 &&
@@ -236,7 +300,12 @@ async function appelApi<T>(
     }
   }
 
-  const texte = await reponse.text();
+  let texte = '';
+  try {
+    texte = await reponse.text();
+  } catch {
+    return construireErreurReseau<T>();
+  }
   let data = {} as T;
   if (texte) {
     try {
@@ -319,7 +388,7 @@ export const clientApi = {
     }
     if (res.data.sessionToken) {
       jetonSessionMemoire = res.data.sessionToken;
-    } else if (!res.data.authenticated) {
+    } else if (!res.data.authenticated && res.status !== 0) {
       jetonSessionMemoire = null;
     }
     if (res.data.workspace?.activeCompanyId) {
@@ -1504,11 +1573,94 @@ export const clientApi = {
     };
   },
 
+  async soumettrePreuvePaiement(parametres: {
+    transactionReference: string;
+    paymentMethod: string;
+    proofReference: string;
+    proofNote?: string;
+    companyId?: string;
+  }): Promise<{
+    ok: boolean;
+    payment?: PaiementAbonnement;
+    subscription?: AbonnementEntreprise;
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      payment?: PaiementAbonnement;
+      subscription?: AbonnementEntreprise;
+      workspace?: InstantaneEspace;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/abonnements/paiements/soumettre-preuve/', {
+      method: 'POST',
+      body: JSON.stringify(parametres),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          'Impossible de soumettre votre confirmation de paiement.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      payment: res.data.payment,
+      subscription: res.data.subscription,
+      workspace: res.data.workspace,
+    };
+  },
+
+  async validerPaiementAdmin(parametres: {
+    transactionReference: string;
+    outcome: 'REUSSI' | 'ECHOUE';
+    reason?: string;
+  }): Promise<{
+    ok: boolean;
+    idempotent?: boolean;
+    payment?: PaiementAbonnement;
+    subscription?: AbonnementEntreprise;
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      idempotent?: boolean;
+      payment?: PaiementAbonnement;
+      subscription?: AbonnementEntreprise;
+      workspace?: InstantaneEspace;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/abonnements/paiements/valider-admin/', {
+      method: 'POST',
+      body: JSON.stringify(parametres),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, 'Validation administrateur refusée.'),
+      };
+    }
+    return {
+      ok: true,
+      idempotent: res.data.idempotent,
+      payment: res.data.payment,
+      subscription: res.data.subscription,
+      workspace: res.data.workspace,
+    };
+  },
+
   async confirmerPaiementDev(parametres: {
     transactionReference?: string;
     paymentId?: string;
     outcome: 'REUSSI' | 'ECHOUE';
     reason?: string;
+    paymentMethod?: string;
+    proofReference?: string;
+    proofNote?: string;
     companyId?: string;
   }): Promise<{
     ok: boolean;

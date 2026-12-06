@@ -1987,6 +1987,15 @@ async function demarrerServeur(): Promise<void> {
   if (DJANGO_API_TARGET) {
     app.use(['/admin', '/static', '/media'], proxyBrutVersDjango);
   } else {
+    const djangoStaticDir = path.resolve(__dirname, 'backend_django', 'static');
+    if (fs.existsSync(djangoStaticDir)) {
+      app.use(
+        '/static',
+        express.static(djangoStaticDir, {
+          maxAge: '1h',
+        })
+      );
+    }
     app.use('/admin', (req: Request, res: Response) => {
       const msg =
         "L'interface d'administration Django (/admin/) nécessite le backend Django actif et la variable DJANGO_API_TARGET (ex. http://127.0.0.1:8000).";
@@ -6291,13 +6300,16 @@ async function demarrerServeur(): Promise<void> {
         res.status(401).json({ ok: false, error: 'Authentification requise.' });
         return;
       }
-      const ws = await chargerEspaceServeur();
-      const seed = await obtenirSeedModule();
-      const info = trouverEntrepriseEtMembrePourSession(ws, session, String(req.headers['x-company-id'] || ''));
-      if (!session.isSuperuser && (!info || info.member.role !== 'Propriétaire')) {
-        res.status(403).json({ ok: false, error: 'Seul un propriétaire ou superutilisateur peut modifier les paramètres des forfaits.' });
+      if (!session.isSuperuser) {
+        res.status(403).json({
+          ok: false,
+          error: 'Seul un administrateur de la plateforme peut modifier les tarifs commerciaux.',
+          detail: 'Seul un administrateur de la plateforme peut modifier les tarifs commerciaux.',
+        });
         return;
       }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
 
       const codeCible = String(req.params.code || '').trim().toLowerCase();
       ws.plans = seed.obtenirCataloguePlans(ws.plans);
@@ -6397,6 +6409,7 @@ async function demarrerServeur(): Promise<void> {
       res.json({
         ok: true,
         canManage: member.role === 'Propriétaire',
+        canManagePricing: Boolean(session.isSuperuser),
         subscription: sub,
         plan: planActuel,
         plans: plans.filter((p: any) => p.isActive),
@@ -6899,6 +6912,198 @@ async function demarrerServeur(): Promise<void> {
       });
     });
 
+    const MOYENS_PAIEMENT_EXPRESS: Record<
+      string,
+      { code: string; name: string; currency: 'HTG' | 'USD'; ratePerUsd: number; rateDisplay: string }
+    > = {
+      moncash: { code: 'moncash', name: 'Moncash', currency: 'HTG', ratePerUsd: 133.5, rateDisplay: '1 USD = 133,50 HTG' },
+      natcash_agent: { code: 'natcash_agent', name: 'Agent Natcash', currency: 'HTG', ratePerUsd: 135.0, rateDisplay: '1 USD = 135,00 HTG' },
+      sogebank_gds: { code: 'sogebank_gds', name: 'Sogebank GDS', currency: 'HTG', ratePerUsd: 133.0, rateDisplay: '1 USD = 133,00 HTG' },
+      sogebank_usd: { code: 'sogebank_usd', name: 'Sogebank US', currency: 'USD', ratePerUsd: 1.0, rateDisplay: '1 USD = 1,00 USD' },
+      unibank_usd: { code: 'unibank_usd', name: 'Unibank USD', currency: 'USD', ratePerUsd: 1.0, rateDisplay: '1 USD = 1,00 USD' },
+      unibank_gds: { code: 'unibank_gds', name: 'Unibank GDS', currency: 'HTG', ratePerUsd: 133.0, rateDisplay: '1 USD = 133,00 HTG' },
+      zelle_usd: { code: 'zelle_usd', name: 'ZELLE USD', currency: 'USD', ratePerUsd: 1.0, rateDisplay: '1 USD = 1,00 USD' },
+    };
+
+    const calculerConversionExpress = (amountCents: number, baseCurrency: string, methodCode: string) => {
+      const m = MOYENS_PAIEMENT_EXPRESS[methodCode];
+      if (!m) return null;
+      const base = String(baseCurrency || 'USD').trim().toUpperCase();
+      const baseUnits = Math.max(0, Number(amountCents) || 0) / 100;
+      let convertedUnits = baseUnits;
+      let rateApplied = m.ratePerUsd;
+      if (base === m.currency) {
+        convertedUnits = baseUnits;
+        rateApplied = base === 'USD' ? m.ratePerUsd : 1;
+      } else if (base === 'USD' && m.currency === 'HTG') {
+        convertedUnits = baseUnits * m.ratePerUsd;
+        rateApplied = m.ratePerUsd;
+      } else if (base === 'HTG' && m.currency === 'USD') {
+        convertedUnits = baseUnits / 133;
+        rateApplied = Number((1 / 133).toFixed(6));
+      } else if (m.currency === 'HTG') {
+        convertedUnits = baseUnits * m.ratePerUsd;
+        rateApplied = m.ratePerUsd;
+      }
+      return {
+        method: m,
+        convertedAmountCents: Math.round(convertedUnits * 100),
+        convertedCurrency: m.currency,
+        exchangeRateApplied: rateApplied,
+      };
+    };
+
+    app.post('/api/v1/abonnements/paiements/soumettre-preuve/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, error: 'Authentification requise.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const p = req.body || {};
+      const compId = String(p.companyId || req.headers['x-company-id'] || ws.activeCompanyId || '');
+      const info = trouverEntrepriseEtMembrePourSession(ws, session, compId);
+      if (!info || (info.member.role !== 'Propriétaire' && !session.isSuperuser)) {
+        res.status(403).json({
+          ok: false,
+          error: "Seul le propriétaire de l'entreprise peut soumettre une preuve de paiement.",
+        });
+        return;
+      }
+      const ref = String(p.transactionReference || p.paymentId || '').trim();
+      const payment = (info.comp.payments || []).find(
+        (item: any) => item.transactionReference === ref || item.id === ref
+      );
+      if (!payment) {
+        res.status(404).json({ ok: false, error: 'Paiement introuvable.' });
+        return;
+      }
+      if (['REUSSI', 'ECHOUE', 'REMBOURSE'].includes(String(payment.status))) {
+        res.status(400).json({ ok: false, error: 'Cette transaction est déjà finalisée.' });
+        return;
+      }
+      const methodCode = String(p.paymentMethod || p.payment_method || '').trim().toLowerCase();
+      const conv = calculerConversionExpress(payment.amountCents, payment.currency, methodCode);
+      if (!conv) {
+        res.status(400).json({ ok: false, error: 'Moyen de paiement non reconnu.' });
+        return;
+      }
+      const proofRef = String(p.proofReference || p.proof_reference || p.providerTransactionId || '')
+        .replace(/[\r\n]+/g, ' ')
+        .trim();
+      if (proofRef.length < 3 || proofRef.length > 120) {
+        res.status(400).json({
+          ok: false,
+          error: 'Veuillez saisir une référence de transfert valide (entre 3 et 120 caractères).',
+        });
+        return;
+      }
+      const proofNote = String(p.proofNote || p.proof_note || '').trim().slice(0, 500);
+      const nowIso = new Date().toISOString();
+
+      payment.paymentMethod = conv.method.code;
+      payment.gatewayCode = conv.method.code;
+      payment.provider = conv.method.name;
+      payment.exchangeRateApplied = conv.exchangeRateApplied;
+      payment.convertedAmountCents = conv.convertedAmountCents;
+      payment.convertedCurrency = conv.convertedCurrency;
+      payment.proofReference = proofRef;
+      payment.providerTransactionId = proofRef;
+      payment.proofNote = proofNote;
+      payment.proofSubmittedAt = nowIso;
+      payment.status = 'EN_VERIFICATION';
+      payment.updatedAt = nowIso;
+
+      info.comp.subscriptionHistory = [
+        {
+          id: `subh_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+          companyId: info.comp.settings.id,
+          subscriptionId: info.comp.subscription?.id || '',
+          action: 'preuve_paiement_soumise',
+          previousPlanCode: info.comp.subscription?.planCode,
+          newPlanCode: payment.planCode,
+          previousStatus: info.comp.subscription?.status,
+          newStatus: info.comp.subscription?.status || 'en_attente_paiement',
+          previousCycle: info.comp.subscription?.billingCycle,
+          newCycle: payment.billingCycle,
+          amountCents: payment.amountCents,
+          currency: payment.currency,
+          actorUserId: info.member.id,
+          actorName: info.member.name,
+          reason: `Preuve soumise via ${conv.method.name} (${conv.method.rateDisplay} · ${(conv.convertedAmountCents / 100).toFixed(2)} ${conv.convertedCurrency}) — réf. : ${proofRef}`,
+          createdAt: nowIso,
+        },
+        ...(info.comp.subscriptionHistory || []),
+      ];
+
+      sauvegarderEspaceServeur(ws);
+      res.json({
+        ok: true,
+        payment,
+        subscription: info.comp.subscription,
+        workspace: ws,
+      });
+    });
+
+    app.post('/api/v1/abonnements/paiements/valider-admin/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, error: 'Authentification requise.' });
+        return;
+      }
+      if (!session.isSuperuser) {
+        res.status(403).json({ ok: false, error: 'Action réservée au superadministrateur de la plateforme.' });
+        return;
+      }
+      const p = req.body || {};
+      const ref = String(p.transactionReference || p.paymentId || '').trim();
+      const outcome = String(p.outcome || '').trim().toUpperCase();
+      if (!ref || !['REUSSI', 'ECHOUE'].includes(outcome)) {
+        res.status(400).json({ ok: false, error: 'Paramètres invalides.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
+      let compTrouvee: any = null;
+      let paymentTrouve: any = null;
+      for (const comp of Object.values(ws.companies || {}) as any[]) {
+        const pay = (comp.payments || []).find(
+          (item: any) => item.transactionReference === ref || item.id === ref
+        );
+        if (pay) {
+          compTrouvee = comp;
+          paymentTrouve = pay;
+          break;
+        }
+      }
+      if (!compTrouvee || !paymentTrouve) {
+        res.status(404).json({ ok: false, error: 'Paiement introuvable.' });
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const trans = appliquerTransitionPaiementServeur({
+        ws,
+        seed,
+        comp: compTrouvee,
+        payment: paymentTrouve,
+        newStatus: outcome as 'REUSSI' | 'ECHOUE',
+        providerTransactionId: String(p.providerTransactionId || paymentTrouve.proofReference || ''),
+        reason: outcome === 'ECHOUE' ? String(p.reason || 'Preuve refusée par administrateur') : undefined,
+        actorName: `${session.userName || 'Superadmin'} (Admin plateforme)`,
+        nowIso,
+      });
+      if (!trans.alreadyFinalized) {
+        sauvegarderEspaceServeur(ws);
+      }
+      res.json({
+        ok: true,
+        idempotent: trans.alreadyFinalized,
+        payment: paymentTrouve,
+        subscription: compTrouvee.subscription,
+        workspace: ws,
+      });
+    });
+
     app.post('/api/v1/abonnements/paiements/confirmer-dev/', async (req: Request, res: Response) => {
       if (IS_PRODUCTION || process.env.ALLOW_DEV_PAYMENT_SIMULATION === 'false') {
         res.status(403).json({
@@ -6929,15 +7134,37 @@ async function demarrerServeur(): Promise<void> {
         res.status(404).json({ ok: false, error: 'Paiement introuvable.' });
         return;
       }
-      const outcome = p.outcome === 'ECHOUE' ? 'ECHOUE' : 'REUSSI';
+      const methodCode = String(p.paymentMethod || p.payment_method || '').trim().toLowerCase();
+      if (methodCode) {
+        const conv = calculerConversionExpress(payment.amountCents, payment.currency, methodCode);
+        if (!conv) {
+          res.status(400).json({ ok: false, error: 'Moyen de paiement non reconnu.' });
+          return;
+        }
+        payment.paymentMethod = conv.method.code;
+        payment.gatewayCode = conv.method.code;
+        payment.provider = conv.method.name;
+        payment.exchangeRateApplied = conv.exchangeRateApplied;
+        payment.convertedAmountCents = conv.convertedAmountCents;
+        payment.convertedCurrency = conv.convertedCurrency;
+      }
+      const proofRef = String(p.proofReference || p.proof_reference || '').trim().slice(0, 120);
+      const proofNote = String(p.proofNote || p.proof_note || '').trim().slice(0, 500);
+      if (proofRef) payment.proofReference = proofRef;
+      if (proofNote) payment.proofNote = proofNote;
       const nowIso = new Date().toISOString();
+      if (methodCode || proofRef || proofNote) {
+        payment.proofSubmittedAt = payment.proofSubmittedAt || nowIso;
+      }
+
+      const outcome = p.outcome === 'ECHOUE' ? 'ECHOUE' : 'REUSSI';
       const trans = appliquerTransitionPaiementServeur({
         ws,
         seed,
         comp: info.comp,
         payment,
         newStatus: outcome,
-        providerTransactionId: `dev_cb_${payment.transactionReference}`,
+        providerTransactionId: proofRef || payment.proofReference || `dev_cb_${payment.transactionReference}`,
         reason: outcome === 'ECHOUE' ? String(p.reason || 'Paiement refusé (test développement)') : undefined,
         actorName: `${info.member.name} (Callback dev)`,
         nowIso,
@@ -6957,7 +7184,25 @@ async function demarrerServeur(): Promise<void> {
 
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (base === 'sw.js' || base === 'registerSW.js') {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            res.setHeader('Service-Worker-Allowed', '/');
+          } else if (base.endsWith('.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (base === 'index.html' || base === 'offline.html') {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.use((req: Request, res: Response, next: NextFunction) => {
       if (
         (req.method !== 'GET' && req.method !== 'HEAD') ||
@@ -6970,6 +7215,7 @@ async function demarrerServeur(): Promise<void> {
         next();
         return;
       }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

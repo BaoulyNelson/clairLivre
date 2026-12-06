@@ -1,9 +1,13 @@
-"""Routage racine de l'API ClairLivre (/api/v1/)."""
+"""Routage racine de l'API ClairLivre (/api/v1/) et service PWA optionnel (PythonAnywhere)."""
+import mimetypes
+from pathlib import Path
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
-from django.http import JsonResponse
-from django.urls import include, path
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.middleware.csrf import get_token
+from django.urls import include, path, re_path
+from django.views.decorators.cache import never_cache
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.noyau.views import DemandeContactView, GeoDefaultsView
 from apps.noyau.views_assistant import AssistantComptableView
@@ -12,6 +16,25 @@ from apps.noyau.views_assistant import AssistantComptableView
 admin.site.site_header = "ClairLivre — Administration"
 admin.site.site_title = "ClairLivre Admin"
 admin.site.index_title = "Administration générale de la plateforme"
+
+_FICHIERS_RACINE_PWA = {
+    "manifest.webmanifest": ("application/manifest+json; charset=utf-8", "no-cache"),
+    "site.webmanifest": ("application/manifest+json; charset=utf-8", "no-cache"),
+    "sw.js": ("application/javascript; charset=utf-8", "no-cache, no-store, must-revalidate"),
+    "registerSW.js": ("application/javascript; charset=utf-8", "no-cache, no-store, must-revalidate"),
+    "offline.html": ("text/html; charset=utf-8", "no-cache"),
+    "favicon.svg": ("image/svg+xml", "public, max-age=86400"),
+    "favicon-16x16.png": ("image/png", "public, max-age=86400"),
+    "favicon-32x32.png": ("image/png", "public, max-age=86400"),
+    "apple-touch-icon.png": ("image/png", "public, max-age=86400"),
+    "pwa-192x192.png": ("image/png", "public, max-age=86400"),
+    "pwa-512x512.png": ("image/png", "public, max-age=86400"),
+    "pwa-maskable-192x192.png": ("image/png", "public, max-age=86400"),
+    "pwa-maskable-512x512.png": ("image/png", "public, max-age=86400"),
+    "og-cover.png": ("image/png", "public, max-age=86400"),
+    "robots.txt": ("text/plain; charset=utf-8", "public, max-age=3600"),
+    "sitemap.xml": ("application/xml; charset=utf-8", "public, max-age=3600"),
+}
 
 
 def racine_api_introuvable(_request):
@@ -25,8 +48,57 @@ def sante_api(_request):
     return JsonResponse({"service": "clairlivre-django", "statut": "ok"})
 
 
+def _resoudre_fichier_dist(rel_path: str) -> Path:
+    dist_dir = Path(getattr(settings, "FRONTEND_DIST_DIR", settings.BASE_DIR.parent / "dist")).resolve()
+    cible = (dist_dir / rel_path).resolve()
+    try:
+        cible.relative_to(dist_dir)
+    except ValueError as exc:
+        raise Http404("Chemin invalide.") from exc
+    if not cible.is_file():
+        raise Http404("Fichier introuvable.")
+    return cible
+
+
+def servir_fichier_pwa(_request, filename: str):
+    """Sert en toute sécurité les fichiers racine PWA (manifest, sw.js, workbox-*.js, icônes)."""
+    if filename in _FICHIERS_RACINE_PWA:
+        content_type, cache_control = _FICHIERS_RACINE_PWA[filename]
+    elif filename.startswith("workbox-") and filename.endswith(".js") and "/" not in filename:
+        content_type = "application/javascript; charset=utf-8"
+        cache_control = "public, max-age=31536000, immutable"
+    else:
+        raise Http404("Fichier PWA inconnu.")
+
+    cible = _resoudre_fichier_dist(filename)
+    response = FileResponse(cible.open("rb"), content_type=content_type)
+    response["Cache-Control"] = cache_control
+    if filename == "sw.js":
+        response["Service-Worker-Allowed"] = "/"
+    return response
+
+
+def servir_asset_dist(_request, asset_path: str):
+    """Repli WSGI pour /assets/* si non mappé directement dans l'onglet Static files de PythonAnywhere."""
+    cible = _resoudre_fichier_dist(f"assets/{asset_path}")
+    guessed, _ = mimetypes.guess_type(str(cible))
+    response = FileResponse(cible.open("rb"), content_type=guessed or "application/octet-stream")
+    response["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
+@never_cache
+def servir_spa_index(request):
+    """Sert dist/index.html sans cache et initialise le cookie csrftoken pour le mode standalone."""
+    cible = _resoudre_fichier_dist("index.html")
+    get_token(request)
+    contenu = cible.read_bytes()
+    response = HttpResponse(contenu, content_type="text/html; charset=utf-8")
+    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    return response
+
+
 urlpatterns = [
-    path("", racine_api_introuvable, name="racine-404"),
     path("admin/", admin.site.urls),
     path("api/v1/sante/", sante_api, name="sante-api"),
     path("api/v1/geo-defaults/", GeoDefaultsView.as_view(), name="geo-defaults"),
@@ -50,3 +122,21 @@ if getattr(settings, "ENABLE_API_DOCS", settings.DEBUG):
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+if getattr(settings, "SERVE_FRONTEND_DIST", False):
+    urlpatterns += [
+        path("", servir_spa_index, name="pwa-index"),
+        re_path(
+            r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.png|robots\.txt|sitemap\.xml))$",
+            servir_fichier_pwa,
+            name="pwa-root-file",
+        ),
+        re_path(r"^assets/(?P<asset_path>.+)$", servir_asset_dist, name="pwa-assets"),
+        re_path(
+            r"^(?!api/|admin/|static/|media/|assets/).*$",
+            servir_spa_index,
+            name="pwa-spa-fallback",
+        ),
+    ]
+else:
+    urlpatterns.insert(0, path("", racine_api_introuvable, name="racine-404"))

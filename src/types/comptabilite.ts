@@ -986,7 +986,12 @@ export type StatutAbonnement =
   | 'actif'
   | 'expire'
   | 'annule';
-export type StatutPaiementAbonnement = 'EN_ATTENTE' | 'REUSSI' | 'ECHOUE' | 'REMBOURSE';
+export type StatutPaiementAbonnement =
+  | 'EN_ATTENTE'
+  | 'EN_VERIFICATION'
+  | 'REUSSI'
+  | 'ECHOUE'
+  | 'REMBOURSE';
 
 export interface LimitesForfait {
   maxUsers: number | null;
@@ -1052,11 +1057,20 @@ export interface PaiementAbonnement {
   subscriptionId: string;
   planCode: string;
   planName: string;
+  planNameSnapshot?: string;
   billingCycle: FrequenceFacturation;
   initiatedByUserId: string;
   initiatedByName: string;
   transactionReference: string;
-  provider: string;
+  provider?: string;
+  gatewayCode?: string;
+  paymentMethod?: string;
+  exchangeRateApplied?: number | null;
+  convertedAmountCents?: number | null;
+  convertedCurrency?: string;
+  proofReference?: string;
+  proofNote?: string;
+  proofSubmittedAt?: string | null;
   providerTransactionId?: string;
   status: StatutPaiementAbonnement;
   amountCents: number;
@@ -1078,7 +1092,9 @@ export interface HistoriqueAbonnement {
     | 'essai_demarre'
     | 'essai_expire'
     | 'paiement_initie'
+    | 'preuve_paiement_soumise'
     | 'paiement_confirme'
+    | 'paiement_reussi'
     | 'paiement_echoue'
     | 'changement_forfait'
     | 'changement_cycle'

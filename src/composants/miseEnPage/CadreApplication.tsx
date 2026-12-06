@@ -26,6 +26,7 @@ import {
   FolderOpen,
   Globe,
   Grid2x2,
+  Heart,
   Landmark,
   Layers,
   LayoutDashboard,
@@ -53,6 +54,8 @@ import {
 } from 'lucide-react';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { obtenirUrlAdminDjango } from '../../services/clientApi';
+import { BoutonInstallerPwa } from '../pwa/ComposantsPwa';
+import { ModaleDonPlateforme } from '../paiement/ModaleDonPlateforme';
 import { obtenirAlertePreExpiration } from '../../services/serviceAbonnement';
 import {
   obtenirInfoQuotaStockage,
@@ -180,6 +183,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     .trim()
     .toLowerCase();
   const plateforme = obtenirConfigPlateforme();
+  const [modaleDonOuverte, setModaleDonOuverte] = useState(false);
   const listeEntreprises = estSuperuserSansDossier
     ? []
     : Object.values(workspace.companies).filter((c) =>
@@ -573,6 +577,18 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </div>
             </button>
           )}
+          <BoutonInstallerPwa variante="lateral" repli={sidebarCollapsed} />
+          <button
+            type="button"
+            onClick={() => setModaleDonOuverte(true)}
+            title="Soutenir / Faire un don"
+            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 transition-colors cursor-pointer ${
+              sidebarCollapsed ? 'justify-center' : ''
+            }`}
+          >
+            <Heart className="w-4 h-4 shrink-0" />
+            {!sidebarCollapsed && <span className="whitespace-nowrap">Faire un don</span>}
+          </button>
           <button
             type="button"
             onClick={() => definirModaleDeconnexionOuverte(true)}
@@ -803,6 +819,8 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                 </button>
               </>
             )}
+
+            <BoutonInstallerPwa variante="barre" />
 
             {/* Sélecteur de langue interface (FR / EN / HT / ES) */}
             <select
@@ -1579,6 +1597,13 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           </div>
         </form>
       </Modale>
+      <ModaleDonPlateforme
+        open={modaleDonOuverte}
+        onClose={() => setModaleDonOuverte(false)}
+        platformName={plateforme.platformName || 'ClairLivre'}
+        defaultDonorName={nomUtilisateurActif || ''}
+        companyName={entreprise?.settings.name || ''}
+      />
     </div>
   );
 }

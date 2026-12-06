@@ -1413,6 +1413,61 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       }
     },
 
+    soumettrePreuvePaiementAction: async (parametres) => {
+      try {
+        const res = await clientApi.soumettrePreuvePaiement(parametres);
+        if (!res.ok) {
+          get().afficherNotification({
+            title: 'Soumission de preuve refusée',
+            description: res.error || obtenirDictionnaire().notifications.actionImpossible,
+            variant: 'erreur',
+          });
+          return { ok: false, error: res.error };
+        }
+        if (res.workspace) {
+          set({ workspace: res.workspace });
+        }
+        await get().rafraichirMonAbonnement();
+        get().afficherNotification({
+          title: 'Preuve de paiement transmise',
+          description: `La référence ${parametres.proofReference} a été enregistrée pour vérification (${parametres.transactionReference}).`,
+          variant: 'succes',
+        });
+        return { ok: true, payment: res.payment };
+      } catch {
+        return { ok: false, error: obtenirDictionnaire().notifications.erreurReseau };
+      }
+    },
+
+    validerPaiementAdminAction: async (parametres) => {
+      try {
+        const res = await clientApi.validerPaiementAdmin(parametres);
+        if (!res.ok) {
+          get().afficherNotification({
+            title: 'Validation refusée',
+            description: res.error || obtenirDictionnaire().notifications.actionImpossible,
+            variant: 'erreur',
+          });
+          return { ok: false, error: res.error };
+        }
+        if (res.workspace) {
+          set({ workspace: res.workspace });
+        }
+        await get().rafraichirMonAbonnement();
+        get().afficherNotification({
+          title:
+            parametres.outcome === 'REUSSI'
+              ? 'Paiement validé · Abonnement activé'
+              : 'Paiement refusé',
+          description: parametres.transactionReference,
+          variant: parametres.outcome === 'REUSSI' ? 'succes' : 'info',
+        });
+        return { ok: true };
+      } catch {
+        return { ok: false, error: obtenirDictionnaire().notifications.erreurReseau };
+      }
+    },
+
     confirmerPaiementDevAction: async (parametres) => {
       try {
         const res = await clientApi.confirmerPaiementDev(parametres);
@@ -1440,7 +1495,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
               : notifDict.aboPayantNonActive,
           variant: parametres.outcome === 'REUSSI' ? 'succes' : 'erreur',
         });
-        return { ok: true };
+        return { ok: true, payment: res.payment };
       } catch {
         return { ok: false, error: obtenirDictionnaire().notifications.erreurReseau };
       }

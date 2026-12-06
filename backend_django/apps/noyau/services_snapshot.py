@@ -137,14 +137,19 @@ def construire_dossier_snapshot_depuis_sql(
         else list(PeriodeFiscale.objects.filter(entreprise=entreprise).order_by("-start_date")[:12])
     )
     for per in periodes_sql:
+        start_iso = per.start_date.isoformat() if hasattr(per.start_date, "isoformat") else str(per.start_date)
+        end_iso = per.end_date.isoformat() if hasattr(per.end_date, "isoformat") else str(per.end_date)
+        locked_iso = (
+            per.locked_at.isoformat() if hasattr(per.locked_at, "isoformat") else str(per.locked_at)
+        ) if per.locked_at else None
         periodes_list.append(
             {
                 "id": str(per.id),
                 "name": per.name,
-                "startDate": per.start_date.isoformat(),
-                "endDate": per.end_date.isoformat(),
+                "startDate": start_iso,
+                "endDate": end_iso,
                 "isLocked": bool(per.is_locked),
-                **({"lockedAt": per.locked_at.isoformat()} if per.locked_at else {}),
+                **({"lockedAt": locked_iso} if locked_iso else {}),
             }
         )
 
