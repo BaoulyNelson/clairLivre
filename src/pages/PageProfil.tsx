@@ -73,7 +73,9 @@ export function PageProfil() {
   const {
     workspace,
     currentUserId,
+    currentUserName,
     isSuperuser,
+    isStaff,
     attachedCompaniesCount,
     obtenirEntrepriseActive,
     obtenirUtilisateurConnecte,
@@ -93,9 +95,24 @@ export function PageProfil() {
   const roles = dict.rolesComplets as Record<string, string>;
 
   const estSuperuserSansDossier = isSuperuser && attachedCompaniesCount === 0;
-  const superuserConnecte = isSuperuser
+  const superuserTrouve = isSuperuser
     ? (workspace.platformSuperusers || []).find((u) => u.id === currentUserId)
     : undefined;
+  const superuserConnecte =
+    superuserTrouve ||
+    (estSuperuserSansDossier && currentUserId
+      ? {
+          id: currentUserId,
+          name: currentUserName || 'Superutilisateur',
+          email: '',
+          role: 'Superutilisateur plateforme',
+          isSuperuser: true,
+          isStaff,
+          isActive: true,
+          authProvider: 'local' as const,
+          hasUsablePassword: true,
+        }
+      : undefined);
   const entreprise = obtenirEntrepriseActive();
   const utilisateur = obtenirUtilisateurConnecte();
   const inputFichierRef = useRef<HTMLInputElement | null>(null);
@@ -187,7 +204,7 @@ export function PageProfil() {
     setConfirmationMotDePasse('');
     setErreurMotDePasse(null);
     setRevoquerAutresSessions(false);
-  }, [estSuperuserSansDossier, superuserConnecte?.id, utilisateur?.id, entreprise?.settings?.id, entreprise?.settings?.countryCode, entreprise?.settings?.language]);
+  }, [estSuperuserSansDossier, superuserConnecte?.id, superuserConnecte?.email, utilisateur?.id, entreprise?.settings?.id, entreprise?.settings?.countryCode, entreprise?.settings?.language]);
 
   const activiteUtilisateur = useMemo(() => {
     if (!utilisateur) return [];

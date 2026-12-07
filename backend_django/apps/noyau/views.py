@@ -31,7 +31,9 @@ from .services_snapshot import (
     assurer_entreprises_utilisateur_dans_snapshot,
     calculer_octets_snapshot,
     construire_invitations_snapshot_depuis_sql,
+    construire_superuser_snapshot,
     construire_utilisateur_snapshot,
+    construire_workspace_minimal_superuser,
     enregistrer_entreprise_dans_snapshot,
     synchroniser_langue_utilisateur_depuis_snapshot,
 )
@@ -534,6 +536,14 @@ class EspaceSnapshotView(APIView):
         payload_retour = deepcopy(source) if companies_autorisees else None
         if payload_retour is not None:
             payload_retour["companies"] = companies_autorisees
+            if request.user.is_superuser:
+                payload_retour["platformSuperusers"] = [construire_superuser_snapshot(request.user)]
+        elif request.user.is_superuser:
+            payload_retour = construire_workspace_minimal_superuser(
+                request.user,
+                source=source,
+                plateforme_data=plateforme_data,
+            )
 
         role_courant = "Superutilisateur plateforme" if request.user.is_superuser else "Employé"
 

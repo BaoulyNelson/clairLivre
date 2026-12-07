@@ -1918,10 +1918,61 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           });
           return { ok: false, error: res.error };
         }
-        set((s) => ({
-          ...(res.workspace ? { workspace: res.workspace } : {}),
-          ...(res.superuser?.name ? { currentUserName: res.superuser.name } : {}),
-        }));
+        set((s) => {
+          if (res.workspace) {
+            return {
+              workspace: res.workspace,
+              ...(res.superuser?.name ? { currentUserName: res.superuser.name } : {}),
+            };
+          }
+          if (!res.superuser) {
+            return {};
+          }
+          const suMaj = res.superuser;
+          const listeActuelle = s.workspace.platformSuperusers || [];
+          const existe = listeActuelle.some((u) => u.id === suMaj.id);
+          const nextSuperusers = existe
+            ? listeActuelle.map((u) =>
+                u.id === suMaj.id
+                  ? {
+                      ...u,
+                      ...suMaj,
+                      avatarDataUrl: suMaj.avatarDataUrl || undefined,
+                      jobTitle: suMaj.jobTitle || undefined,
+                      bio: suMaj.bio || undefined,
+                    }
+                  : u
+              )
+            : [...listeActuelle, suMaj];
+          const nextCompanies = { ...s.workspace.companies };
+          for (const [cid, comp] of Object.entries(nextCompanies)) {
+            if (!comp || !Array.isArray(comp.users)) continue;
+            const touche = comp.users.some((u) => u.id === suMaj.id);
+            if (!touche) continue;
+            nextCompanies[cid] = {
+              ...comp,
+              users: comp.users.map((u) =>
+                u.id === suMaj.id
+                  ? {
+                      ...u,
+                      ...(suMaj.name ? { name: suMaj.name } : {}),
+                      avatarDataUrl: suMaj.avatarDataUrl || undefined,
+                      jobTitle: suMaj.jobTitle || undefined,
+                      bio: suMaj.bio || undefined,
+                    }
+                  : u
+              ),
+            };
+          }
+          return {
+            workspace: {
+              ...s.workspace,
+              platformSuperusers: nextSuperusers,
+              companies: nextCompanies,
+            },
+            ...(suMaj.name ? { currentUserName: suMaj.name } : {}),
+          };
+        });
         const notifDict = obtenirDictionnaire().notifications;
         const message =
           'avatarDataUrl' in payload && Object.keys(payload).length === 1

@@ -319,7 +319,11 @@ export const serviceDonnees = {
             };
           }
         }
-      } else if (migratedFrom !== null && res.authenticated) {
+      } else if (
+        migratedFrom !== null &&
+        res.authenticated &&
+        Object.keys(snapshot.companies || {}).length > 0
+      ) {
         void this.sauvegarderVersApi(snapshot);
       }
       return { ...res, workspace: snapshot };

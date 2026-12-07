@@ -27,6 +27,8 @@ from apps.noyau.packs_pays import resoudre_geo_depuis_requete, resoudre_pack_pay
 from apps.noyau.serializers import AbonnementEntrepriseSerializer, PaiementAbonnementSerializer
 from apps.noyau.services_snapshot import (
     assurer_entreprises_utilisateur_dans_snapshot,
+    construire_superuser_snapshot,
+    construire_workspace_minimal_superuser,
     enregistrer_entreprise_dans_snapshot,
 )
 from apps.noyau.utils_timezone import (
@@ -296,6 +298,8 @@ def _charger_workspace_connexion(utilisateur: Utilisateur) -> dict | None:
     payload = assurer_entreprises_utilisateur_dans_snapshot(utilisateur, appartenances)
     companies_source = payload.get("companies") if isinstance(payload, dict) else None
     if not isinstance(companies_source, dict) or not appartenances:
+        if utilisateur.is_superuser:
+            return construire_workspace_minimal_superuser(utilisateur, source=payload if isinstance(payload, dict) else None)
         return None
     company_ids = {str(m.entreprise_id) for m in appartenances}
     companies = {
@@ -304,11 +308,16 @@ def _charger_workspace_connexion(utilisateur: Utilisateur) -> dict | None:
         if isinstance(companies_source.get(company_id), dict)
     }
     if not companies:
+        if utilisateur.is_superuser:
+            return construire_workspace_minimal_superuser(utilisateur, source=payload if isinstance(payload, dict) else None)
         return None
     active_company_id = str(utilisateur.last_active_company_id or "")
     if active_company_id not in companies:
         active_company_id = str(appartenances[0].entreprise_id)
-    return {**payload, "companies": companies, "activeCompanyId": active_company_id}
+    resultat = {**payload, "companies": companies, "activeCompanyId": active_company_id}
+    if utilisateur.is_superuser:
+        resultat["platformSuperusers"] = [construire_superuser_snapshot(utilisateur)]
+    return resultat
 
 
 def _enregistrer_audit_utilisateur(

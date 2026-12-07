@@ -11,6 +11,7 @@ from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 from .models import (
     AbonnementEntreprise,
     Entreprise,
+    EspaceSnapshot,
     HistoriqueAbonnement,
     JournalAudit,
     PlanAbonnement,
@@ -23,6 +24,7 @@ from .serializers import (
     PlateformeConfigSerializer,
 )
 from .services_abonnement import assurer_forfaits_par_defaut, synchroniser_expiration_abonnement
+from .services_snapshot import construire_superuser_snapshot, valider_avatar_data_url
 
 STATUTS_ADMIN_AUTORISES = {
     AbonnementEntreprise.Statut.GRATUIT,
@@ -333,37 +335,89 @@ class PlateformeAdminUtilisateurView(APIView):
 
 
 class PlateformeAdminMonProfilView(APIView):
-    """Permet au superutilisateur plateforme de mettre à jour son propre nom/profil."""
+    """Permet au superutilisateur plateforme de mettre à jour son propre profil et sa photo."""
 
     permission_classes = [EstSuperutilisateurPlateforme]
 
     def patch(self, request):
         body = request.data if isinstance(request.data, dict) else {}
         utilisateur = request.user
-        nom = body.get("name") if "name" in body else body.get("fullName")
-        if nom is not None:
+        champs_maj: list[str] = []
+
+        if "name" in body or "fullName" in body:
+            nom = body.get("name") if "name" in body else body.get("fullName")
             nom_propre = str(nom or "").strip()
             if not nom_propre:
                 return Response(
                     {"detail": "Le nom complet ne peut pas être vide."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            utilisateur.full_name = nom_propre[:120]
-            utilisateur.save(update_fields=["full_name"])
+            utilisateur.full_name = nom_propre[:160]
+            champs_maj.append("full_name")
+
+        if "avatarDataUrl" in body:
+            ok_avatar, avatar_valide, err_avatar = valider_avatar_data_url(body.get("avatarDataUrl"))
+            if not ok_avatar:
+                return Response({"detail": err_avatar}, status=status.HTTP_400_BAD_REQUEST)
+            utilisateur.avatar_data_url = avatar_valide
+            champs_maj.append("avatar_data_url")
+
+        if "jobTitle" in body:
+            jt_brut = body.get("jobTitle")
+            utilisateur.job_title = "" if jt_brut is None else str(jt_brut).strip()[:120]
+            champs_maj.append("job_title")
+
+        if "bio" in body:
+            bio_brut = body.get("bio")
+            utilisateur.bio = "" if bio_brut is None else str(bio_brut).strip()[:2000]
+            champs_maj.append("bio")
+
+        with transaction.atomic():
+            if champs_maj:
+                utilisateur.save(update_fields=champs_maj)
+                # Synchronise également d'éventuelles occurrences dans EspaceSnapshot
+                snap = EspaceSnapshot.objects.select_for_update().filter(id=1).first()
+                if snap and isinstance(snap.payload, dict):
+                    uid_str = str(utilisateur.id)
+                    email_norm = (utilisateur.email or "").strip().lower()
+                    modifie = False
+                    payload = dict(snap.payload)
+                    companies = payload.get("companies")
+                    if isinstance(companies, dict):
+                        for comp in companies.values():
+                            if not isinstance(comp, dict) or not isinstance(comp.get("users"), list):
+                                continue
+                            for u in comp["users"]:
+                                if not isinstance(u, dict):
+                                    continue
+                                if str(u.get("id") or "") == uid_str or (
+                                    email_norm and str(u.get("email") or "").strip().lower() == email_norm
+                                ):
+                                    if "full_name" in champs_maj:
+                                        u["name"] = utilisateur.full_name
+                                    if "avatar_data_url" in champs_maj:
+                                        if utilisateur.avatar_data_url:
+                                            u["avatarDataUrl"] = utilisateur.avatar_data_url
+                                        else:
+                                            u.pop("avatarDataUrl", None)
+                                    if "job_title" in champs_maj:
+                                        if utilisateur.job_title:
+                                            u["jobTitle"] = utilisateur.job_title
+                                        else:
+                                            u.pop("jobTitle", None)
+                                    if "bio" in champs_maj:
+                                        if utilisateur.bio:
+                                            u["bio"] = utilisateur.bio
+                                        else:
+                                            u.pop("bio", None)
+                                    modifie = True
+                    if modifie:
+                        snap.payload = payload
+                        snap.save(update_fields=["payload", "updated_at"])
 
         return Response(
             {
                 "ok": True,
-                "superuser": {
-                    "id": str(utilisateur.id),
-                    "name": utilisateur.full_name or utilisateur.email,
-                    "email": utilisateur.email,
-                    "username": utilisateur.username,
-                    "isSuperuser": bool(utilisateur.is_superuser),
-                    "isStaff": bool(utilisateur.is_staff),
-                    "avatarDataUrl": body.get("avatarDataUrl") if isinstance(body.get("avatarDataUrl"), str) else None,
-                    "jobTitle": body.get("jobTitle") if isinstance(body.get("jobTitle"), str) else None,
-                    "bio": body.get("bio") if isinstance(body.get("bio"), str) else None,
-                },
+                "superuser": construire_superuser_snapshot(utilisateur),
             }
         )

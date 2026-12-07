@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from django.utils import timezone
@@ -82,6 +83,95 @@ def construire_utilisateur_snapshot(
     if getattr(utilisateur, "is_staff", False):
         entry["isStaff"] = True
     return entry
+
+
+_RE_AVATAR_DATA_URL = re.compile(
+    r"^data:image/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$"
+)
+_MAX_AVATAR_DATA_URL_LEN = 700_000
+
+
+def valider_avatar_data_url(brut: Any) -> tuple[bool, str, str]:
+    """Valide une image profil en data URL base64 (PNG/JPEG/WebP/GIF, max ~500 Ko)."""
+    if brut is None or brut == "":
+        return True, "", ""
+    if not isinstance(brut, str):
+        return False, "", "Valeur avatarDataUrl invalide."
+    propre = brut.strip()
+    if not propre:
+        return True, "", ""
+    if len(propre) > _MAX_AVATAR_DATA_URL_LEN:
+        return False, "", "Image trop volumineuse (max 500 Ko encodé)."
+    if not _RE_AVATAR_DATA_URL.match(propre):
+        return (
+            False,
+            "",
+            "Format d’image non pris en charge (PNG, JPEG, WebP ou GIF requis).",
+        )
+    return True, propre, ""
+
+
+def construire_superuser_snapshot(utilisateur: Any) -> dict[str, Any]:
+    """Formate un superutilisateur Django au format SuperutilisateurPlateforme attendu par le frontend."""
+    now_iso = timezone.now().isoformat()
+    entry: dict[str, Any] = {
+        "id": str(utilisateur.id),
+        "name": (getattr(utilisateur, "full_name", "") or getattr(utilisateur, "email", "") or "").strip(),
+        "email": (getattr(utilisateur, "email", "") or "").strip().lower(),
+        "role": "Superutilisateur plateforme",
+        "isSuperuser": bool(getattr(utilisateur, "is_superuser", False)),
+        "isStaff": bool(getattr(utilisateur, "is_staff", False)),
+        "isActive": bool(getattr(utilisateur, "is_active", True)),
+        "authProvider": getattr(utilisateur, "auth_provider", "local") or "local",
+        "hasUsablePassword": bool(utilisateur.has_usable_password()),
+        "mustChangePassword": bool(getattr(utilisateur, "must_change_password", False)),
+        "lastLoginAt": (
+            utilisateur.last_login.isoformat() if getattr(utilisateur, "last_login", None) else now_iso
+        ),
+    }
+    username = (getattr(utilisateur, "username", "") or "").strip()
+    if username:
+        entry["username"] = username
+    avatar = (getattr(utilisateur, "avatar_data_url", "") or "").strip()
+    if avatar:
+        entry["avatarDataUrl"] = avatar
+    job_title = (getattr(utilisateur, "job_title", "") or "").strip()
+    if job_title:
+        entry["jobTitle"] = job_title
+    bio = (getattr(utilisateur, "bio", "") or "").strip()
+    if bio:
+        entry["bio"] = bio
+    google_email = (getattr(utilisateur, "google_email", "") or "").strip()
+    if google_email:
+        entry["googleEmail"] = google_email
+    if getattr(utilisateur, "password_updated_at", None):
+        entry["passwordUpdatedAt"] = utilisateur.password_updated_at.isoformat()
+    return entry
+
+
+def construire_workspace_minimal_superuser(
+    utilisateur: Any,
+    source: dict[str, Any] | None = None,
+    plateforme_data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Construit un conteneur workspace léger pour un superutilisateur sans entreprise rattachée."""
+    src = source if isinstance(source, dict) else {}
+    version = max(3, int(src.get("schemaVersion") or src.get("version") or 3))
+    workspace: dict[str, Any] = {
+        "version": version,
+        "schemaVersion": version,
+        "activeCompanyId": "",
+        "darkMode": bool(src.get("darkMode", False)),
+        "companies": {},
+        "platformSuperusers": [construire_superuser_snapshot(utilisateur)],
+    }
+    if isinstance(plateforme_data, dict):
+        workspace["platform"] = plateforme_data
+    elif isinstance(src.get("platform"), dict):
+        workspace["platform"] = src["platform"]
+    if isinstance(src.get("plans"), list):
+        workspace["plans"] = src["plans"]
+    return workspace
 
 
 def construire_invitations_snapshot_depuis_sql(entreprise: Entreprise) -> list[dict[str, Any]]:
