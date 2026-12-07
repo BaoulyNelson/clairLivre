@@ -8,6 +8,7 @@ export const ROUTES_APPLICATION_VALIDES: RouteApplication[] = [
   'tableau-de-bord',
   'banque',
   'ventes',
+  'caisse-pos',
   'depenses',
   'comptabilite',
   'multi-devises',
@@ -65,6 +66,13 @@ const PERMISSIONS_ROUTES: Record<RouteApplication, TypeRole[]> = {
     'Caissier',
     'Lecture seule',
   ],
+  'caisse-pos': [
+    'Propriétaire',
+    'Administrateur',
+    'Comptable',
+    'Gestionnaire de ventes',
+    'Caissier',
+  ],
   depenses: [
     'Propriétaire',
     'Administrateur',
@@ -106,7 +114,22 @@ const ALIAS_ROUTES: Record<string, { route: RouteApplication; subTab?: string }>
   stocks: { route: 'comptabilite', subTab: 'stocks' },
   produits: { route: 'comptabilite', subTab: 'stocks' },
   ecritures: { route: 'comptabilite', subTab: 'ecritures' },
+  pos: { route: 'caisse-pos' },
+  caisse: { route: 'caisse-pos' },
 };
+
+export function estRouteAutoriseeSiAbonnementExpire(
+  route: RouteApplication,
+  role: TypeRole,
+  isSuperuser = false
+): boolean {
+  if (route === 'profil' || route === 'aide') return true;
+  if (route === 'admin-plateforme' && isSuperuser) return true;
+  if (route === 'abonnement' && (role === 'Propriétaire' || role === 'Administrateur' || isSuperuser)) {
+    return true;
+  }
+  return false;
+}
 
 export function peutAccederRoute(
   role: TypeRole,

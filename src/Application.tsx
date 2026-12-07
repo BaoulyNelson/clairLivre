@@ -13,6 +13,7 @@ import {
   BoutonSecondaire,
   ConteneurNotifications,
 } from './composants/interface/ComposantsCommuns';
+import { EcranAbonnementExpire } from './composants/abonnement/EcranAbonnementExpire';
 import { CadreApplication } from './composants/miseEnPage/CadreApplication';
 import { SuperpositionPwa } from './composants/pwa/ComposantsPwa';
 import { ModaleChangementMotDePasseRequis } from './composants/superpositions/ModaleChangementMotDePasseRequis';
@@ -40,9 +41,15 @@ import { PageRapports } from './pages/PageRapports';
 import { PageTableauDeBord } from './pages/PageTableauDeBord';
 import { PageTaxes } from './pages/PageTaxes';
 import { PageUtilisateurs } from './pages/PageUtilisateurs';
+import { PageCaissePOS } from './pages/PageCaissePOS';
 import { PageVentes } from './pages/PageVentes';
+import { estAbonnementVerrouille } from './services/serviceAbonnement';
 import { utiliserTraduction } from './traductions';
-import { analyserNavigationUrl, peutAccederRoute } from './utilitaires/permissionsRoutes';
+import {
+  analyserNavigationUrl,
+  estRouteAutoriseeSiAbonnementExpire,
+  peutAccederRoute,
+} from './utilitaires/permissionsRoutes';
 
 export default function Application() {
   const { t } = utiliserTraduction();
@@ -65,9 +72,20 @@ export default function Application() {
   const definirModaleDeconnexionOuverte = utiliserMagasinApplication(
     (s) => s.definirModaleDeconnexionOuverte
   );
+  const subscriptionSummary = utiliserMagasinApplication((s) => s.subscriptionSummary);
+  const rafraichirMonAbonnement = utiliserMagasinApplication((s) => s.rafraichirMonAbonnement);
   const plateforme = workspace.platform ?? obtenirConfigPlateforme();
   const entrepriseActive = workspace.companies[workspace.activeCompanyId];
   const estSuperuserSansDossier = isAuthenticated && isSuperuser && attachedCompaniesCount === 0;
+  const abonnementCourant = !estSuperuserSansDossier
+    ? subscriptionSummary?.subscription || entrepriseActive?.subscription
+    : undefined;
+  const abonnementVerrouille = Boolean(
+    isAuthenticated &&
+      !estSuperuserSansDossier &&
+      entrepriseActive &&
+      estAbonnementVerrouille(abonnementCourant)
+  );
 
   const [routeVerifEmail, setRouteVerifEmail] = useState(() =>
     extraireJetonVerificationDepuisHash()
@@ -89,6 +107,17 @@ export default function Application() {
   useEffect(() => {
     document.title = `${plateforme.platformName} — ${plateforme.tagline}`;
   }, [plateforme.platformName, plateforme.tagline]);
+
+  // Réagir immédiatement à un refus serveur HTTP 402 (échéance J+0)
+  useEffect(() => {
+    const onSubExpired = () => {
+      if (isAuthenticated && !estSuperuserSansDossier) {
+        void rafraichirMonAbonnement();
+      }
+    };
+    window.addEventListener('clairlivre:subscription-expired', onSubExpired);
+    return () => window.removeEventListener('clairlivre:subscription-expired', onSubExpired);
+  }, [estSuperuserSansDossier, isAuthenticated, rafraichirMonAbonnement]);
 
   // Synchronisation avec la navigation navigateur (boutons Précédent / Suivant & changement d'entreprise via URL)
   useEffect(() => {
@@ -178,6 +207,12 @@ export default function Application() {
         </div>
       );
     }
+    if (
+      abonnementVerrouille &&
+      !estRouteAutoriseeSiAbonnementExpire(activeRoute, currentUserRole, isSuperuser)
+    ) {
+      return <EcranAbonnementExpire />;
+    }
     switch (activeRoute) {
       case 'tableau-de-bord':
         return <PageTableauDeBord />;
@@ -185,6 +220,8 @@ export default function Application() {
         return <PageBanque />;
       case 'ventes':
         return <PageVentes />;
+      case 'caisse-pos':
+        return <PageCaissePOS />;
       case 'depenses':
         return <PageDepenses />;
       case 'comptabilite':
@@ -266,8 +303,8 @@ export default function Application() {
           <CadreApplication>
             <div key={`${workspace.activeCompanyId}-${companySwitchCount}`}>{afficherPage()}</div>
           </CadreApplication>
-          {Boolean(entrepriseActive) && <ModalesCreationRapide />}
-          {Boolean(entrepriseActive) && <SuperpositionsGlobales />}
+          {Boolean(entrepriseActive) && !abonnementVerrouille && <ModalesCreationRapide />}
+          {Boolean(entrepriseActive) && !abonnementVerrouille && <SuperpositionsGlobales />}
         </>
       )}
       <ModaleChangementMotDePasseRequis />

@@ -21,6 +21,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  ShieldOff,
   Sparkles,
   Trash2,
   Upload,
@@ -788,7 +789,7 @@ export function PageAdminPlateforme() {
                         <th className="py-2.5 px-3">{ap.colDossiersRoles}</th>
                         <th className="py-2.5 px-3">{ap.colPrivileges}</th>
                         <th className="py-2.5 px-3">{ap.colStatut}</th>
-                        <th className="py-2.5 pl-3 text-right">{ap.colActions}</th>
+                        <th className="py-2.5 pl-3 text-right whitespace-nowrap">{ap.colActions}</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -849,38 +850,54 @@ export function PageAdminPlateforme() {
                                 )}
                               </div>
                             </td>
-                            <td className="py-3 pl-3 text-right">
-                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                                <span title={estSoi ? ap.reinitialiserMdpSoiTooltip : undefined}>
-                                  <BoutonSecondaire
-                                    disabled={estSoi || busy}
-                                    onClick={() => ouvrirModaleMdpUtilisateur(u)}
-                                  >
-                                    <KeyRound className="w-3.5 h-3.5" />
-                                    {ap.reinitialiserMdpBtn}
-                                  </BoutonSecondaire>
-                                </span>
-                                <BoutonSecondaire
+                            <td className="py-3 pl-3 text-right whitespace-nowrap">
+                              <div className="inline-flex flex-nowrap items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={estSoi || busy}
+                                  onClick={() => ouvrirModaleMdpUtilisateur(u)}
+                                  title={estSoi ? ap.reinitialiserMdpSoiTooltip : ap.reinitialiserMdpBtn}
+                                  aria-label={ap.reinitialiserMdpBtn}
+                                  className="inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 dark:hover:border-amber-800 dark:hover:bg-amber-950/40 dark:hover:text-amber-300 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-auto"
+                                >
+                                  <KeyRound className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
                                   disabled={estSoi || busy}
                                   onClick={() => void basculerEtatUtilisateur(u, 'isActive')}
+                                  title={u.isActive ? ap.desactiver : ap.activer}
+                                  aria-label={u.isActive ? ap.desactiver : ap.activer}
+                                  className={`inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    u.isActive
+                                      ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-300'
+                                      : 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/60'
+                                  }`}
                                 >
                                   {u.isActive ? (
-                                    <>
-                                      <UserX className="w-3.5 h-3.5" /> {ap.desactiver}
-                                    </>
+                                    <UserX className="w-4 h-4" />
                                   ) : (
-                                    <>
-                                      <UserCheck className="w-3.5 h-3.5" /> {ap.activer}
-                                    </>
+                                    <UserCheck className="w-4 h-4" />
                                   )}
-                                </BoutonSecondaire>
-                                <BoutonSecondaire
+                                </button>
+                                <button
+                                  type="button"
                                   disabled={estSoi || busy}
                                   onClick={() => void basculerEtatUtilisateur(u, 'isStaff')}
+                                  title={u.isStaff ? ap.retirerStaff : ap.donnerStaff}
+                                  aria-label={u.isStaff ? ap.retirerStaff : ap.donnerStaff}
+                                  className={`inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-lg border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                    u.isStaff
+                                      ? 'border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-sky-700 dark:text-sky-300 hover:border-slate-300 hover:bg-slate-100 hover:text-slate-700 dark:hover:border-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 dark:hover:border-emerald-800 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300'
+                                  }`}
                                 >
-                                  <ShieldCheck className="w-3.5 h-3.5" />
-                                  {u.isStaff ? ap.retirerStaff : ap.donnerStaff}
-                                </BoutonSecondaire>
+                                  {u.isStaff ? (
+                                    <ShieldOff className="w-4 h-4" />
+                                  ) : (
+                                    <ShieldCheck className="w-4 h-4" />
+                                  )}
+                                </button>
                               </div>
                             </td>
                           </tr>

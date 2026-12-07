@@ -37,6 +37,7 @@ from .services_snapshot import (
     enregistrer_entreprise_dans_snapshot,
     synchroniser_langue_utilisateur_depuis_snapshot,
 )
+from .services_abonnement import est_abonnement_entreprise_verrouille
 from .validations_dates import valider_dates_snapshot
 from .views_notifications import (
     calculer_alertes_paiements_en_attente,
@@ -537,6 +538,39 @@ class EspaceSnapshotView(APIView):
         }
         payload_retour = deepcopy(source) if companies_autorisees else None
         if payload_retour is not None:
+            # Synchroniser en direct l'échéance à J+0 dans le snapshot retourné
+            for cid, membre_obj in entreprises_autorisees.items():
+                comp_ret = companies_autorisees.get(cid)
+                if not isinstance(comp_ret, dict):
+                    continue
+                _, abo_sql = est_abonnement_entreprise_verrouille(membre_obj.entreprise)
+                if abo_sql is not None:
+                    sub_snap = dict(comp_ret.get("subscription") or {}) if isinstance(comp_ret.get("subscription"), dict) else {}
+                    sub_snap.update(
+                        {
+                            "id": str(abo_sql.id),
+                            "companyId": cid,
+                            "planCode": abo_sql.plan_code,
+                            "planNameSnapshot": abo_sql.plan_name_snapshot,
+                            "status": abo_sql.status,
+                            "modality": abo_sql.modality,
+                            "billingCycle": abo_sql.billing_cycle,
+                            "unitPriceCentsSnapshot": int(abo_sql.unit_price_cents_snapshot or 0),
+                            "currencySnapshot": abo_sql.currency_snapshot,
+                            "trialDaysSnapshot": int(abo_sql.trial_days_snapshot or 0),
+                            "startedAt": abo_sql.started_at.isoformat() if abo_sql.started_at else sub_snap.get("startedAt"),
+                            "trialStartAt": abo_sql.trial_start_at.isoformat() if abo_sql.trial_start_at else None,
+                            "trialEndAt": abo_sql.trial_end_at.isoformat() if abo_sql.trial_end_at else None,
+                            "currentPeriodStart": abo_sql.current_period_start.isoformat() if abo_sql.current_period_start else None,
+                            "currentPeriodEnd": abo_sql.current_period_end.isoformat() if abo_sql.current_period_end else None,
+                            "nextBillingAt": abo_sql.next_billing_at.isoformat() if abo_sql.next_billing_at else None,
+                            "autoRenew": bool(abo_sql.auto_renew),
+                            "cancelAtPeriodEnd": bool(abo_sql.cancel_at_period_end),
+                            "cancelledAt": abo_sql.cancelled_at.isoformat() if abo_sql.cancelled_at else None,
+                            "updatedAt": abo_sql.updated_at.isoformat() if abo_sql.updated_at else sub_snap.get("updatedAt"),
+                        }
+                    )
+                    comp_ret["subscription"] = sub_snap
             payload_retour["companies"] = companies_autorisees
             if request.user.is_superuser:
                 payload_retour["platformSuperusers"] = [construire_superuser_snapshot(request.user)]
@@ -717,6 +751,25 @@ class EspaceSnapshotView(APIView):
                 else:
                     comp_val.pop(cle_prot, None)
 
+            # Verrouillage complet à J+0 : aucune écriture métier sur une entreprise dont l'abonnement est expiré/annulé
+            if membre_courant and isinstance(ancien_comp, dict) and comp_val != ancien_comp:
+                verrouille, abo_verr = est_abonnement_entreprise_verrouille(membre_courant.entreprise)
+                if verrouille:
+                    dt_ech = (abo_verr.current_period_end or abo_verr.trial_end_at) if abo_verr else None
+                    return Response(
+                        {
+                            "ok": False,
+                            "code": "subscription_expired",
+                            "status": abo_verr.status if abo_verr else "expire",
+                            "expiredAt": dt_ech.isoformat() if dt_ech else None,
+                            "detail": (
+                                "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                                "pour modifier ce dossier (toutes vos données sont conservées)."
+                            ),
+                        },
+                        status=status.HTTP_402_PAYMENT_REQUIRED,
+                    )
+
         roles_par_entreprise = _construire_roles_snapshot_serveur(
             request.user,
             companies_demandees,
@@ -832,6 +885,7 @@ class ReinitialiserEspaceView(APIView):
 class EntrepriseViewSet(viewsets.ModelViewSet):
     serializer_class = EntrepriseSerializer
     permission_classes = [EstMembreEntreprise]
+    autoriser_lecture_si_expire = True
     roles_autorises = ROLES_ADMINISTRATION
     roles_lecture = ROLES_TOUS
 

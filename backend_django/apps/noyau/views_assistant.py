@@ -254,6 +254,23 @@ class AssistantComptableView(APIView):
                 if last_active_id in membres_par_entreprise
                 else next(iter(membres_par_entreprise), "")
             )
+        membre_cible = membres_par_entreprise.get(requested_cid)
+        if membre_cible is not None:
+            from .services_abonnement import est_abonnement_entreprise_verrouille
+
+            verrouille, _ = est_abonnement_entreprise_verrouille(membre_cible.entreprise)
+            if verrouille:
+                return Response(
+                    {
+                        "ok": False,
+                        "code": "subscription_expired",
+                        "error": (
+                            "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                            "pour utiliser l'assistant comptable sur ce dossier."
+                        ),
+                    },
+                    status=status.HTTP_402_PAYMENT_REQUIRED,
+                )
 
         comp = companies.get(requested_cid) if requested_cid else None
         if not isinstance(comp, dict):

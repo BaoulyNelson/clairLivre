@@ -548,9 +548,14 @@ export function evaluerExpirationAbonnement(parametres: {
     }
   }
 
+  const estGratuit =
+    subscription.planCode === 'gratuit_limite' ||
+    subscription.modality === 'gratuit' ||
+    subscription.status === 'gratuit';
+
   if (
     subscription.status === 'actif' &&
-    subscription.cancelAtPeriodEnd &&
+    !estGratuit &&
     subscription.currentPeriodEnd
   ) {
     const finPeriodeMs = Date.parse(subscription.currentPeriodEnd);
@@ -559,6 +564,7 @@ export function evaluerExpirationAbonnement(parametres: {
         ...subscription,
         status: 'expire',
         autoRenew: false,
+        expirationNotifiedAt: subscription.expirationNotifiedAt || nowIso,
         updatedAt: nowIso,
       };
       return {
@@ -586,6 +592,53 @@ export function evaluerExpirationAbonnement(parametres: {
   }
 
   return { changed: false, subscription };
+}
+
+/**
+ * Détermine en temps réel (blocage immédiat à J+0) si l'abonnement d'une entreprise
+ * verrouille l'accès à l'interface métier (toutes les données restent préservées).
+ */
+export function estAbonnementVerrouille(
+  subscription?: AbonnementEntreprise | null,
+  nowIso: string = new Date().toISOString()
+): boolean {
+  if (!subscription) return false;
+  if (
+    subscription.status === 'gratuit' ||
+    subscription.planCode === 'gratuit_limite' ||
+    subscription.modality === 'gratuit'
+  ) {
+    return false;
+  }
+  if (subscription.status === 'expire' || subscription.status === 'annule') {
+    return true;
+  }
+  const nowMs = Date.parse(nowIso);
+  if (Number.isNaN(nowMs)) return false;
+
+  if (subscription.status === 'essai' && subscription.trialEndAt) {
+    const finEssaiMs = Date.parse(subscription.trialEndAt);
+    if (!Number.isNaN(finEssaiMs) && nowMs >= finEssaiMs) {
+      return true;
+    }
+  }
+  if (subscription.status === 'actif' && subscription.currentPeriodEnd) {
+    const finPeriodeMs = Date.parse(subscription.currentPeriodEnd);
+    if (!Number.isNaN(finPeriodeMs) && nowMs >= finPeriodeMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function obtenirDateEcheanceAbonnement(
+  subscription?: AbonnementEntreprise | null
+): string | null {
+  if (!subscription) return null;
+  if (subscription.modality === 'essai' || subscription.trialEndAt) {
+    return subscription.currentPeriodEnd || subscription.trialEndAt || null;
+  }
+  return subscription.currentPeriodEnd || subscription.cancelledAt || null;
 }
 
 export function obtenirAlertePreExpiration(

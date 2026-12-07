@@ -201,6 +201,7 @@ export type MethodeValorisationStock = 'CMUP' | 'FIFO';
 export interface Produit {
   id: string;
   sku: string;
+  barcode?: string;
   name: string;
   description: string;
   type: 'produit' | 'service' | 'lot';
@@ -1251,6 +1252,7 @@ export type RouteApplication =
   | 'tableau-de-bord'
   | 'banque'
   | 'ventes'
+  | 'caisse-pos'
   | 'depenses'
   | 'comptabilite'
   | 'multi-devises'

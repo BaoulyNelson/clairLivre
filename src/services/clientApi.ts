@@ -348,6 +348,14 @@ async function appelApi<T>(
       data = {} as T;
     }
   }
+  if (
+    !reponse.ok &&
+    typeof window !== 'undefined' &&
+    (reponse.status === 402 ||
+      (data && typeof data === 'object' && (data as Record<string, unknown>).code === 'subscription_expired'))
+  ) {
+    window.dispatchEvent(new CustomEvent('clairlivre:subscription-expired', { detail: { path: chemin } }));
+  }
   return { status: reponse.status, ok: reponse.ok, data };
 }
 
@@ -637,6 +645,93 @@ export const clientApi = {
       };
     }
     return { ok: true, status: res.status };
+  },
+
+  async encaisserVentePOS(payload: {
+    posTxId: string;
+    occurredAt: string;
+    date: string;
+    customerId?: string;
+    customerName?: string;
+    paymentMethod: string;
+    paymentChannelLabel?: string;
+    bankAccountId?: string;
+    cartDiscountPercent?: number;
+    amountTenderedCents?: number;
+    notes?: string;
+    lines: Array<{
+      productId?: string;
+      sku?: string;
+      description: string;
+      quantity: number;
+      unitPriceCents: number;
+      discountPercent?: number;
+      taxRateId?: string;
+      taxRatePercent?: number;
+    }>;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    offline?: boolean;
+    code?: string;
+    error?: string;
+    alreadySynced?: boolean;
+    posTxId?: string;
+    documentId?: string;
+    receiptNumber?: string;
+    date?: string;
+    customerId?: string;
+    customerName?: string;
+    subtotalCents?: number;
+    discountTotalCents?: number;
+    taxTotalCents?: number;
+    totalCents?: number;
+    paidCents?: number;
+    amountTenderedCents?: number;
+    changeDueCents?: number;
+    currency?: string;
+    stockMovementsCount?: number;
+    journalEntryNumber?: string | null;
+  }> {
+    const res = await appelApi<Record<string, unknown>>('/api/v1/ventes/pos/encaisser/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        offline: res.status === 0 || Boolean(res.data?.offline),
+        code: typeof res.data?.code === 'string' ? res.data.code : undefined,
+        error: extraireMessageErreurApi(res.data, "Impossible d'enregistrer la vente comptoir."),
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      alreadySynced: Boolean(res.data?.alreadySynced),
+      posTxId: typeof res.data?.posTxId === 'string' ? res.data.posTxId : payload.posTxId,
+      documentId: typeof res.data?.documentId === 'string' ? res.data.documentId : undefined,
+      receiptNumber: typeof res.data?.receiptNumber === 'string' ? res.data.receiptNumber : undefined,
+      date: typeof res.data?.date === 'string' ? res.data.date : payload.date,
+      customerId: typeof res.data?.customerId === 'string' ? res.data.customerId : undefined,
+      customerName: typeof res.data?.customerName === 'string' ? res.data.customerName : undefined,
+      subtotalCents: typeof res.data?.subtotalCents === 'number' ? res.data.subtotalCents : undefined,
+      discountTotalCents:
+        typeof res.data?.discountTotalCents === 'number' ? res.data.discountTotalCents : undefined,
+      taxTotalCents: typeof res.data?.taxTotalCents === 'number' ? res.data.taxTotalCents : undefined,
+      totalCents: typeof res.data?.totalCents === 'number' ? res.data.totalCents : undefined,
+      paidCents: typeof res.data?.paidCents === 'number' ? res.data.paidCents : undefined,
+      amountTenderedCents:
+        typeof res.data?.amountTenderedCents === 'number' ? res.data.amountTenderedCents : undefined,
+      changeDueCents:
+        typeof res.data?.changeDueCents === 'number' ? res.data.changeDueCents : undefined,
+      currency: typeof res.data?.currency === 'string' ? res.data.currency : undefined,
+      stockMovementsCount:
+        typeof res.data?.stockMovementsCount === 'number' ? res.data.stockMovementsCount : undefined,
+      journalEntryNumber:
+        typeof res.data?.journalEntryNumber === 'string' ? res.data.journalEntryNumber : null,
+    };
   },
 
   async sauvegarderEspace(

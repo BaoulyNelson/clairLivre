@@ -11,6 +11,7 @@ from .views import (
     OpportuniteCrmViewSet,
     ProduitViewSet,
 )
+from .views_pos import PosEncaisserView
 
 router = DefaultRouter()
 router.register("clients", ClientViewSet, basename="clients")
@@ -22,4 +23,7 @@ router.register("opportunites", OpportuniteCrmViewSet, basename="opportunites-cr
 router.register("contrats", ContratClientViewSet, basename="contrats-clients")
 router.register("avis", AvisClientViewSet, basename="avis-clients")
 
-urlpatterns = [path("", include(router.urls))]
+urlpatterns = [
+    path("pos/encaisser/", PosEncaisserView.as_view(), name="pos-encaisser"),
+    path("", include(router.urls)),
+]

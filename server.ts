@@ -111,6 +111,7 @@ interface SeedModule {
   calculerDevisSouscription: (params: any) => any;
   construirePlansAbonnementParDefaut: (nowIso?: string) => any[];
   creerAbonnementInitial: (params: any) => { subscription: any; historyEntry: any };
+  estAbonnementVerrouille: (sub: any, nowIso?: string) => boolean;
   evaluerExpirationAbonnement: (params: any) => { changed: boolean; subscription: any; historyEntry?: any };
   obtenirAlertePreExpiration: (sub: any, nowIso?: string) => any;
   obtenirCataloguePlans: (plans?: any[]) => any[];
@@ -3310,6 +3311,22 @@ async function demarrerServeur(): Promise<void> {
     app.get('/api/v1/noyau/espace/', async (req: Request, res: Response) => {
       const ws = await chargerEspaceServeur();
       const seed = await obtenirSeedModule();
+      let expirationModifiee = false;
+      for (const compObj of Object.values(ws.companies || {}) as any[]) {
+        if (compObj?.subscription) {
+          const ev = seed.evaluerExpirationAbonnement({ subscription: compObj.subscription });
+          if (ev.changed) {
+            compObj.subscription = ev.subscription;
+            if (ev.historyEntry) {
+              compObj.subscriptionHistory = [ev.historyEntry, ...(compObj.subscriptionHistory || [])];
+            }
+            expirationModifiee = true;
+          }
+        }
+      }
+      if (expirationModifiee) {
+        await sauvegarderEspaceServeur(ws);
+      }
       const session = extraireSession(req);
       const usedBytes = Buffer.byteLength(JSON.stringify(ws), 'utf-8');
       const attachedCompaniesCount = session
@@ -3738,6 +3755,57 @@ async function demarrerServeur(): Promise<void> {
                   });
                   return;
                 }
+              }
+            }
+          }
+
+          // Synchroniser l'échéance à J+0 et bloquer toute écriture métier sur dossier expiré/annulé
+          if (compExistante.subscription) {
+            const evPut = seed.evaluerExpirationAbonnement({ subscription: compExistante.subscription });
+            if (evPut.changed) {
+              compExistante.subscription = evPut.subscription;
+              if (evPut.historyEntry) {
+                compExistante.subscriptionHistory = [
+                  evPut.historyEntry,
+                  ...(compExistante.subscriptionHistory || []),
+                ];
+              }
+            }
+            if (seed.estAbonnementVerrouille(compExistante.subscription)) {
+              const clesVerif = new Set([
+                ...Object.keys(compExistante),
+                ...Object.keys(comp),
+              ]);
+              let modifieMetier = false;
+              for (const k of clesVerif) {
+                if (['users', 'subscription', 'payments', 'subscriptionHistory'].includes(k)) continue;
+                if (valeurJsonChangee(compExistante[k], comp[k])) {
+                  modifieMetier = true;
+                  break;
+                }
+              }
+              if (
+                !modifieMetier &&
+                mutationUtilisateursNonAdmin(compExistante.users || [], comp.users || [], session.userId)
+              ) {
+                modifieMetier = true;
+              }
+              if (modifieMetier) {
+                if (evPut.changed) {
+                  await sauvegarderEspaceServeur(existant);
+                }
+                res.status(402).json({
+                  ok: false,
+                  code: 'subscription_expired',
+                  status: compExistante.subscription.status,
+                  expiredAt:
+                    compExistante.subscription.currentPeriodEnd ||
+                    compExistante.subscription.trialEndAt ||
+                    null,
+                  detail:
+                    "Votre abonnement est arrivé à échéance. Renouvelez votre forfait pour modifier ce dossier (toutes vos données sont conservées).",
+                });
+                return;
               }
             }
           }
@@ -7047,6 +7115,16 @@ async function demarrerServeur(): Promise<void> {
       }
       const { comp, member } = info;
       const plans = seed.obtenirCataloguePlans(ws.plans);
+      if (comp.subscription) {
+        const evSub = seed.evaluerExpirationAbonnement({ subscription: comp.subscription });
+        if (evSub.changed) {
+          comp.subscription = evSub.subscription;
+          if (evSub.historyEntry) {
+            comp.subscriptionHistory = [evSub.historyEntry, ...(comp.subscriptionHistory || [])];
+          }
+          await sauvegarderEspaceServeur(ws);
+        }
+      }
       const sub = comp.subscription;
       const planActuel = seed.trouverPlanParCode(plans, sub?.planCode);
       const trialAlert = seed.obtenirAlertePreExpiration(sub);
@@ -7069,6 +7147,510 @@ async function demarrerServeur(): Promise<void> {
           configured: passerelle.estConfiguree,
           devSimulationAllowed: !IS_PRODUCTION && process.env.ALLOW_DEV_PAYMENT_SIMULATION !== 'false',
         },
+      });
+    });
+
+    // Encaissement comptoir (POS) atomique & idempotent (avec support synchro hors-ligne)
+    app.post('/api/v1/ventes/pos/encaisser/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, detail: 'Authentification requise.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
+      const compId = String(req.headers['x-company-id'] || req.query.entreprise || session.companyId || ws.activeCompanyId || '');
+      const info = trouverEntrepriseEtMembrePourSession(ws, session, compId);
+      if (!info) {
+        res.status(403).json({ ok: false, detail: "Accès refusé à cette entreprise." });
+        return;
+      }
+      const { comp, member } = info;
+      const rolesVentes = new Set([
+        'Propriétaire',
+        'Administrateur',
+        'Comptable',
+        'Gestionnaire de ventes',
+        'Caissier',
+      ]);
+      if (!session.isSuperuser && !rolesVentes.has(String(member.role || ''))) {
+        res.status(403).json({ ok: false, detail: "Votre rôle ne permet pas d'encaisser à la caisse (POS)." });
+        return;
+      }
+      if (comp.subscription) {
+        const ev = seed.evaluerExpirationAbonnement({ subscription: comp.subscription });
+        if (ev.changed) {
+          comp.subscription = ev.subscription;
+          if (ev.historyEntry) {
+            comp.subscriptionHistory = [ev.historyEntry, ...(comp.subscriptionHistory || [])];
+          }
+          await sauvegarderEspaceServeur(ws);
+        }
+        if (seed.estAbonnementVerrouille(comp.subscription)) {
+          res.status(402).json({
+            ok: false,
+            code: 'subscription_expired',
+            status: comp.subscription.status,
+            expiredAt: comp.subscription.currentPeriodEnd || comp.subscription.trialEndAt || null,
+            detail:
+              "Votre abonnement est arrivé à échéance. Renouvelez votre forfait pour encaisser à la caisse (vos données sont conservées).",
+          });
+          return;
+        }
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const posTxId = String(body.posTxId || '').trim();
+      if (!/^[A-Za-z0-9_-]{6,80}$/.test(posTxId)) {
+        res.status(400).json({ ok: false, detail: 'Identifiant de transaction POS invalide.' });
+        return;
+      }
+      const lignesBrutes = Array.isArray(body.lines) ? body.lines : [];
+      if (lignesBrutes.length === 0 || lignesBrutes.length > 200) {
+        res.status(400).json({ ok: false, detail: 'Le panier doit contenir entre 1 et 200 lignes.' });
+        return;
+      }
+      const methodesValides = new Set(['especes', 'carte', 'mobile_money', 'virement', 'cheque']);
+      const methode = String(body.paymentMethod || 'especes').trim().toLowerCase();
+      if (!methodesValides.has(methode)) {
+        res.status(400).json({ ok: false, detail: 'Mode de paiement non supporté.' });
+        return;
+      }
+      const canalLabel = String(body.paymentChannelLabel || '').trim().slice(0, 60);
+      const cartDiscountPercent = Number(body.cartDiscountPercent || 0);
+      if (!Number.isFinite(cartDiscountPercent) || cartDiscountPercent < 0 || cartDiscountPercent > 100) {
+        res.status(400).json({ ok: false, detail: 'Remise globale invalide (0 à 100 %).' });
+        return;
+      }
+      const dateStrRaw = String(body.date || body.occurredAt || '').trim().slice(0, 10);
+      const dateVente = /^\d{4}-\d{2}-\d{2}$/.test(dateStrRaw)
+        ? dateStrRaw
+        : new Date().toISOString().slice(0, 10);
+      const devise = String(comp.settings?.primaryCurrency || 'USD').toUpperCase();
+      const tag = `[POS:${posTxId}]`;
+
+      // Idempotence pour la synchro hors-ligne
+      const dejaSync = (comp.salesDocuments || []).find(
+        (d: any) => d?.customFields?.posTxId === posTxId || String(d?.notes || '').includes(tag)
+      );
+      if (dejaSync) {
+        res.status(200).json({
+          ok: true,
+          alreadySynced: true,
+          posTxId,
+          documentId: dejaSync.id,
+          receiptNumber: dejaSync.number,
+          date: dejaSync.date,
+          subtotalCents: dejaSync.subtotalCents,
+          discountTotalCents: dejaSync.discountTotalCents,
+          taxTotalCents: dejaSync.taxTotalCents,
+          totalCents: dejaSync.totalCents,
+          paidCents: dejaSync.paidCents,
+          currency: dejaSync.currency || devise,
+        });
+        return;
+      }
+
+      // Client (ou client au comptoir auto-créé)
+      comp.customers = Array.isArray(comp.customers) ? comp.customers : [];
+      const reqCustomerId = String(body.customerId || '').trim();
+      let client = reqCustomerId
+        ? comp.customers.find((c: any) => String(c.id) === reqCustomerId)
+        : null;
+      if (!client) {
+        client = comp.customers.find((c: any) => c.code === 'CPT-POS');
+      }
+      if (!client) {
+        client = {
+          id: seed.identifiantSuivantMoteur('cli'),
+          code: 'CPT-POS',
+          name: 'Client au comptoir',
+          email: '',
+          phone: '',
+          address: '',
+          city: '',
+          paymentTermsDays: 0,
+          currency: devise,
+          defaultTaxId: '',
+          category: 'particulier',
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        };
+        comp.customers.push(client);
+      }
+
+      comp.products = Array.isArray(comp.products) ? comp.products : [];
+      const taxesParId = new Map<string, any>();
+      for (const tx of comp.taxRates || []) {
+        if (tx?.id) taxesParId.set(String(tx.id), tx);
+      }
+
+      const lignesCalculees: any[] = [];
+      let subtotalCents = 0;
+      let discountLignesCents = 0;
+      let coutStockTotalCents = 0;
+
+      for (let i = 0; i < lignesBrutes.length; i++) {
+        const lb = lignesBrutes[i] || {};
+        const qty = Number(lb.quantity);
+        if (!Number.isFinite(qty) || qty <= 0 || qty > 100000) {
+          res.status(400).json({ ok: false, detail: `Quantité invalide à la ligne ${i + 1}.` });
+          return;
+        }
+        const discPct = Number(lb.discountPercent || 0);
+        if (!Number.isFinite(discPct) || discPct < 0 || discPct > 100) {
+          res.status(400).json({ ok: false, detail: `Remise invalide à la ligne ${i + 1}.` });
+          return;
+        }
+        const pid = String(lb.productId || '').trim();
+        const sku = String(lb.sku || '').trim().toLowerCase();
+        const prod = comp.products.find(
+          (p: any) =>
+            (pid && String(p.id) === pid) ||
+            (sku && String(p.sku || '').trim().toLowerCase() === sku)
+        );
+        const unitPriceCents = prod
+          ? Math.max(0, Math.round(Number(prod.salePriceCents || 0)))
+          : Math.max(0, Math.round(Number(lb.unitPriceCents || 0)));
+        const unitCostCents = prod ? Math.max(0, Math.round(Number(prod.purchaseCostCents || 0))) : 0;
+        const description = String(lb.description || prod?.name || 'Article').trim().slice(0, 255);
+        const taxRateId = String(lb.taxRateId || prod?.taxRateId || '').trim();
+        const tx = taxRateId ? taxesParId.get(taxRateId) : null;
+        const ratePercent =
+          tx && tx.isActive !== false && !tx.isWithholding ? Number(tx.ratePercent || 0) : 0;
+
+        const brut = Math.round(qty * unitPriceCents);
+        const remLigne = Math.round((brut * discPct) / 100);
+        const netAvantPanier = Math.max(0, brut - remLigne);
+        subtotalCents += brut;
+        discountLignesCents += remLigne;
+        lignesCalculees.push({
+          id: seed.identifiantSuivantMoteur('line'),
+          prod,
+          productId: prod ? String(prod.id) : '',
+          description,
+          quantity: qty,
+          unitPriceCents,
+          unitCostCents,
+          discountPercent: discPct,
+          taxRateId,
+          ratePercent,
+          trackInv: Boolean(prod && prod.trackInventory && prod.type !== 'service'),
+          netAvantPanier,
+        });
+      }
+
+      const netAvantRemisePanier = Math.max(0, subtotalCents - discountLignesCents);
+      const remisePanierCents = Math.round((netAvantRemisePanier * cartDiscountPercent) / 100);
+      const discountTotalCents = discountLignesCents + remisePanierCents;
+      let taxTotalCents = 0;
+
+      const lignesDoc = lignesCalculees.map((lc) => {
+        const partRem =
+          netAvantRemisePanier > 0 && remisePanierCents > 0
+            ? Math.round((lc.netAvantPanier * remisePanierCents) / netAvantRemisePanier)
+            : 0;
+        const baseHt = Math.max(0, lc.netAvantPanier - partRem);
+        const taxCents = Math.round((baseHt * lc.ratePercent) / 100);
+        taxTotalCents += taxCents;
+        return {
+          id: lc.id,
+          productId: lc.productId || undefined,
+          description: lc.description,
+          quantity: lc.quantity,
+          unitPriceCents: lc.unitPriceCents,
+          discountPercent: lc.discountPercent,
+          taxRateId: lc.taxRateId,
+          subtotalCents: baseHt,
+          taxCents,
+          totalCents: baseHt + taxCents,
+        };
+      });
+
+      const netHtCents = Math.max(0, subtotalCents - discountTotalCents);
+      const totalCents = netHtCents + taxTotalCents;
+      const amountTenderedCents =
+        body.amountTenderedCents !== undefined && body.amountTenderedCents !== null
+          ? Math.round(Number(body.amountTenderedCents))
+          : totalCents;
+      if (methode === 'especes' && (!Number.isFinite(amountTenderedCents) || amountTenderedCents < totalCents)) {
+        res.status(400).json({ ok: false, detail: 'Le montant remis en espèces est inférieur au total du ticket.' });
+        return;
+      }
+      const changeDueCents = methode === 'especes' ? Math.max(0, amountTenderedCents - totalCents) : 0;
+
+      // Numérotation POS-AAAA-XXXX
+      const an = dateVente.slice(0, 4);
+      const motif = new RegExp(`^POS-${an}-(\\d+)$`);
+      let maxSeq = 0;
+      for (const d of comp.salesDocuments || []) {
+        const m = motif.exec(String(d?.number || ''));
+        if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+      }
+      const receiptNumber = `POS-${an}-${String(maxSeq + 1).padStart(4, '0')}`;
+      const docId = seed.identifiantSuivantMoteur('doc');
+      const nowIso = new Date().toISOString();
+      const cashierName = String(session.userName || member.name || 'Caissier');
+      const noteUser = String(body.notes || '').trim().slice(0, 400);
+      const noteFinale = noteUser ? `${noteUser} ${tag}` : `Vente comptoir POS ${tag}`;
+
+      // Compte caisse / banque
+      const reqBankId = String(body.bankAccountId || '').trim();
+      const bankAccounts = Array.isArray(comp.bankAccounts) ? comp.bankAccounts : [];
+      const typePref = methode === 'especes' ? 'caisse' : methode === 'mobile_money' ? 'mobile_money' : 'courant';
+      const bankAccount =
+        (reqBankId && bankAccounts.find((b: any) => String(b.id) === reqBankId)) ||
+        bankAccounts.find((b: any) => b.type === typePref) ||
+        bankAccounts[0] ||
+        null;
+      const bankAccountId = String(bankAccount?.id || 'cash_default');
+
+      // Sorties de stock
+      comp.inventoryMovements = Array.isArray(comp.inventoryMovements) ? comp.inventoryMovements : [];
+      let stockMovementsCount = 0;
+      for (const lc of lignesCalculees) {
+        if (!lc.trackInv || !lc.prod) continue;
+        const coutLigne = Math.round(lc.quantity * lc.unitCostCents);
+        coutStockTotalCents += coutLigne;
+        lc.prod.stockQty = Number(((Number(lc.prod.stockQty) || 0) - lc.quantity).toFixed(3));
+        comp.inventoryMovements.unshift({
+          id: seed.identifiantSuivantMoteur('mvt'),
+          date: dateVente,
+          productId: lc.productId,
+          type: 'sortie',
+          qty: lc.quantity,
+          unitCostCents: lc.unitCostCents,
+          totalCostCents: coutLigne,
+          reference: receiptNumber,
+          reason: `Vente comptoir POS (${client.name})`,
+        });
+        stockMovementsCount += 1;
+      }
+
+      // Écriture comptable équilibrée
+      const accounts = Array.isArray(comp.accounts) ? comp.accounts : [];
+      const trouverCompte = (codes: string[], fallbackType?: string, motCle?: string) => {
+        for (const c of codes) {
+          const f = accounts.find((a: any) => String(a?.code || '') === c);
+          if (f) return f;
+        }
+        if (motCle) {
+          const mk = motCle.toLowerCase();
+          const f = accounts.find(
+            (a: any) => (!fallbackType || a?.type === fallbackType) && String(a?.name || '').toLowerCase().includes(mk)
+          );
+          if (f) return f;
+        }
+        return fallbackType ? accounts.find((a: any) => a?.type === fallbackType) : null;
+      };
+
+      const entryId = totalCents > 0 ? seed.identifiantSuivantMoteur('je') : undefined;
+      const entryNumber = `VE-${receiptNumber}`;
+      if (totalCents > 0) {
+        const accTreso =
+          (bankAccount?.glAccountId && accounts.find((a: any) => String(a.id) === String(bankAccount.glAccountId))) ||
+          trouverCompte(
+            methode === 'especes'
+              ? ['1010', '5700', '5300', '1000', '1100', '5120']
+              : ['1100', '1020', '5120', '5200', '1010'],
+            'Actif',
+            methode === 'especes' ? 'caisse' : 'banque'
+          );
+        const accVentes = trouverCompte(['4100', '7010', '7000', '4000'], 'Produit', 'vente');
+        const accTaxes = trouverCompte(['2410', '4457', '4430', '2200'], 'Passif', 'tax');
+        if (accTreso && accVentes) {
+          const jeLines: any[] = [
+            {
+              id: seed.identifiantSuivantMoteur('jel'),
+              accountId: String(accTreso.id),
+              accountCode: String(accTreso.code || ''),
+              accountName: String(accTreso.name || 'Caisse / Banque'),
+              description: `Encaissement POS ${receiptNumber} (${canalLabel || methode})`,
+              debitCents: totalCents,
+              creditCents: 0,
+              currency: devise,
+              contactId: client.id,
+              contactName: client.name,
+            },
+            {
+              id: seed.identifiantSuivantMoteur('jel'),
+              accountId: String(accVentes.id),
+              accountCode: String(accVentes.code || ''),
+              accountName: String(accVentes.name || 'Ventes'),
+              description: `Vente comptoir ${receiptNumber}`,
+              debitCents: 0,
+              creditCents: taxTotalCents > 0 && accTaxes ? netHtCents : totalCents,
+              currency: devise,
+              contactId: client.id,
+              contactName: client.name,
+            },
+          ];
+          if (taxTotalCents > 0 && accTaxes) {
+            jeLines.push({
+              id: seed.identifiantSuivantMoteur('jel'),
+              accountId: String(accTaxes.id),
+              accountCode: String(accTaxes.code || ''),
+              accountName: String(accTaxes.name || 'Taxes collectées'),
+              description: `Taxe collectée POS ${receiptNumber}`,
+              debitCents: 0,
+              creditCents: taxTotalCents,
+              currency: devise,
+              contactId: client.id,
+              contactName: client.name,
+            });
+          }
+          if (coutStockTotalCents > 0) {
+            const accCmv = trouverCompte(['5100', '6010', '6031', '5000'], 'Charge');
+            const accStk = trouverCompte(['1400', '3100', '3700', '1300'], 'Actif', 'stock');
+            if (accCmv && accStk) {
+              jeLines.push(
+                {
+                  id: seed.identifiantSuivantMoteur('jel'),
+                  accountId: String(accCmv.id),
+                  accountCode: String(accCmv.code || ''),
+                  accountName: String(accCmv.name || 'Coût des ventes'),
+                  description: `CMV ${receiptNumber}`,
+                  debitCents: coutStockTotalCents,
+                  creditCents: 0,
+                  currency: devise,
+                },
+                {
+                  id: seed.identifiantSuivantMoteur('jel'),
+                  accountId: String(accStk.id),
+                  accountCode: String(accStk.code || ''),
+                  accountName: String(accStk.name || 'Stocks'),
+                  description: `Sortie de stock ${receiptNumber}`,
+                  debitCents: 0,
+                  creditCents: coutStockTotalCents,
+                  currency: devise,
+                }
+              );
+            }
+          }
+          comp.journalEntries = Array.isArray(comp.journalEntries) ? comp.journalEntries : [];
+          comp.journalEntries.unshift({
+            id: entryId,
+            entryNumber,
+            date: dateVente,
+            journal: 'VE',
+            reference: receiptNumber,
+            memo: `Vente comptoir POS — ${client.name}`,
+            lines: jeLines,
+            status: 'validée',
+            sourceType: 'document_vente',
+            sourceId: docId,
+            createdBy: cashierName,
+            createdAt: nowIso,
+          });
+        }
+      }
+
+      comp.salesDocuments = Array.isArray(comp.salesDocuments) ? comp.salesDocuments : [];
+      comp.salesDocuments.unshift({
+        id: docId,
+        type: 'recu_vente',
+        number: receiptNumber,
+        customerId: client.id,
+        date: dateVente,
+        dueDate: dateVente,
+        currency: devise,
+        exchangeRate: 1,
+        lines: lignesDoc,
+        subtotalCents,
+        discountTotalCents,
+        taxTotalCents,
+        withholdingCents: 0,
+        shippingCents: 0,
+        depositAppliedCents: 0,
+        totalCents,
+        paidCents: totalCents,
+        status: 'payée',
+        notes: noteFinale,
+        templateStyle: 'minimal',
+        customFields: {
+          isPos: 'true',
+          posTxId,
+          paymentMethod: methode,
+          paymentChannelLabel: canalLabel,
+          amountTenderedCents: String(amountTenderedCents),
+          changeDueCents: String(changeDueCents),
+          cashierName,
+        },
+        journalEntryId: entryId,
+        createdAt: nowIso,
+      });
+
+      if (totalCents > 0) {
+        comp.customerPayments = Array.isArray(comp.customerPayments) ? comp.customerPayments : [];
+        comp.customerPayments.unshift({
+          id: seed.identifiantSuivantMoteur('cpay'),
+          number: `ENC-${receiptNumber}`,
+          customerId: client.id,
+          date: dateVente,
+          bankAccountId,
+          method: methode,
+          currency: devise,
+          exchangeRate: 1,
+          amountCents: totalCents,
+          allocations: [{ documentId: docId, documentNumber: receiptNumber, amountCents: totalCents }],
+          reference: receiptNumber,
+          notes: `Encaissement POS (${canalLabel || methode})`,
+          journalEntryId: entryId,
+          createdAt: nowIso,
+        });
+
+        comp.bankTransactions = Array.isArray(comp.bankTransactions) ? comp.bankTransactions : [];
+        comp.bankTransactions.unshift({
+          id: seed.identifiantSuivantMoteur('btx'),
+          bankAccountId,
+          date: dateVente,
+          description: `Vente POS ${receiptNumber} — ${client.name}`,
+          payeeName: client.name,
+          amountCents: totalCents,
+          currency: devise,
+          status: 'catégorisée',
+          matchedDocId: docId,
+          matchedDocType: 'recu_vente',
+          journalEntryId: entryId,
+          reference: receiptNumber,
+        });
+      }
+
+      comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs || [], {
+        id: seed.identifiantSuivantMoteur('aud'),
+        timestamp: nowIso,
+        userId: session.userId,
+        userName: cashierName,
+        userRole: member.role,
+        action: 'création',
+        entityType: 'Vente comptoir (POS)',
+        entityId: docId,
+        entityLabel: receiptNumber,
+        afterSummary: `Ticket ${receiptNumber} encaissé (${(totalCents / 100).toFixed(2)} ${devise}, ${canalLabel || methode})`,
+      });
+
+      await sauvegarderEspaceServeur(ws);
+      res.status(201).json({
+        ok: true,
+        alreadySynced: false,
+        posTxId,
+        documentId: docId,
+        receiptNumber,
+        date: dateVente,
+        customerId: client.id,
+        customerName: client.name,
+        paymentMethod: methode,
+        paymentChannelLabel: canalLabel,
+        subtotalCents,
+        discountTotalCents,
+        taxTotalCents,
+        totalCents,
+        paidCents: totalCents,
+        amountTenderedCents,
+        changeDueCents,
+        currency: devise,
+        stockMovementsCount,
+        journalEntryNumber: totalCents > 0 ? entryNumber : null,
       });
     });
 

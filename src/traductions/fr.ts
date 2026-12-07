@@ -11,6 +11,7 @@ import { outilsEtAideTraductions } from './modules/outilsEtAide';
 import { modalesTransactionsTraductions } from './modules/modalesTransactions';
 import { systemeEtExportsTraductions } from './modules/systemeEtExports';
 import { paiementsEtDonsTraductions } from './modules/paiementsEtDons';
+import { posEtVerrouillageTraductions } from './modules/posEtVerrouillage';
 
 export const FR = {
   app: {
@@ -29,6 +30,7 @@ export const FR = {
     tableauDeBord: 'Tableau de bord',
     banque: 'Banque & caisse',
     ventes: 'Ventes & clients',
+    caissePos: 'Caisse (POS)',
     depenses: 'Dépenses & achats',
     comptabilite: 'Comptabilité',
     multiDevises: 'Multi-devises',
@@ -592,6 +594,7 @@ export const FR = {
   ...modalesTransactionsTraductions.fr,
   ...systemeEtExportsTraductions.fr,
   ...paiementsEtDonsTraductions.fr,
+  ...posEtVerrouillageTraductions.fr,
 };
 
 export type DictionnaireTraduction = typeof FR;

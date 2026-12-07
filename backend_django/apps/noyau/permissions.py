@@ -1,6 +1,6 @@
 """Permissions RBAC partagées pour toutes les API ClairLivre."""
 import uuid
-from rest_framework import permissions
+from rest_framework import exceptions, permissions
 
 ROLES_ADMINISTRATION = {"Propriétaire", "Administrateur"}
 ROLES_COMPTABILITE = {"Propriétaire", "Administrateur", "Comptable"}
@@ -71,8 +71,23 @@ def obtenir_entreprise_depuis_requete(request):
     return None
 
 
+class AbonnementExpireAPIException(exceptions.APIException):
+    """Refuse l'accès métier dès l'échéance (J+0) avec un code explicite pour l'interface."""
+
+    status_code = 402
+    default_code = "subscription_expired"
+    default_detail = {
+        "ok": False,
+        "code": "subscription_expired",
+        "detail": (
+            "Votre abonnement est arrivé à échéance. Renouvelez votre forfait pour rétablir "
+            "l'accès à votre dossier (toutes vos données sont conservées en sécurité)."
+        ),
+    }
+
+
 class EstMembreEntreprise(permissions.BasePermission):
-    """Vérifie que l'utilisateur connecté appartient activement à l'entreprise ciblée."""
+    """Vérifie que l'utilisateur connecté appartient activement à l'entreprise ciblée et que son abonnement est actif."""
 
     message = "Accès refusé : vous n'êtes pas membre actif de cette entreprise."
 
@@ -82,6 +97,30 @@ class EstMembreEntreprise(permissions.BasePermission):
         entreprise = obtenir_entreprise_depuis_requete(request)
         if entreprise is None:
             return False
+        if not getattr(view, "autoriser_si_abonnement_expire", False):
+            autoriser_lecture_expiree = getattr(view, "autoriser_lecture_si_expire", False)
+            if not (autoriser_lecture_expiree and request.method in permissions.SAFE_METHODS):
+                from .services_abonnement import est_abonnement_entreprise_verrouille
+
+                verrouille, abonnement = est_abonnement_entreprise_verrouille(entreprise)
+                if verrouille:
+                    echeance = None
+                    if abonnement is not None:
+                        dt = abonnement.current_period_end or abonnement.trial_end_at
+                        echeance = dt.isoformat() if dt else None
+                    raise AbonnementExpireAPIException(
+                        detail={
+                            "ok": False,
+                            "code": "subscription_expired",
+                            "status": abonnement.status if abonnement else "expire",
+                            "planCode": abonnement.plan_code if abonnement else "",
+                            "expiredAt": echeance,
+                            "detail": (
+                                "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                                "pour rétablir l'accès à votre dossier (toutes vos données sont conservées)."
+                            ),
+                        }
+                    )
         roles_autorises = getattr(view, "roles_autorises", ROLES_TOUS)
         if request.method in permissions.SAFE_METHODS:
             roles_lecture = getattr(view, "roles_lecture", roles_autorises | {"Lecture seule", "Comptable externe"})

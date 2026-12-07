@@ -60,6 +60,7 @@ export {
   construireAbonnementLegacyDepuisDossier,
   construirePlansAbonnementParDefaut,
   creerAbonnementInitial,
+  estAbonnementVerrouille,
   evaluerExpirationAbonnement,
   obtenirAlertePreExpiration,
   obtenirCataloguePlans,

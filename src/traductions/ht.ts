@@ -11,6 +11,7 @@ import { outilsEtAideTraductions } from './modules/outilsEtAide';
 import { modalesTransactionsTraductions } from './modules/modalesTransactions';
 import { systemeEtExportsTraductions } from './modules/systemeEtExports';
 import { paiementsEtDonsTraductions } from './modules/paiementsEtDons';
+import { posEtVerrouillageTraductions } from './modules/posEtVerrouillage';
 
 export const HT: DictionnaireTraduction = {
   app: {
@@ -29,6 +30,7 @@ export const HT: DictionnaireTraduction = {
     tableauDeBord: 'Tablo bò',
     banque: 'Bank ak kès',
     ventes: 'Lavant ak kliyan',
+    caissePos: 'Kès (POS)',
     depenses: 'Depans ak acha',
     comptabilite: 'Kontabilite',
     multiDevises: 'Plizyè deviz',
@@ -591,4 +593,5 @@ export const HT: DictionnaireTraduction = {
   ...modalesTransactionsTraductions.ht,
   ...systemeEtExportsTraductions.ht,
   ...paiementsEtDonsTraductions.ht,
+  ...posEtVerrouillageTraductions.ht,
 };

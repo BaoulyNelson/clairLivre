@@ -431,6 +431,18 @@ def creer_paiement_abonnement_serveur(
     )
 
 
+def _est_forfait_gratuit(abonnement: AbonnementEntreprise) -> bool:
+    code = (abonnement.plan_code or "").strip().lower()
+    if code == "gratuit_limite" or abonnement.modality == AbonnementEntreprise.Modalite.GRATUIT:
+        return True
+    if abonnement.status == AbonnementEntreprise.Statut.GRATUIT:
+        return True
+    plan = getattr(abonnement, "plan", None)
+    if plan is not None and bool(getattr(plan, "is_free", False)):
+        return True
+    return False
+
+
 def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> AbonnementEntreprise:
     now = timezone.now()
     if abonnement.status == AbonnementEntreprise.Statut.ESSAI and abonnement.trial_end_at and now >= abonnement.trial_end_at:
@@ -451,21 +463,27 @@ def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> Abon
             amount_cents=0,
             currency=abonnement.currency_snapshot,
             actor_name="Système ClairLivre",
-            reason=f"Période d'essai de {abonnement.trial_days_snapshot} jours expirée (données conservées)",
+            reason=f"Période d'essai de {abonnement.trial_days_snapshot} jours expirée à échéance (données conservées)",
         )
     elif (
         abonnement.status == AbonnementEntreprise.Statut.ACTIF
-        and abonnement.cancel_at_period_end
+        and not _est_forfait_gratuit(abonnement)
         and abonnement.current_period_end
         and now >= abonnement.current_period_end
     ):
+        raison = (
+            "Fin de période suite à l'annulation du renouvellement automatique"
+            if abonnement.cancel_at_period_end
+            else "Échéance de la période d'abonnement atteinte (renouvellement requis, données conservées)"
+        )
         abonnement.status = AbonnementEntreprise.Statut.EXPIRE
         abonnement.auto_renew = False
-        abonnement.save(update_fields=["status", "auto_renew", "updated_at"])
+        abonnement.expiration_notified_at = abonnement.expiration_notified_at or now
+        abonnement.save(update_fields=["status", "auto_renew", "expiration_notified_at", "updated_at"])
         HistoriqueAbonnement.objects.create(
             entreprise=abonnement.entreprise,
             abonnement=abonnement,
-            action="essai_expire",
+            action="abonnement_expire",
             previous_plan_code=abonnement.plan_code,
             new_plan_code=abonnement.plan_code,
             previous_status=AbonnementEntreprise.Statut.ACTIF,
@@ -475,9 +493,31 @@ def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> Abon
             amount_cents=0,
             currency=abonnement.currency_snapshot,
             actor_name="Système ClairLivre",
-            reason="Fin de période suite à l'annulation du renouvellement automatique",
+            reason=raison,
         )
     return abonnement
+
+
+def est_abonnement_entreprise_verrouille(entreprise: Entreprise | None) -> tuple[bool, AbonnementEntreprise | None]:
+    """Synchronise l'échéance à J+0 et indique si l'accès métier de l'entreprise est verrouillé."""
+    if entreprise is None:
+        return False, None
+    abonnement = (
+        AbonnementEntreprise.objects.select_related("plan", "entreprise")
+        .filter(entreprise=entreprise)
+        .first()
+    )
+    if abonnement is None:
+        return False, None
+    abonnement = synchroniser_expiration_abonnement(abonnement)
+    if _est_forfait_gratuit(abonnement):
+        return False, abonnement
+    verrouille = abonnement.status in {
+        AbonnementEntreprise.Statut.EXPIRE,
+        AbonnementEntreprise.Statut.ANNULE,
+    }
+    return verrouille, abonnement
+
 
 
 @transaction.atomic
