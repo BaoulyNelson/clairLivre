@@ -54,8 +54,16 @@ if not DEBUG:
 else:
     SECRET_KEY = _raw_secret_key or get_random_secret_key()
 
-_PROD_DEFAULT_HOSTS = ["clairlivre.pythonanywhere.com"]
-_PROD_DEFAULT_ORIGINS = ["https://clairlivre.pythonanywhere.com"]
+_PROD_DEFAULT_HOSTS = [
+    "www.clairlivre.com",
+    "clairlivre.com",
+    "clairlivre.pythonanywhere.com",
+]
+_PROD_DEFAULT_ORIGINS = [
+    "https://www.clairlivre.com",
+    "https://clairlivre.com",
+    "https://clairlivre.pythonanywhere.com",
+]
 
 ALLOWED_HOSTS = _env_list(
     "ALLOWED_HOSTS",
@@ -334,7 +342,7 @@ EMAIL_BACKEND = os.environ.get(
 PASSWORD_RESET_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TTL_SECONDS", "900") or "900")
 PUBLIC_APP_URL = (
     os.environ.get("PUBLIC_APP_URL")
-    or ("http://127.0.0.1:3000" if DEBUG else "https://clairlivre.pythonanywhere.com")
+    or ("http://127.0.0.1:3000" if DEBUG else "https://www.clairlivre.com")
 ).strip().rstrip("/")
 REQUIRE_EMAIL_VERIFICATION = _env_bool("REQUIRE_EMAIL_VERIFICATION", default=False)
 EMAIL_VERIFICATION_TTL_SECONDS = max(

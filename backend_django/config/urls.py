@@ -31,6 +31,7 @@ _FICHIERS_RACINE_PWA = {
     "pwa-512x512.png": ("image/png", "public, max-age=86400"),
     "pwa-maskable-192x192.png": ("image/png", "public, max-age=86400"),
     "pwa-maskable-512x512.png": ("image/png", "public, max-age=86400"),
+    "og-cover.jpg": ("image/jpeg", "public, max-age=86400"),
     "og-cover.png": ("image/png", "public, max-age=86400"),
     "robots.txt": ("text/plain; charset=utf-8", "public, max-age=3600"),
     "sitemap.xml": ("application/xml; charset=utf-8", "public, max-age=3600"),
@@ -127,7 +128,7 @@ if getattr(settings, "SERVE_FRONTEND_DIST", False):
     urlpatterns += [
         path("", servir_spa_index, name="pwa-index"),
         re_path(
-            r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.png|robots\.txt|sitemap\.xml))$",
+            r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.jpg|og-cover\.png|robots\.txt|sitemap\.xml))$",
             servir_fichier_pwa,
             name="pwa-root-file",
         ),

@@ -3,4 +3,4 @@ Allow: /
 Disallow: /admin/
 Disallow: /api/
 
-Sitemap: https://clairlivre.pythonanywhere.com/sitemap.xml
+Sitemap: https://www.clairlivre.com/sitemap.xml
