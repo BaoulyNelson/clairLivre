@@ -491,6 +491,7 @@ class EspaceSnapshotView(APIView):
     def get(self, request):
         cfg, _ = PlateformeConfig.objects.get_or_create(id=1)
         plateforme_data = PlateformeConfigSerializer(cfg).data
+        google_client_id = (getattr(settings, "GOOGLE_CLIENT_ID", "") or "").strip() or None
         if not request.user or not request.user.is_authenticated:
             refresh_cookie_name = getattr(settings, "JWT_AUTH_REFRESH_COOKIE", "cl_refresh")
             has_refresh_cookie = bool((request.COOKIES.get(refresh_cookie_name) or "").strip())
@@ -499,6 +500,7 @@ class EspaceSnapshotView(APIView):
                     "authenticated": False,
                     "hasRefreshCookie": has_refresh_cookie,
                     "sessionRevoked": bool(getattr(request, "_cl_jwt_cookie_revoked", False)),
+                    "googleClientId": google_client_id,
                     "platform": plateforme_data,
                     "workspace": None,
                 },
@@ -591,6 +593,7 @@ class EspaceSnapshotView(APIView):
                 "pendingInvitations": pending_invitations,
                 "readNotificationKeys": read_notification_keys,
                 "pendingPaymentAlerts": pending_payment_alerts,
+                "googleClientId": google_client_id,
                 "platform": plateforme_data,
                 "workspace": payload_retour,
                 "usedBytes": calculer_octets_snapshot(payload_retour),

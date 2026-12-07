@@ -3239,6 +3239,7 @@ async function demarrerServeur(): Promise<void> {
         pendingInvitations,
         readNotificationKeys,
         pendingPaymentAlerts,
+        googleClientId: GOOGLE_CLIENT_ID || null,
         platform: { ...seed.CONFIG_PLATEFORME_DEFAUT, ...(ws.platform || {}) },
         workspace: workspacePourSession,
         usedBytes,

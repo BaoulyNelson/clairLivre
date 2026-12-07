@@ -4,6 +4,7 @@
 // via VITE_API_URL / le proxy serveur.
 // ============================================================================
 
+import { definirGoogleClientIdRuntime } from '../utilitaires/googleOAuth';
 import type {
   AbonnementEntreprise,
   ApercuAdminPlateforme,
@@ -63,6 +64,7 @@ export interface ReponseEspaceApi {
   authenticated: boolean;
   hasRefreshCookie?: boolean;
   sessionRevoked?: boolean;
+  googleClientId?: string | null;
   sessionToken?: string;
   currentUserId?: string;
   currentUserName?: string;
@@ -399,6 +401,9 @@ export const clientApi = {
           true
         );
       }
+    }
+    if (res.data.googleClientId) {
+      definirGoogleClientIdRuntime(res.data.googleClientId);
     }
     if (res.data.sessionToken) {
       jetonSessionMemoire = res.data.sessionToken;

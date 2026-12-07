@@ -3,7 +3,7 @@
 // Vitrine institutionnelle et accès sécurisé à l'espace comptable.
 // ============================================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { CountryCode } from 'libphonenumber-js';
 import {
   ArrowRight,
@@ -61,6 +61,7 @@ import type {
   TypeRole,
 } from '../types/comptabilite';
 import {
+  afficherBoutonGoogleGis,
   demanderIdTokenGoogleGis,
   estGoogleOAuthReelConfigure,
   type IdentiteGoogleClient,
@@ -320,14 +321,13 @@ export function PageAccueilPublique({
   const [invitationEnCours, setInvitationEnCours] = useState(false);
   const [erreurInvitation, setErreurInvitation] = useState<string | null>(null);
 
-  // Parcours Google OAuth (GIS réel si VITE_GOOGLE_CLIENT_ID configuré, sinon sélecteur d'aperçu local)
+  // Parcours Google OAuth officiel (Google Identity Services)
   const [modaleGoogleOuverte, setModaleGoogleOuverte] = useState(false);
   const [googleFlowActif, setGoogleFlowActif] = useState<'login' | 'register' | 'invite'>('login');
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [googleNom, setGoogleNom] = useState('');
   const [googleCodeInvitation, setGoogleCodeInvitation] = useState('');
   const [erreurGoogle, setErreurGoogle] = useState<string | null>(null);
   const [googleEnCours, setGoogleEnCours] = useState(false);
+  const conteneurBoutonGoogleRef = useRef<HTMLDivElement | null>(null);
   const [googleOnboarding, setGoogleOnboarding] = useState<{
     email: string;
     name: string;
@@ -338,8 +338,6 @@ export function PageAccueilPublique({
     invitedEmail: string;
     googleEmail: string;
   } | null>(null);
-
-  const googleReelConfigure = estGoogleOAuthReelConfigure();
 
   useEffect(() => {
     void chargerPlansPublics();
@@ -478,109 +476,6 @@ export function PageAccueilPublique({
     [workspace.platformSuperusers]
   );
 
-  const comptesGoogleSuggeres = useMemo(() => {
-    const dejaVus = new Set<string>();
-    const resultat: {
-      email: string;
-      name: string;
-      subtitle: string;
-      avatarDataUrl?: string;
-    }[] = [];
-    for (const su of superusersActifs) {
-      const cle = (su.googleEmail || su.email).trim().toLowerCase();
-      if (!dejaVus.has(cle)) {
-        dejaVus.add(cle);
-        resultat.push({
-          email: su.googleEmail || su.email,
-          name: su.name,
-          subtitle: tr.modaleGoogle.statutSuperuser,
-          avatarDataUrl: su.avatarDataUrl,
-        });
-      }
-    }
-    for (const comp of listeEntreprises) {
-      for (const u of comp.users) {
-        const cle = (u.googleEmail || u.email).trim().toLowerCase();
-        if (!dejaVus.has(cle) && u.isActive) {
-          dejaVus.add(cle);
-          resultat.push({
-            email: u.googleEmail || u.email,
-            name: u.name,
-            subtitle: `${u.role} · ${comp.settings.name}`,
-            avatarDataUrl: u.avatarDataUrl,
-          });
-        }
-      }
-    }
-    return resultat;
-  }, [listeEntreprises, superusersActifs, tr.modaleGoogle.statutSuperuser]);
-
-  const statutGoogleSaisi = useMemo(() => {
-    const cle = googleEmail.trim().toLowerCase();
-    if (!cle) return null;
-    const suMatch = superusersActifs.find(
-      (su) =>
-        su.email.trim().toLowerCase() === cle ||
-        su.googleEmail?.trim().toLowerCase() === cle
-    );
-    if (suMatch) {
-      return {
-        type: 'existing' as const,
-        label: tr.modaleGoogle.statutSuperuser,
-      };
-    }
-    for (const comp of listeEntreprises) {
-      const userMatch = comp.users.find(
-        (u) =>
-          u.email.trim().toLowerCase() === cle ||
-          u.googleEmail?.trim().toLowerCase() === cle
-      );
-      if (userMatch) {
-        return {
-          type: 'existing' as const,
-          label: t('accueil.modaleGoogle.statutExistant', undefined, {
-            role: userMatch.role,
-            entreprise: comp.settings.name,
-          }),
-        };
-      }
-    }
-    const cleInv = googleCodeInvitation.trim().toLowerCase();
-    const invMatch = invitationsEnAttenteDisponibles.find(
-      (i) =>
-        i.email.trim().toLowerCase() === cle ||
-        (cleInv !== '' && i.code.trim().toLowerCase() === cleInv)
-    );
-    if (invMatch) {
-      return {
-        type: 'invitation' as const,
-        label: t('accueil.modaleGoogle.statutInvitation', undefined, {
-          role: invMatch.role,
-          entreprise: invMatch.companyName,
-        }),
-      };
-    }
-    return {
-      type: 'new' as const,
-      label:
-        googleFlowActif === 'login'
-          ? plateforme.allowPublicSignup
-            ? tr.modaleGoogle.statutNouveauLogin
-            : tr.modaleGoogle.statutNouveauDesactive
-          : tr.modaleGoogle.statutNouveauForm,
-    };
-  }, [
-    googleEmail,
-    googleCodeInvitation,
-    googleFlowActif,
-    listeEntreprises,
-    superusersActifs,
-    invitationsEnAttenteDisponibles,
-    plateforme.allowPublicSignup,
-    tr.modaleGoogle,
-    t,
-  ]);
-
   const executerIdentiteGoogle = async (
     flow: 'login' | 'register' | 'invite',
     identite: IdentiteGoogleClient,
@@ -692,49 +587,66 @@ export function PageAccueilPublique({
     setGoogleMismatchInfo(null);
     setGoogleCodeInvitation(options?.invitationCode || '');
 
-    if (googleReelConfigure) {
-      setGoogleEnCours(true);
-      try {
-        const identite = await demanderIdTokenGoogleGis();
-        await executerIdentiteGoogle(flow, identite, { invitationCode: options?.invitationCode });
-        return;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '';
-        if (msg === 'CONNEXION_GOOGLE_ANNULEE') {
-          return;
-        }
-        if (msg !== 'FENETRE_GOOGLE_BLOQUEE') {
-          const texteErr = msg || tr.modaleGoogle.errOuvrir;
-          if (flow === 'login') setErreurConnexion(texteErr);
-          if (flow === 'register') setErreurInscription(texteErr);
-          if (flow === 'invite') setErreurInvitation(texteErr);
-          return;
-        }
-      } finally {
-        setGoogleEnCours(false);
-      }
-    }
-
-    if (options?.defaultEmail) setGoogleEmail(options.defaultEmail);
-    if (options?.defaultName) setGoogleNom(options.defaultName);
-    setModaleGoogleOuverte(true);
-  };
-
-  const validerConnexionGoogle = async (e?: React.FormEvent, preset?: { email: string; name: string }) => {
-    if (e) e.preventDefault();
-    setErreurGoogle(null);
-    const email = (preset ? preset.email : googleEmail).trim().toLowerCase();
-    const name = (preset ? preset.name : googleNom).trim() || email.split('@')[0];
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      setErreurGoogle(tr.modaleGoogle.errEmailInvalide);
+    if (!estGoogleOAuthReelConfigure()) {
+      const texteErr = tr.modaleGoogle.errOuvrir;
+      if (flow === 'login') setErreurConnexion(texteErr);
+      if (flow === 'register') setErreurInscription(texteErr);
+      if (flow === 'invite') setErreurInvitation(texteErr);
       return;
     }
-    await executerIdentiteGoogle(googleFlowActif, {
-      email,
-      name,
-      mode: 'preview',
-    });
+
+    setGoogleEnCours(true);
+    try {
+      const identite = await demanderIdTokenGoogleGis();
+      await executerIdentiteGoogle(flow, identite, { invitationCode: options?.invitationCode });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'CONNEXION_GOOGLE_ANNULEE') {
+        return;
+      }
+      if (msg === 'FENETRE_GOOGLE_BLOQUEE') {
+        // One Tap masqué par le navigateur : affiche le bouton officiel Google Sign-In
+        setModaleGoogleOuverte(true);
+        return;
+      }
+      const texteErr = msg || tr.modaleGoogle.errOuvrir;
+      if (flow === 'login') setErreurConnexion(texteErr);
+      if (flow === 'register') setErreurInscription(texteErr);
+      if (flow === 'invite') setErreurInvitation(texteErr);
+    } finally {
+      setGoogleEnCours(false);
+    }
   };
+
+  useEffect(() => {
+    if (!modaleGoogleOuverte) return;
+    let annule = false;
+    const timer = window.setTimeout(() => {
+      const conteneur = conteneurBoutonGoogleRef.current;
+      if (!conteneur || annule) return;
+      void afficherBoutonGoogleGis(
+        conteneur,
+        (identite) => {
+          if (annule) return;
+          void executerIdentiteGoogle(googleFlowActif, identite, {
+            invitationCode: googleCodeInvitation || undefined,
+          });
+        },
+        (msgErr) => {
+          if (!annule) setErreurGoogle(msgErr || tr.modaleGoogle.errOuvrir);
+        },
+        langue
+      ).catch((err) => {
+        if (!annule) {
+          setErreurGoogle(err instanceof Error ? err.message : tr.modaleGoogle.errOuvrir);
+        }
+      });
+    }, 30);
+    return () => {
+      annule = true;
+      window.clearTimeout(timer);
+    };
+  }, [modaleGoogleOuverte, googleFlowActif, googleCodeInvitation, langue]);
 
   const allerVersAcces = (onglet?: 'connexion' | 'inscription' | 'invitation') => {
     if (onglet) setOngletAcces(onglet);
@@ -3092,12 +3004,12 @@ export function PageAccueilPublique({
         </div>
       </footer>
 
-      {/* Modale de sélection de compte Google (aperçu local quand VITE_GOOGLE_CLIENT_ID n'est pas défini) */}
+      {/* Fenêtre de secours avec bouton officiel Google Sign-In lorsque One Tap est masqué */}
       <Modale
         open={modaleGoogleOuverte}
         onClose={() => setModaleGoogleOuverte(false)}
         title={t('accueil.modaleGoogle.titrePrefix', undefined, { nom: plateforme.platformName })}
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-md"
       >
         <div className="space-y-4 text-xs">
           <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
@@ -3116,100 +3028,27 @@ export function PageAccueilPublique({
             </div>
           </div>
 
-          {comptesGoogleSuggeres.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                {tr.modaleGoogle.comptesDisponibles}
-              </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-48 overflow-y-auto">
-                {comptesGoogleSuggeres.map((item) => (
-                  <button
-                    key={item.email}
-                    type="button"
-                    onClick={() => void validerConnexionGoogle(undefined, { email: item.email, name: item.name })}
-                    className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-left bg-white dark:bg-slate-950/60 hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <AvatarUtilisateur name={item.name} avatarDataUrl={item.avatarDataUrl} size="sm" />
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {item.email} · {item.subtitle}
-                        </div>
-                      </div>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-slate-400 shrink-0" />
-                  </button>
-                ))}
-              </div>
+          <div className="py-3 flex justify-center">
+            <div ref={conteneurBoutonGoogleRef} className="min-h-[44px] flex items-center justify-center w-full" />
+          </div>
+
+          {googleCodeInvitation && (
+            <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 text-center">
+              {tr.modaleGoogle.codeInvApplique} {googleCodeInvitation}
             </div>
           )}
 
-          <form onSubmit={(e) => void validerConnexionGoogle(e)} className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
-            <div className="font-semibold text-slate-800 dark:text-slate-200">
-              {tr.modaleGoogle.utiliserAutre}
+          {erreurGoogle && (
+            <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+              {erreurGoogle}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="google-email" className="block font-semibold mb-1">
-                  {tr.modaleGoogle.labelAdresse}
-                </label>
-                <input
-                  id="google-email"
-                  type="email"
-                  required
-                  value={googleEmail}
-                  onChange={(e) => setGoogleEmail(e.target.value)}
-                  placeholder={tr.modaleGoogle.placeholderEmail}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-              <div>
-                <label htmlFor="google-nom" className="block font-semibold mb-1">
-                  {tr.modaleGoogle.labelNom}
-                </label>
-                <input
-                  id="google-nom"
-                  type="text"
-                  required
-                  value={googleNom}
-                  onChange={(e) => setGoogleNom(e.target.value)}
-                  placeholder={tr.modaleGoogle.placeholderNom}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                />
-              </div>
-            </div>
+          )}
 
-            {statutGoogleSaisi && (
-              <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-[11px] text-slate-600 dark:text-slate-300">
-                {statutGoogleSaisi.label}
-              </div>
-            )}
-
-            {googleCodeInvitation && (
-              <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
-                {tr.modaleGoogle.codeInvApplique} {googleCodeInvitation}
-              </div>
-            )}
-
-            {erreurGoogle && (
-              <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-                {erreurGoogle}
-              </div>
-            )}
-
-            <div className="pt-2 flex flex-wrap items-center justify-end gap-2">
-              <BoutonSecondaire onClick={() => setModaleGoogleOuverte(false)}>
-                {dict.actions.annuler}
-              </BoutonSecondaire>
-              <BoutonPrincipal type="submit">
-                <IconeGoogle className="w-4 h-4" />
-                {tr.modaleGoogle.continuerAvecCompte}
-              </BoutonPrincipal>
-            </div>
-          </form>
+          <div className="pt-2 flex justify-end">
+            <BoutonSecondaire onClick={() => setModaleGoogleOuverte(false)}>
+              {dict.actions.annuler}
+            </BoutonSecondaire>
+          </div>
         </div>
       </Modale>
 

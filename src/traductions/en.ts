@@ -358,9 +358,9 @@ export const EN: DictionnaireTraduction = {
       titrePrefix: 'Continue with Google — {{nom}}',
       preremplir: 'Pre-fill your identity with Google',
       accepterInv: 'Accept invitation with Google',
-      choisirCompte: 'Choose a Google account',
+      choisirCompte: 'Sign in with Google',
       modeApercu:
-        'Local preview mode active (set VITE_GOOGLE_CLIENT_ID to enable the official Google OAuth prompt).',
+        'Click the official Google button below to authenticate securely.',
       comptesDisponibles: 'Saved accounts available in one click',
       utiliserAutre: 'Use another Google account',
       labelAdresse: 'Google email *',

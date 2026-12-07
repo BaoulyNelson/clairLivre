@@ -358,9 +358,9 @@ export const FR = {
       titrePrefix: 'Continuer avec Google — {{nom}}',
       preremplir: 'Pré-remplir votre identité avec Google',
       accepterInv: "Accepter l'invitation avec Google",
-      choisirCompte: 'Choisir un compte Google',
+      choisirCompte: 'Connexion avec Google',
       modeApercu:
-        'Mode aperçu local actif (renseignez VITE_GOOGLE_CLIENT_ID pour activer la fenêtre OAuth Google officielle).',
+        'Cliquez sur le bouton officiel Google ci-dessous pour vous authentifier en toute sécurité.',
       comptesDisponibles: 'Comptes enregistrés disponibles en un clic',
       utiliserAutre: 'Utiliser un autre compte Google',
       labelAdresse: 'Adresse Google *',

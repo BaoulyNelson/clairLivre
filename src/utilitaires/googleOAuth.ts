@@ -1,8 +1,7 @@
 // ============================================================================
 // UTILITAIRE GOOGLE IDENTITY SERVICES (GIS) — CLAIRLIVRE
-// Charge dynamiquement https://accounts.google.com/gsi/client lorsqu'un
-// VITE_GOOGLE_CLIENT_ID est configuré ; bascule proprement sur la sélection
-// d'aperçu locale lorsque VITE_GOOGLE_CLIENT_ID est absent.
+// Charge dynamiquement https://accounts.google.com/gsi/client et récupère un
+// jeton ID Google officiel vérifié côté serveur.
 // ============================================================================
 
 export interface IdentiteGoogleClient {
@@ -10,7 +9,7 @@ export interface IdentiteGoogleClient {
   email: string;
   name: string;
   sub?: string;
-  mode: 'google_gis' | 'preview';
+  mode: 'google_gis';
 }
 
 interface GoogleCredentialResponse {
@@ -47,12 +46,22 @@ declare global {
   }
 }
 
+let googleClientIdRuntime = '';
+
+/** Stocke le Client ID OAuth public transmis par l'API (/api/v1/noyau/espace/). */
+export function definirGoogleClientIdRuntime(clientId?: string | null): void {
+  const propre = (clientId || '').trim();
+  if (propre) {
+    googleClientIdRuntime = propre;
+  }
+}
+
 export function obtenirGoogleClientId(): string {
   const env =
     typeof import.meta !== 'undefined'
       ? (import.meta as unknown as { env?: Record<string, string | undefined> }).env
       : undefined;
-  return (env?.VITE_GOOGLE_CLIENT_ID || '').trim();
+  return (env?.VITE_GOOGLE_CLIENT_ID || '').trim() || googleClientIdRuntime;
 }
 
 export function estGoogleOAuthReelConfigure(): boolean {
@@ -76,9 +85,11 @@ export function chargerScriptGoogleGis(): Promise<void> {
     );
     if (existant) {
       existant.addEventListener('load', () => resolve(), { once: true });
-      existant.addEventListener('error', () => reject(new Error('Échec de chargement Google Identity Services.')), {
-        once: true,
-      });
+      existant.addEventListener(
+        'error',
+        () => reject(new Error('Impossible de charger le service de connexion Google.')),
+        { once: true }
+      );
       return;
     }
     const script = document.createElement('script');
@@ -88,7 +99,7 @@ export function chargerScriptGoogleGis(): Promise<void> {
     script.onload = () => resolve();
     script.onerror = () => {
       promesseChargementGis = null;
-      reject(new Error('Impossible de charger Google Identity Services.'));
+      reject(new Error('Impossible de charger le service de connexion Google.'));
     };
     document.head.appendChild(script);
   });
@@ -124,15 +135,26 @@ export function decoderPayloadJwtGoogle(idToken: string): {
   }
 }
 
+function construireIdentiteDepuisJeton(token: string): IdentiteGoogleClient {
+  const decoded = decoderPayloadJwtGoogle(token);
+  return {
+    idToken: token,
+    email: decoded.email,
+    name: decoded.name || decoded.email.split('@')[0],
+    sub: decoded.sub,
+    mode: 'google_gis',
+  };
+}
+
 export async function demanderIdTokenGoogleGis(): Promise<IdentiteGoogleClient> {
   const clientId = obtenirGoogleClientId();
   if (!clientId) {
-    throw new Error('VITE_GOOGLE_CLIENT_ID non configuré.');
+    throw new Error('Connexion Google momentanément indisponible.');
   }
   await chargerScriptGoogleGis();
   const gis = window.google?.accounts?.id;
   if (!gis) {
-    throw new Error('Google Identity Services indisponible.');
+    throw new Error('Connexion Google momentanément indisponible.');
   }
 
   return new Promise<IdentiteGoogleClient>((resolve, reject) => {
@@ -150,14 +172,7 @@ export async function demanderIdTokenGoogleGis(): Promise<IdentiteGoogleClient> 
           return;
         }
         regle = true;
-        const decoded = decoderPayloadJwtGoogle(token);
-        resolve({
-          idToken: token,
-          email: decoded.email,
-          name: decoded.name || decoded.email.split('@')[0],
-          sub: decoded.sub,
-          mode: 'google_gis',
-        });
+        resolve(construireIdentiteDepuisJeton(token));
       },
     });
 
@@ -171,5 +186,50 @@ export async function demanderIdTokenGoogleGis(): Promise<IdentiteGoogleClient> 
         reject(new Error('CONNEXION_GOOGLE_ANNULEE'));
       }
     });
+  });
+}
+
+/** Affiche le bouton officiel Google Sign-In lorsque One Tap est masqué par le navigateur. */
+export async function afficherBoutonGoogleGis(
+  conteneur: HTMLElement,
+  onIdentite: (identite: IdentiteGoogleClient) => void,
+  onErreur: (message: string) => void,
+  locale?: string
+): Promise<void> {
+  const clientId = obtenirGoogleClientId();
+  if (!clientId) {
+    onErreur('Connexion Google momentanément indisponible.');
+    return;
+  }
+  await chargerScriptGoogleGis();
+  const gis = window.google?.accounts?.id;
+  if (!gis || !gis.renderButton) {
+    onErreur('Connexion Google momentanément indisponible.');
+    return;
+  }
+
+  gis.initialize({
+    client_id: clientId,
+    auto_select: false,
+    cancel_on_tap_outside: true,
+    callback: (res) => {
+      const token = res.credential?.trim();
+      if (!token) {
+        onErreur('Aucun jeton Google reçu.');
+        return;
+      }
+      onIdentite(construireIdentiteDepuisJeton(token));
+    },
+  });
+
+  conteneur.replaceChildren();
+  gis.renderButton(conteneur, {
+    type: 'standard',
+    theme: 'outline',
+    size: 'large',
+    text: 'continue_with',
+    shape: 'rectangular',
+    width: Math.min(340, Math.max(240, conteneur.clientWidth || 320)),
+    ...(locale ? { locale } : {}),
   });
 }

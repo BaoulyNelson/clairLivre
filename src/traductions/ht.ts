@@ -358,9 +358,9 @@ export const HT: DictionnaireTraduction = {
       titrePrefix: 'Kontinye ak Google — {{nom}}',
       preremplir: 'Ranpli idantite ou davans ak Google',
       accepterInv: 'Aksepte envitasyon an ak Google',
-      choisirCompte: 'Chwazi yon kont Google',
+      choisirCompte: 'Konekte ak Google',
       modeApercu:
-        'Mòd apèsi lokal aktif (mete VITE_GOOGLE_CLIENT_ID pou aktive fenèt ofisyèl Google OAuth la).',
+        'Klike sou bouton ofisyèl Google la anba a pou otantifye w an sekirite.',
       comptesDisponibles: 'Kont ki anrejistre disponib an yon klik',
       utiliserAutre: 'Sèvi ak yon lòt kont Google',
       labelAdresse: 'Adrès Google *',
