@@ -1,7 +1,7 @@
 """Catalogue officiel des 7 moyens de paiement ClairLivre et conversion serveur."""
+
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
-
 
 MOYENS_PAIEMENT: list[dict[str, Any]] = [
     {
@@ -14,13 +14,13 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "logoFilename": "moncash.png",
         "logoUrl": "/static/images/moncash.png",
         "accountLabel": "Numéro Moncash",
-        "accountValue": "509 44521822",
+        "accountValue": "+509 44521822",
         "holderName": "Baouly NELSON",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 44521822",
         "email": "",
         "requiresAgentApproval": False,
-        "instructions": "Envoyez le montant exact en HTG sur le numéro Moncash 509 44521822 (Titulaire : Baouly NELSON), puis saisissez la référence de transaction reçue par SMS.",
+        "instructions": "Envoyez le montant exact en HTG sur le numéro Moncash +509 44521822 (Titulaire : Baouly NELSON), puis saisissez la référence de transaction reçue par SMS.",
     },
     {
         "code": "natcash_agent",
@@ -32,13 +32,13 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "logoFilename": "natcash.png",
         "logoUrl": "/static/images/natcash.png",
         "accountLabel": "Numéro Natcash",
-        "accountValue": "509 44521822",
-        "holderName": "Baouly NELSON",
+        "accountValue": "+509 55270304",
+        "holderName": "Clavensky JOSEPH",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 55270304",
         "email": "",
         "requiresAgentApproval": True,
-        "instructions": "Effectuez le transfert Natcash vers le 509 44521822 (Titulaire : Baouly NELSON) et transmettez votre référence pour approbation de l'agent.",
+        "instructions": "Effectuez le transfert Natcash vers le +509 55270304 (Titulaire : Clavensky JOSEPH) et transmettez votre référence pour approbation de l'agent.",
     },
     {
         "code": "sogebank_gds",
@@ -53,7 +53,7 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "accountValue": "210-129-05-97",
         "holderName": "Baouly NELSON",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 44521822",
         "email": "",
         "requiresAgentApproval": False,
         "instructions": "Effectuez un dépôt ou virement en gourdes (HTG) sur le compte Sogebank 210-129-05-97 (Baouly NELSON, Port-au-Prince), puis indiquez le numéro de bordereau ou de référence.",
@@ -71,7 +71,7 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "accountValue": "211-1151-565",
         "holderName": "Baouly NELSON",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 44521822",
         "email": "",
         "requiresAgentApproval": False,
         "instructions": "Effectuez un dépôt ou virement en dollars (USD) sur le compte Sogebank 211-1151-565 (Baouly NELSON, Port-au-Prince), puis saisissez votre référence de virement.",
@@ -89,7 +89,7 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "accountValue": "000-2316-2648-5345",
         "holderName": "Baouly NELSON",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 44521822",
         "email": "",
         "requiresAgentApproval": False,
         "instructions": "Effectuez un dépôt ou virement en dollars (USD) sur le compte Unibank 000-2316-2648-5345 (Baouly NELSON, Port-au-Prince), puis saisissez le numéro de référence.",
@@ -104,13 +104,13 @@ MOYENS_PAIEMENT: list[dict[str, Any]] = [
         "logoFilename": "unibank-gds.png",
         "logoUrl": "/static/images/unibank-gds.png",
         "accountLabel": "Contact confirmation Unibank (HTG)",
-        "accountValue": "509 44521822",
+        "accountValue": "+509 44521822",
         "holderName": "Baouly NELSON",
         "city": "Port-au-Prince",
-        "phone": "509 44521822",
+        "phone": "+509 44521822",
         "email": "",
         "requiresAgentApproval": False,
-        "instructions": "Confirmez les coordonnées du dépôt Unibank HTG auprès de Baouly NELSON au 509 44521822 (Port-au-Prince), puis saisissez votre référence de bordereau.",
+        "instructions": "Confirmez les coordonnées du dépôt Unibank HTG auprès de Baouly NELSON au +509 44521822 (Port-au-Prince), puis saisissez votre référence de bordereau.",
     },
     {
         "code": "zelle_usd",
@@ -164,7 +164,9 @@ def calculer_montant_converti_serveur(
         montant_converti = montant_base * taux_par_usd
     elif base == "HTG" and cible == "USD":
         taux_ref = Decimal("133.00")
-        taux_effectif = (Decimal("1.00") / taux_ref).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
+        taux_effectif = (Decimal("1.00") / taux_ref).quantize(
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
+        )
         montant_converti = montant_base / taux_ref
     elif cible == "HTG":
         taux_effectif = taux_par_usd
@@ -174,12 +176,16 @@ def calculer_montant_converti_serveur(
         montant_converti = montant_base
 
     converted_cents = int(
-        (montant_converti * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+        (montant_converti * Decimal("100")).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
     )
     return {
         "method": moyen,
         "paymentMethod": moyen["code"],
-        "exchangeRateApplied": taux_par_usd if (base == "USD" or cible == "HTG") else taux_effectif,
+        "exchangeRateApplied": (
+            taux_par_usd if (base == "USD" or cible == "HTG") else taux_effectif
+        ),
         "convertedAmountCents": max(0, converted_cents),
         "convertedCurrency": cible,
     }

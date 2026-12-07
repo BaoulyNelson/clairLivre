@@ -130,7 +130,7 @@ export function ModaleDonPlateforme({
               </div>
               <p className="text-emerald-800 dark:text-emerald-200">
                 Votre récapitulatif de don <strong>{recuConfirme.transactionReference}</strong> est prêt.
-                Téléchargez votre reçu ci-dessous pour conserver une trace complète.
+                Téléchargez le reçu PDF ci-dessous pour conserver une trace complète.
               </p>
             </div>
           </div>
@@ -201,7 +201,7 @@ export function ModaleDonPlateforme({
             <div className="flex flex-wrap items-center gap-2">
               <BoutonSecondaire onClick={fermerEtReinitialiser}>Fermer</BoutonSecondaire>
               <BoutonPrincipal onClick={() => telechargerRecuPaiement(recuConfirme)}>
-                <Download className="w-3.5 h-3.5" /> Télécharger le reçu
+                <Download className="w-3.5 h-3.5" /> Télécharger le reçu PDF
               </BoutonPrincipal>
             </div>
           </div>

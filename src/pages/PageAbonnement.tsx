@@ -782,7 +782,7 @@ export function PageAbonnement() {
                             maxLength={500}
                             value={proofNote}
                             onChange={(e) => setProofNote(e.target.value)}
-                            placeholder="Ex. Envoyé depuis 509 3XXX-XXXX"
+                            placeholder="Ex. Envoyé depuis +509 3XXX-XXXX"
                             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                           />
                         </div>

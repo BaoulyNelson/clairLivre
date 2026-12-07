@@ -301,10 +301,7 @@ export function RepertoireCoordonneesComplet({
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {REPERTOIRE_COORDONNEES_RAPIDES.map((item) => {
           const moyen = trouverMoyenPaiement(item.methodCode)!;
-          const natcash = trouverMoyenPaiement('natcash_agent')!;
-          const actif =
-            selectedCode === item.methodCode ||
-            (item.id === 'mobile_money' && selectedCode === 'natcash_agent');
+          const actif = selectedCode === item.methodCode;
           return (
             <div
               key={item.id}
@@ -318,12 +315,7 @@ export function RepertoireCoordonneesComplet({
               }`}
             >
               <div className="flex items-start gap-2.5 min-w-0">
-                <div className="flex items-center -space-x-1.5 shrink-0">
-                  <LogoMoyenPaiement moyen={moyen} taille="xs" />
-                  {item.id === 'mobile_money' && (
-                    <LogoMoyenPaiement moyen={natcash} taille="xs" />
-                  )}
-                </div>
+                <LogoMoyenPaiement moyen={moyen} taille="xs" />
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100">
                     {item.titre}
@@ -481,7 +473,7 @@ export function ApercuRecuPaiementModal({
             <Printer className="w-3.5 h-3.5" /> Imprimer
           </BoutonSecondaire>
           <BoutonPrincipal onClick={() => telechargerRecuPaiement(donnees)}>
-            <Download className="w-3.5 h-3.5" /> Télécharger le reçu
+            <Download className="w-3.5 h-3.5" /> Télécharger le reçu PDF
           </BoutonPrincipal>
         </div>
       </div>
