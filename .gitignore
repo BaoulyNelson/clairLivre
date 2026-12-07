@@ -73,7 +73,6 @@ pnpm-debug.log*
 .env
 .env.*
 !.env.example
-!backend_django/.env.example
 client_secret_*.json
 *.pem
 *.key

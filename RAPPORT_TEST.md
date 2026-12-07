@@ -292,7 +292,7 @@ Script de nettoyage des données TEST :
 ### Sécurité production
 
 - `DEBUG=False`; hôtes explicites dans `ALLOWED_HOSTS`.
-- Secret Django unique hors `.env.example`, rotation des clés JWT/API.
+- Secret Django unique conservé hors du dépôt, rotation des clés JWT/API.
 - Cookies `Secure=True`, `HttpOnly=True`, `SameSite=Lax/Strict`; CSRF activé pour les cookies.
 - CORS limité aux origines front réelles; aucune origine `*`.
 - HSTS après vérification HTTPS.

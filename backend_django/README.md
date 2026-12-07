@@ -27,7 +27,6 @@ Cette API REST stateless (`/api/v1/`) est conçue pour alimenter simultanément 
 backend_django/
 ├── manage.py                     # CLI d'administration Django
 ├── requirements.txt              # Dépendances Python (Django, DRF, PyMySQL, JWT, etc.)
-├── .env.example                  # Modèle de variables d'environnement (MySQL, JWT, CORS)
 ├── README.md                     # Documentation du backend
 ├── static/images/logo.png        # Logo statique de la plateforme
 ├── templates/admin/              # Gabarit d'administration Django
@@ -72,7 +71,6 @@ cd backend_django
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
 ```
 
 ### Windows (PowerShell)
@@ -82,12 +80,11 @@ cd backend_django
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
 ```
 
 ### Configuration du fichier `.env`
 
-Vérifiez et complétez `backend_django/.env` :
+Django charge `backend_django/.env` puis le `.env` à la racine du dépôt. Utilisez le `.env` racine commun au frontend et au backend, puis vérifiez et complétez les réglages nécessaires :
 
 ```env
 DJANGO_DEBUG=true
@@ -108,7 +105,7 @@ CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000,capacitor://loc
 CSRF_TRUSTED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 # OAuth Google (optionnel pour vérification id_token côté serveur)
-GOOGLE_OAUTH_CLIENT_ID=
+GOOGLE_CLIENT_ID=
 ```
 
 ### Génération des migrations, création de l'admin et démarrage
@@ -121,7 +118,7 @@ python manage.py initialiser_plateforme
 python manage.py runserver 0.0.0.0:8000
 ```
 
-La commande `initialiser_plateforme` initialise `PlateformeConfig` et crée (ou réinitialise si `DJANGO_BOOTSTRAP_SUPERUSER_RESET_PASSWORD=true`) le superutilisateur lorsque `DJANGO_BOOTSTRAP_SUPERUSER_EMAIL` et `DJANGO_BOOTSTRAP_SUPERUSER_PASSWORD` sont renseignés dans `.env`.
+La commande `initialiser_plateforme` initialise `PlateformeConfig` et crée (ou réinitialise si `DJANGO_BOOTSTRAP_SUPERUSER_RESET_PASSWORD=true`) le superutilisateur lorsque `DJANGO_BOOTSTRAP_SUPERUSER_EMAIL` et `DJANGO_BOOTSTRAP_SUPERUSER_PASSWORD` sont renseignés dans le `.env` racine.
 
 Le serveur API est accessible sur `http://127.0.0.1:8000` (santé : `GET /api/v1/sante/`).
 
@@ -137,7 +134,7 @@ gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4
 
 ## 5. Connexion avec le frontend ClairLivre
 
-À la racine du projet frontend, copiez `.env.example` vers `.env` et reliez l'application React à ce backend Django :
+À la racine du dépôt, utilisez le même fichier `.env` pour relier l'application React à ce backend Django :
 
 - **Via le proxy intégré (recommandé en dev)** :
   ```env

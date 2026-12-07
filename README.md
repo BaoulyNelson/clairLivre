@@ -22,13 +22,11 @@ Toutes les données applicatives transitent exclusivement par l'API REST `/api/v
 ├── public/                       # Icônes PWA/favicon, og-cover.png, site.webmanifest, robots.txt, sitemap.xml
 ├── server.ts                     # Serveur Express (dev Vite + proxy Django optionnel + build prod)
 ├── package.json                  # Scripts & dépendances Node/React
-├── .env.example                  # Modèle de configuration frontend / proxy Node
 ├── README.md                     # Documentation générale du dépôt
 ├── src/                          # Application React (pages, composants, état Zustand, moteur comptable, traductions)
 └── backend_django/               # Backend Django 5 / DRF / MySQL isolé
     ├── manage.py
     ├── requirements.txt
-    ├── .env.example              # Modèle complet des variables Django (MySQL, JWT, CORS, SMS, SMTP, Gemini)
     ├── README.md                 # Documentation détaillée du backend
     ├── static/images/logo.png    # Logo statique de la plateforme
     ├── templates/admin/          # Gabarit d'administration Django
@@ -49,7 +47,7 @@ Toutes les données applicatives transitent exclusivement par l'API REST `/api/v
 
 ### Étape A — Base de données MySQL (`ClairLivre`)
 
-Créez la base MySQL en UTF-8 complet (ou utilisez temporairement SQLite via `DB_ENGINE=django.db.backends.sqlite3` et `DB_NAME=db.sqlite3` dans `backend_django/.env`) :
+Créez la base MySQL en UTF-8 complet (ou utilisez temporairement SQLite via `DB_ENGINE=django.db.backends.sqlite3` et `DB_NAME=db.sqlite3` dans le `.env` à la racine) :
 
 ```sql
 CREATE DATABASE IF NOT EXISTS ClairLivre
@@ -65,7 +63,6 @@ cd backend_django
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
 ```
 
 #### Windows (PowerShell)
@@ -74,10 +71,9 @@ cd backend_django
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
 ```
 
-Renseignez `backend_django/.env` (au minimum `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, ainsi que `CORS_ALLOWED_ORIGINS` et `CSRF_TRUSTED_ORIGINS`).
+Django lit `backend_django/.env`, puis le `.env` à la racine. Utilisez le `.env` racine commun au frontend et au backend; renseignez au minimum `DJANGO_SECRET_KEY`, `JWT_SIGNING_KEY`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`, ainsi que `CORS_ALLOWED_ORIGINS` et `CSRF_TRUSTED_ORIGINS`.
 
 Générez puis appliquez les migrations, initialisez la plateforme et lancez l'API :
 
@@ -98,10 +94,9 @@ Dans un second terminal à la racine du projet :
 
 ```bash
 npm install
-cp .env.example .env
 ```
 
-Reliez le frontend au backend Django dans `.env` (racine) selon l'un des deux modes :
+Reliez le frontend au backend Django dans le même `.env` racine selon l'un des deux modes :
 
 - **Via le proxy Express intégré (recommandé en local)** :
   ```env
@@ -122,9 +117,9 @@ Application disponible sur `http://localhost:3000`.
 
 ---
 
-## 4. Variables d'environnement principales (`backend_django/.env`)
+## 4. Variables d'environnement principales (`.env` à la racine)
 
-Voir `backend_django/.env.example` pour la liste complète :
+Les variables à définir dépendent des fonctionnalités activées :
 
 | Groupe | Variables clés |
 | :--- | :--- |
@@ -140,7 +135,7 @@ Voir `backend_django/.env.example` pour la liste complète :
 | **E-mails SMTP** | `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` |
 | **Abonnements** | `CLAIRLIVRE_PRO_MONTHLY_PRICE_CENTS`, `CLAIRLIVRE_PRO_ANNUAL_PRICE_CENTS`, `PAYMENT_GATEWAY`, `PAYMENT_WEBHOOK_SECRET`, `PAYMENT_CHECKOUT_BASE_URL` |
 
-*Le backend fonctionne en mode synchrone : **Redis et Celery ne sont pas requis** (des clés commentées sont présentes en option dans `backend_django/.env.example`).*
+*Le backend fonctionne en mode synchrone : **Redis et Celery ne sont pas requis**.*
 
 ---
 
