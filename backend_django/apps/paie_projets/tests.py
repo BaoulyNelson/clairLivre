@@ -108,6 +108,23 @@ class PaieProjetsIntegriteAPITests(APITestCase):
         self.client.force_authenticate(user=user or self.comptable)
         self.client.credentials(HTTP_X_COMPANY_ID=str(self.ent_a.id))
 
+    def test_import_masse_employes_utilise_entreprise_active(self):
+        self._auth()
+
+        response = self.client.post(
+            "/api/v1/paie-projets/import-masse/",
+            {
+                "type": "employes",
+                "rows": [{"firstName": "Marie", "lastName": "Jean", "baseSalary": "30000"}],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["createdCount"], 1)
+        employe = Employe.objects.get(code="EMP-002")
+        self.assertEqual(employe.entreprise, self.ent_a)
+
     def test_refus_relations_inter_entreprises_http_400_sans_creation(self):
         self._auth()
 

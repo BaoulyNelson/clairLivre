@@ -280,18 +280,18 @@ from rest_framework.views import APIView
 from apps.achats.models import Fournisseur, NoteFraisEmploye
 from apps.comptabilite.models import CompteComptable
 from apps.noyau.models import TauxTaxe
-from apps.noyau.permissions import PermissionEntrepriseActive, ROLES_COMPTABILITE
+from apps.noyau.permissions import EstMembreEntreprise, ROLES_COMPTABILITE
 
 
 class ImportMassePaieView(APIView):
     """Import massif transactionnel d'employés, prestataires ou notes de frais."""
 
-    permission_classes = [PermissionEntrepriseActive]
+    permission_classes = [EstMembreEntreprise]
 
     @transaction.atomic
     def post(self, request):
-        entreprise = request.entreprise
         membre = request.membre_entreprise
+        entreprise = membre.entreprise
         if membre.role not in (ROLES_PAIE_RH | ROLES_COMPTABILITE):
             return Response(
                 {"detail": "Rôle insuffisant pour effectuer un import massif."},
