@@ -714,13 +714,15 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setModaleDonOuverte(true)}
-            title="Soutenir / Faire un don"
+            title={dict.paiementsEtDons.soutenirFaireUnDon}
             className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 transition-colors cursor-pointer ${
               sidebarCollapsed ? 'justify-center' : ''
             }`}
           >
             <Heart className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span className="whitespace-nowrap">Faire un don</span>}
+            {!sidebarCollapsed && (
+              <span className="whitespace-nowrap">{dict.paiementsEtDons.faireUnDon}</span>
+            )}
           </button>
           <button
             type="button"

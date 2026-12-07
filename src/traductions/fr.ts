@@ -10,6 +10,7 @@ import { parametresEtAdminTraductions } from './modules/parametresEtAdmin';
 import { outilsEtAideTraductions } from './modules/outilsEtAide';
 import { modalesTransactionsTraductions } from './modules/modalesTransactions';
 import { systemeEtExportsTraductions } from './modules/systemeEtExports';
+import { paiementsEtDonsTraductions } from './modules/paiementsEtDons';
 
 export const FR = {
   app: {
@@ -189,6 +190,9 @@ export const FR = {
       boutonConnexion: 'Se connecter',
       connexionEnCours: 'Connexion…',
       errConnexion: 'Connexion impossible.',
+      errCompteGoogleUniquement:
+        "Ce compte a été créé avec Google et n'a pas encore de mot de passe. Connectez-vous avec Google ci-dessous (vous pourrez ensuite définir un mot de passe dans « Mon profil »).",
+      boutonContinuerAvecGoogle: 'Continuer avec Google',
       errTelOuMdp: 'Numéro de téléphone ou mot de passe incorrect.',
       errCodeInvalide: 'Code de vérification invalide.',
       errRenvoiOtp: 'Impossible de renvoyer le code SMS.',
@@ -587,6 +591,7 @@ export const FR = {
   ...outilsEtAideTraductions.fr,
   ...modalesTransactionsTraductions.fr,
   ...systemeEtExportsTraductions.fr,
+  ...paiementsEtDonsTraductions.fr,
 };
 
 export type DictionnaireTraduction = typeof FR;

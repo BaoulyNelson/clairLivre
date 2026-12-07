@@ -6,8 +6,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   Check,
+  Copy,
   CreditCard,
   ExternalLink,
+  KeyRound,
   LayoutDashboard,
   Lock,
   Palette,
@@ -15,15 +17,18 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   UserCheck,
   UserX,
   Users,
 } from 'lucide-react';
+import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
 import {
   BadgeStatut,
   BoutonPrincipal,
@@ -49,8 +54,13 @@ import type {
   PlanAbonnement,
   UtilisateurResumePlateforme,
 } from '../types/comptabilite';
+import { IndicateurRobustesseMotDePasse } from '../composants/interface/IndicateurRobustesseMotDePasse';
 import { estimerTailleDataUrlKo, preparerLogoDataUrl } from '../utilitaires/imageProfil';
 import { depuisCentimes, formaterDateLongue, versCentimes } from '../utilitaires/monnaie';
+import {
+  evaluerRobustesseMotDePasse,
+  genererMotDePasseSecurise,
+} from '../utilitaires/validationMotDePasse';
 
 function formaterDateCourte(iso?: string | null): string {
   if (!iso) return '—';
@@ -238,6 +248,7 @@ export function PageAdminPlateforme() {
     chargerApercuPlateformeAdmin,
     majAbonnementEntreprisePlateforme,
     majUtilisateurPlateforme,
+    reinitialiserMotDePasseUtilisateurPlateforme,
     mettreAJourTarifPlanAction,
     mettreAJourConfigPlateforme,
     reinitialiserConfigPlateforme,
@@ -248,6 +259,7 @@ export function PageAdminPlateforme() {
 
   const { langue, dict, t } = utiliserTraduction();
   const ap = dict.adminPlateformePage;
+  const up = dict.utilisateursPage;
   const cm = dict.couleursMarque;
   const sc = dict.secteursCourt as Record<string, string>;
   const couleursMarque = [
@@ -290,6 +302,22 @@ export function PageAdminPlateforme() {
   const [allowPublicSignup, setAllowPublicSignup] = useState(plateforme.allowPublicSignup);
   const [traitementLogo, setTraitementLogo] = useState(false);
   const [userMutationId, setUserMutationId] = useState<string | null>(null);
+
+  // Modale réinitialisation mot de passe utilisateur global
+  const [utilisateurModaleMdp, setUtilisateurModaleMdp] = useState<UtilisateurResumePlateforme | null>(null);
+  const [modeReinitMdp, setModeReinitMdp] = useState<'temp_password' | 'send_reset'>('temp_password');
+  const [mdpTempUser, setMdpTempUser] = useState('');
+  const [exigerChangementUser, setExigerChangementUser] = useState(true);
+  const [revoquerSessionsUser, setRevoquerSessionsUser] = useState(true);
+  const [canalReinitUser, setCanalReinitUser] = useState<'auto' | 'email' | 'sms'>('auto');
+  const [reinitMdpEnCours, setReinitMdpEnCours] = useState(false);
+  const [erreurReinitUser, setErreurReinitUser] = useState<string | null>(null);
+  const [confirmationMdpTempUser, setConfirmationMdpTempUser] = useState<{
+    name: string;
+    email: string;
+    password: string;
+  } | null>(null);
+  const [mdpCopie, setMdpCopie] = useState(false);
 
   useEffect(() => {
     if (isSuperuser && !platformAdminOverview && !platformAdminLoading) {
@@ -415,6 +443,26 @@ export function PageAdminPlateforme() {
       [champ]: champ === 'isActive' ? !u.isActive : !u.isStaff,
     });
     setUserMutationId(null);
+  };
+
+  const ouvrirModaleMdpUtilisateur = (u: UtilisateurResumePlateforme) => {
+    setUtilisateurModaleMdp(u);
+    setModeReinitMdp('temp_password');
+    setMdpTempUser('');
+    setExigerChangementUser(true);
+    setRevoquerSessionsUser(true);
+    setCanalReinitUser('auto');
+    setErreurReinitUser(null);
+    setConfirmationMdpTempUser(null);
+    setMdpCopie(false);
+  };
+
+  const fermerModaleMdpUtilisateur = () => {
+    setUtilisateurModaleMdp(null);
+    setMdpTempUser('');
+    setErreurReinitUser(null);
+    setConfirmationMdpTempUser(null);
+    setMdpCopie(false);
   };
 
   const televerserLogo = async (fichier: File) => {
@@ -792,10 +840,26 @@ export function PageAdminPlateforme() {
                                   : ap.privStandard}
                             </td>
                             <td className="py-3 px-3">
-                              <BadgeStatut status={u.isActive ? 'actif' : 'annule'} />
+                              <div className="flex flex-col items-start gap-1">
+                                <BadgeStatut status={u.isActive ? 'actif' : 'annule'} />
+                                {u.mustChangePassword && (
+                                  <span className="text-[10px] font-medium text-amber-700 dark:text-amber-400">
+                                    {ap.mdpTempRequisBadge}
+                                  </span>
+                                )}
+                              </div>
                             </td>
                             <td className="py-3 pl-3 text-right">
-                              <div className="inline-flex items-center gap-1.5">
+                              <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                                <span title={estSoi ? ap.reinitialiserMdpSoiTooltip : undefined}>
+                                  <BoutonSecondaire
+                                    disabled={estSoi || busy}
+                                    onClick={() => ouvrirModaleMdpUtilisateur(u)}
+                                  >
+                                    <KeyRound className="w-3.5 h-3.5" />
+                                    {ap.reinitialiserMdpBtn}
+                                  </BoutonSecondaire>
+                                </span>
                                 <BoutonSecondaire
                                   disabled={estSoi || busy}
                                   onClick={() => void basculerEtatUtilisateur(u, 'isActive')}
@@ -1233,6 +1297,294 @@ export function PageAdminPlateforme() {
               </BoutonPrincipal>
             </div>
           </form>
+        )}
+      </Modale>
+
+      {/* Modale de réinitialisation du mot de passe d'un utilisateur global */}
+      <Modale
+        open={Boolean(utilisateurModaleMdp)}
+        onClose={fermerModaleMdpUtilisateur}
+        title={
+          utilisateurModaleMdp
+            ? t(up.modaleMdpTitreNom, { nom: utilisateurModaleMdp.fullName })
+            : up.modaleMdpTitre
+        }
+        subtitle={
+          utilisateurModaleMdp
+            ? `${utilisateurModaleMdp.email} · ${utilisateurModaleMdp.rolesSummary}`
+            : undefined
+        }
+        maxWidthClass="max-w-lg"
+      >
+        {utilisateurModaleMdp && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/70">
+              <button
+                type="button"
+                onClick={() => {
+                  setModeReinitMdp('temp_password');
+                  setErreurReinitUser(null);
+                  setConfirmationMdpTempUser(null);
+                }}
+                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${
+                  modeReinitMdp === 'temp_password'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {up.ongletMdpTemp}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setModeReinitMdp('send_reset');
+                  setErreurReinitUser(null);
+                  setConfirmationMdpTempUser(null);
+                }}
+                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${
+                  modeReinitMdp === 'send_reset'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {up.ongletEnvoyerOtp}
+              </button>
+            </div>
+
+            {modeReinitMdp === 'temp_password' ? (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setErreurReinitUser(null);
+                  const evalMdp = evaluerRobustesseMotDePasse(mdpTempUser, {
+                    email: utilisateurModaleMdp.email,
+                    fullName: utilisateurModaleMdp.fullName,
+                    username: utilisateurModaleMdp.username,
+                  });
+                  if (!evalMdp.valide) {
+                    setErreurReinitUser(evalMdp.erreurs[0] || up.errMdpTempCriteres);
+                    return;
+                  }
+                  setReinitMdpEnCours(true);
+                  try {
+                    const mdpSoumis = mdpTempUser;
+                    const res = await reinitialiserMotDePasseUtilisateurPlateforme(
+                      utilisateurModaleMdp.id,
+                      {
+                        mode: 'temp_password',
+                        temporaryPassword: mdpSoumis,
+                        mustChangePassword: exigerChangementUser,
+                        revokeSessions: revoquerSessionsUser,
+                      }
+                    );
+                    if (!res.ok) {
+                      setErreurReinitUser(res.error || up.errReinitMdp);
+                      return;
+                    }
+                    setConfirmationMdpTempUser({
+                      name: utilisateurModaleMdp.fullName,
+                      email: utilisateurModaleMdp.email,
+                      password: mdpSoumis,
+                    });
+                    setMdpTempUser('');
+                  } finally {
+                    setReinitMdpEnCours(false);
+                  }
+                }}
+                className="space-y-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="plateforme-user-mdp-temp" className="font-semibold">
+                      {up.nouveauMdpTempLabel}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setMdpTempUser(genererMotDePasseSecurise())}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      <Sparkles className="w-3 h-3" /> {up.genererBtn}
+                    </button>
+                  </div>
+                  <ChampMotDePasse
+                    id="plateforme-user-mdp-temp"
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={mdpTempUser}
+                    onChange={(e) => setMdpTempUser(e.target.value)}
+                    placeholder={up.saisirOuGenererMdp}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+
+                <IndicateurRobustesseMotDePasse
+                  password={mdpTempUser}
+                  email={utilisateurModaleMdp.email}
+                  fullName={utilisateurModaleMdp.fullName}
+                  username={utilisateurModaleMdp.username}
+                />
+
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={exigerChangementUser}
+                      onChange={(e) => setExigerChangementUser(e.target.checked)}
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>{up.exigerChangementConnexion}</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={revoquerSessionsUser}
+                      onChange={(e) => setRevoquerSessionsUser(e.target.checked)}
+                      className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>{up.revoquerSessionsActives}</span>
+                  </label>
+                </div>
+
+                {erreurReinitUser && (
+                  <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300">
+                    {erreurReinitUser}
+                  </div>
+                )}
+
+                {confirmationMdpTempUser && (
+                  <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-2">
+                    <div className="font-semibold text-emerald-900 dark:text-emerald-100">
+                      {t(up.mdpTempEnregistrePour, { nom: confirmationMdpTempUser.name })}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      {up.communiquezMdpSecurise}
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-bold text-slate-900 dark:text-slate-100 break-all">
+                        {confirmationMdpTempUser.password}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(confirmationMdpTempUser.password);
+                          setMdpCopie(true);
+                          setTimeout(() => setMdpCopie(false), 2000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-slate-900 text-[11px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        {mdpCopie ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {mdpCopie ? up.copie : up.copier}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <BoutonSecondaire type="button" onClick={fermerModaleMdpUtilisateur}>
+                    {up.fermer}
+                  </BoutonSecondaire>
+                  <BoutonPrincipal type="submit" disabled={reinitMdpEnCours}>
+                    <KeyRound className="w-3.5 h-3.5" />
+                    {reinitMdpEnCours ? up.application : up.appliquerMdp}
+                  </BoutonPrincipal>
+                </div>
+              </form>
+            ) : (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setErreurReinitUser(null);
+                  setReinitMdpEnCours(true);
+                  try {
+                    const res = await reinitialiserMotDePasseUtilisateurPlateforme(
+                      utilisateurModaleMdp.id,
+                      {
+                        mode: 'send_reset',
+                        channel: canalReinitUser,
+                      }
+                    );
+                    if (!res.ok) {
+                      setErreurReinitUser(res.error || up.errEnvoiReset);
+                      return;
+                    }
+                    fermerModaleMdpUtilisateur();
+                  } finally {
+                    setReinitMdpEnCours(false);
+                  }
+                }}
+                className="space-y-4"
+              >
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {up.infoOtpReset}
+                </p>
+
+                <div className="space-y-2">
+                  <div className="font-semibold text-slate-800 dark:text-slate-200">{up.canalEnvoi}</div>
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="canal-reinit-plateforme"
+                      value="auto"
+                      checked={canalReinitUser === 'auto'}
+                      onChange={() => setCanalReinitUser('auto')}
+                      className="text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>{up.canalAuto}</span>
+                  </label>
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 cursor-pointer">
+                    <input
+                      type="radio"
+                      name="canal-reinit-plateforme"
+                      value="email"
+                      checked={canalReinitUser === 'email'}
+                      onChange={() => setCanalReinitUser('email')}
+                      className="text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>{t(up.canalEmail, { email: utilisateurModaleMdp.email })}</span>
+                  </label>
+                  <label
+                    className={`flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 ${
+                      utilisateurModaleMdp.phoneVerified ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="canal-reinit-plateforme"
+                      value="sms"
+                      disabled={!utilisateurModaleMdp.phoneVerified}
+                      checked={canalReinitUser === 'sms'}
+                      onChange={() => setCanalReinitUser('sms')}
+                      className="text-emerald-600 focus:ring-emerald-500"
+                    />
+                    <span>
+                      {t(up.canalSms, {
+                        tel: utilisateurModaleMdp.phoneVerified
+                          ? utilisateurModaleMdp.phoneE164 || ''
+                          : up.aucunNumeroVerifie,
+                      })}
+                    </span>
+                  </label>
+                </div>
+
+                {erreurReinitUser && (
+                  <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300">
+                    {erreurReinitUser}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <BoutonSecondaire type="button" onClick={fermerModaleMdpUtilisateur}>
+                    {up.annuler}
+                  </BoutonSecondaire>
+                  <BoutonPrincipal type="submit" disabled={reinitMdpEnCours}>
+                    <Send className="w-3.5 h-3.5" />
+                    {reinitMdpEnCours ? up.envoi : up.envoyerCodeReset}
+                  </BoutonPrincipal>
+                </div>
+              </form>
+            )}
+          </div>
         )}
       </Modale>
     </div>

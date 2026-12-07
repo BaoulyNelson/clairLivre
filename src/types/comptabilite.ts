@@ -1293,6 +1293,8 @@ export interface UtilisateurResumePlateforme {
   isStaff: boolean;
   isSuperuser: boolean;
   authProvider?: string;
+  hasUsablePassword?: boolean;
+  mustChangePassword?: boolean;
   lastLogin: string | null;
   companiesCount: number;
   rolesSummary: string;

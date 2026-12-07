@@ -28,6 +28,7 @@ from .views_plateforme_admin import (
     PlateformeAdminApercuView,
     PlateformeAdminEntrepriseAbonnementView,
     PlateformeAdminMonProfilView,
+    PlateformeAdminUtilisateurReinitialiserMdpView,
     PlateformeAdminUtilisateurView,
 )
 
@@ -59,6 +60,11 @@ urlpatterns = [
         "plateforme-admin/utilisateurs/<uuid:user_id>/",
         PlateformeAdminUtilisateurView.as_view(),
         name="plateforme-admin-utilisateur",
+    ),
+    path(
+        "plateforme-admin/utilisateurs/<uuid:user_id>/reinitialiser-mot-de-passe/",
+        PlateformeAdminUtilisateurReinitialiserMdpView.as_view(),
+        name="plateforme-admin-utilisateur-reinitialiser-mdp",
     ),
     path(
         "plateforme-admin/mon-profil/",

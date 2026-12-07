@@ -331,12 +331,15 @@ export const serviceDonnees = {
     return res;
   },
 
-  sauvegarderVersApi(instantane: InstantaneEspace): Promise<ResultatSauvegardeApi> {
+  sauvegarderVersApi(
+    instantane: InstantaneEspace,
+    precedent?: InstantaneEspace
+  ): Promise<ResultatSauvegardeApi> {
     const tache = fileSauvegarde
       .catch((): ResultatSauvegardeApi => ({ ok: false }))
       .then(async (): Promise<ResultatSauvegardeApi> => {
         try {
-          const res = await clientApi.sauvegarderEspace(instantane);
+          const res = await clientApi.sauvegarderEspace(instantane, precedent);
           dernierEchecApi = !res.ok;
           derniereErreurApi = res.ok
             ? null

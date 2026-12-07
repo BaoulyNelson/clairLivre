@@ -2,11 +2,13 @@
 from datetime import datetime, timedelta
 import logging
 import re
+from urllib.parse import quote, urlparse
 import uuid
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db.models import Q
 from django.utils import timezone
+from django.utils.html import escape
 from apps.noyau.models import Entreprise, EspaceSnapshot
 from .models import InvitationUtilisateur, MembreEntreprise
 
@@ -487,8 +489,25 @@ def construire_nom_defaut_invitation(recipient_name: str | None, email: str | No
     return (nom or "Collaborateur")[:160]
 
 
+def _url_base_publique_invitation() -> str:
+    brut = (
+        getattr(settings, "PUBLIC_APP_URL", "")
+        or ("http://127.0.0.1:3000" if getattr(settings, "DEBUG", False) else "https://www.clairlivre.com")
+    ).strip().rstrip("/")
+    parsed = urlparse(brut)
+    if parsed.scheme in {"http", "https"} and parsed.netloc:
+        return brut
+    return "https://www.clairlivre.com"
+
+
+def construire_url_invitation(code: str) -> str:
+    """Construit le lien direct ouvrant l'onglet « Rejoindre sur invitation » avec le code pré-rempli."""
+    base = _url_base_publique_invitation()
+    return f"{base}/?invitation={quote((code or '').strip(), safe='')}#acces-espace"
+
+
 def envoyer_email_invitation(inv: InvitationUtilisateur, *, language: str = "fr") -> bool:
-    """Envoie le courriel d'invitation via le backend Django configuré (SMTP, console ou locmem)."""
+    """Envoie le courriel d'invitation (texte + HTML échappé) avec lien direct vers l'onglet d'invitation."""
     destinataire = (inv.email or "").strip().lower()
     if not destinataire or "@" not in destinataire:
         return False
@@ -503,36 +522,129 @@ def envoyer_email_invitation(inv: InvitationUtilisateur, *, language: str = "fr"
 
     nom_dest = inv.recipient_name or destinataire
     nom_ent = inv.entreprise.name if inv.entreprise_id else "ClairLivre"
+    inviteur = inv.invited_by_name or "Administrateur"
+    lien_invitation = construire_url_invitation(inv.code)
     est_externe = inv.role == MembreEntreprise.Role.COMPTABLE_EXTERNE
-    note_role = (
-        "Accès limité à la révision comptable (sans accès à la gestion des utilisateurs ni à la facturation)."
-        if est_externe
-        else f"Rôle attribué : {inv.role}."
-    )
-    lang = (language or "fr").strip().lower()
+    lang = (language or "fr").strip().lower()[:2]
+
     if lang == "en":
+        note_role = (
+            "Access limited to accounting review (no user management or billing access)."
+            if est_externe
+            else f"Assigned role: {inv.role}."
+        )
         sujet = f"ClairLivre — Invitation to join {nom_ent}"
-        corps = (
-            f"Hello {nom_dest},\n\n"
-            f"You have been invited by {inv.invited_by_name} to join {nom_ent} on ClairLivre.\n"
-            f"Role: {inv.role}\n"
-            f"Invitation code: {inv.code}\n\n"
-            f"Sign in or open the Invitation tab using your code or email ({destinataire}) and choose your password.\n"
+        salutation = f"Hello {nom_dest},"
+        intro = f"{inviteur} invited you to join \"{nom_ent}\" on ClairLivre."
+        label_code = "Invitation code"
+        cta_label = "Open \"Join with invitation\""
+        instructions = (
+            f"Click the link below to open the \"Join with invitation\" tab directly, "
+            f"or enter your code manually ({inv.code}) with your password:"
+        )
+        note_securite = (
+            f"This personal link is strictly reserved for {destinataire}. "
+            "Do not forward it to anyone else."
+        )
+    elif lang == "es":
+        note_role = (
+            "Acceso limitado a la revisión contable (sin acceso a gestión de usuarios ni facturación)."
+            if est_externe
+            else f"Rol asignado: {inv.role}."
+        )
+        sujet = f"ClairLivre — Invitación para unirte a {nom_ent}"
+        salutation = f"Hola {nom_dest},"
+        intro = f"{inviteur} te invita a unirte a la empresa « {nom_ent} » en ClairLivre."
+        label_code = "Código de invitación"
+        cta_label = "Ir a « Unirme con invitación »"
+        instructions = (
+            f"Haz clic en el siguiente enlace para abrir directamente la pestaña « Unirme con invitación », "
+            f"o ingresa este código ({inv.code}) y tu contraseña:"
+        )
+        note_securite = (
+            f"Este enlace personal está reservado exclusivamente para {destinataire}. "
+            "No lo compartas con terceros."
+        )
+    elif lang == "ht":
+        note_role = (
+            "Aksè limite pou revizyon kontab (san aksè nan jesyon itilizatè oswa faktirasyon)."
+            if est_externe
+            else f"Wòl ki bay: {inv.role}."
+        )
+        sujet = f"ClairLivre — Envitasyon pou antre nan {nom_ent}"
+        salutation = f"Bonjou {nom_dest},"
+        intro = f"{inviteur} envite ou antre nan dosye « {nom_ent} » sou ClairLivre."
+        label_code = "Kòd envitasyon"
+        cta_label = "Louvri « Antre ak envitasyon »"
+        instructions = (
+            f"Klike sou lyen ki anba a pou ale dirèkteman nan onglè « Antre ak envitasyon » an, "
+            f"oswa antre kòd sa a ({inv.code}) ak modpas ou:"
+        )
+        note_securite = (
+            f"Lyen pèsonèl sa a rezève sèlman pou {destinataire}. "
+            "Pa pataje l ak yon lòt moun."
         )
     else:
-        sujet = f"ClairLivre — Invitation à rejoindre {nom_ent}"
-        corps = (
-            f"Bonjour {nom_dest},\n\n"
-            f"{inv.invited_by_name} vous invite à rejoindre le dossier « {nom_ent} » sur ClairLivre.\n"
-            f"{note_role}\n"
-            f"Code d'invitation : {inv.code}\n\n"
-            f"Rendez-vous dans l'onglet « Rejoindre sur invitation », saisissez ce code (ou votre courriel {destinataire}) "
-            f"et votre mot de passe pour activer votre accès.\n"
+        note_role = (
+            "Accès limité à la révision comptable (sans accès à la gestion des utilisateurs ni à la facturation)."
+            if est_externe
+            else f"Rôle attribué : {inv.role}."
         )
+        sujet = f"ClairLivre — Invitation à rejoindre {nom_ent}"
+        salutation = f"Bonjour {nom_dest},"
+        intro = f"{inviteur} vous invite à rejoindre le dossier « {nom_ent} » sur ClairLivre."
+        label_code = "Code d'invitation"
+        cta_label = "Rejoindre sur invitation"
+        instructions = (
+            f"Cliquez sur le lien ci-dessous pour accéder directement à l'onglet « Rejoindre sur invitation » "
+            f"avec votre code pré-rempli, puis saisissez votre mot de passe pour activer votre accès :"
+        )
+        note_securite = (
+            f"Ce lien et ce code sont personnels et strictement réservés à {destinataire}. "
+            "Ne les transférez pas à un tiers."
+        )
+
+    corps = (
+        f"{salutation}\n\n"
+        f"{intro}\n"
+        f"{note_role}\n"
+        f"{label_code} : {inv.code}\n\n"
+        f"{instructions}\n"
+        f"{lien_invitation}\n\n"
+        f"{note_securite}\n"
+    )
+
+    lien_esc = escape(lien_invitation)
+    corps_html = (
+        '<!doctype html><html><body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;'
+        'background:#f8fafc;color:#0f172a;margin:0;padding:24px;">'
+        '<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;'
+        'border-radius:12px;padding:24px 28px;line-height:1.55;">'
+        '<div style="font-size:18px;font-weight:800;color:#047857;margin-bottom:16px;">ClairLivre</div>'
+        f'<p style="margin:0 0 12px;">{escape(salutation)}</p>'
+        f'<p style="margin:0 0 8px;">{escape(intro)}</p>'
+        f'<p style="margin:0 0 12px;color:#334155;">{escape(note_role)}</p>'
+        '<div style="margin:14px 0;padding:12px 14px;background:#f1f5f9;border-radius:8px;border:1px solid #cbd5e1;">'
+        f'<span style="font-size:12px;color:#475569;">{escape(label_code)} :</span> '
+        f'<strong style="font-family:monospace;font-size:15px;letter-spacing:0.04em;color:#0f172a;">{escape(inv.code)}</strong>'
+        '</div>'
+        f'<p style="margin:12px 0 18px;color:#334155;">{escape(instructions)}</p>'
+        '<p style="margin:0 0 18px;">'
+        f'<a href="{lien_esc}" style="display:inline-block;background:#059669;color:#ffffff;'
+        'text-decoration:none;font-weight:700;padding:11px 20px;border-radius:8px;">'
+        f'{escape(cta_label)}</a></p>'
+        f'<p style="margin:0 0 16px;font-size:12px;color:#64748b;word-break:break-all;">'
+        f'<a href="{lien_esc}" style="color:#047857;">{lien_esc}</a></p>'
+        f'<p style="margin:0;font-size:11px;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px;">'
+        f'{escape(note_securite)}</p>'
+        '</div></body></html>'
+    )
+
     try:
         nb = send_mail(
             subject=sujet,
             message=corps,
+            html_message=corps_html,
             from_email=getattr(settings, "DEFAULT_FROM_EMAIL", "ClairLivre <noreply@clairlivre.local>"),
             recipient_list=[destinataire],
             fail_silently=False,

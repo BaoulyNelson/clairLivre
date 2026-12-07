@@ -10,6 +10,7 @@ import { parametresEtAdminTraductions } from './modules/parametresEtAdmin';
 import { outilsEtAideTraductions } from './modules/outilsEtAide';
 import { modalesTransactionsTraductions } from './modules/modalesTransactions';
 import { systemeEtExportsTraductions } from './modules/systemeEtExports';
+import { paiementsEtDonsTraductions } from './modules/paiementsEtDons';
 
 export const ES: DictionnaireTraduction = {
   app: {
@@ -189,6 +190,9 @@ export const ES: DictionnaireTraduction = {
       boutonConnexion: 'Iniciar sesión',
       connexionEnCours: 'Conectando…',
       errConnexion: 'No fue posible iniciar sesión.',
+      errCompteGoogleUniquement:
+        'Esta cuenta se creó con Google y aún no tiene contraseña. Inicia sesión con Google abajo (luego podrás definir una contraseña en «Mi perfil»).',
+      boutonContinuerAvecGoogle: 'Continuar con Google',
       errTelOuMdp: 'Número de teléfono o contraseña incorrectos.',
       errCodeInvalide: 'Código de verificación inválido.',
       errRenvoiOtp: 'No se pudo reenviar el código SMS.',
@@ -586,4 +590,5 @@ export const ES: DictionnaireTraduction = {
   ...outilsEtAideTraductions.es,
   ...modalesTransactionsTraductions.es,
   ...systemeEtExportsTraductions.es,
+  ...paiementsEtDonsTraductions.es,
 };

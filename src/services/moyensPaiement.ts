@@ -1,4 +1,6 @@
 import { jsPDF } from 'jspdf';
+import { obtenirDictionnaire, obtenirLangueActive, traduire } from '../traductions';
+import type { CodeLangue } from '../types/comptabilite';
 
 // ============================================================================
 // CATALOGUE OFFICIEL DES 7 MOYENS DE PAIEMENT, CONVERSION & REÇUS — CLAIRLIVRE
@@ -319,12 +321,113 @@ export const REPERTOIRE_COORDONNEES_RAPIDES: Array<{
   },
 ];
 
-export function trouverMoyenPaiement(code?: string | null): MoyenPaiementDefinition | undefined {
+export function obtenirLocaleIntlPaiement(langue: CodeLangue = obtenirLangueActive()): string {
+  if (langue === 'en') return 'en-US';
+  if (langue === 'es') return 'es-ES';
+  if (langue === 'ht') return 'fr-HT';
+  return 'fr-FR';
+}
+
+export function localiserMoyenPaiement(
+  moyen: MoyenPaiementDefinition,
+  langue: CodeLangue = obtenirLangueActive()
+): MoyenPaiementDefinition {
+  const pd = obtenirDictionnaire(langue).paiementsEtDons;
+  const loc = pd.moyens[moyen.code];
+  if (!loc) return moyen;
+
+  const coordonnees = moyen.coordonnees.map((c) => {
+    if (c.id === 'titulaire') return { ...c, label: pd.titulaire };
+    if (c.id === 'ville') return { ...c, label: pd.ville };
+    if (c.id === 'tel') {
+      return {
+        ...c,
+        label: moyen.code === 'unibank_gds' ? pd.moyens.unibank_gds.coordTel : pd.telephone,
+      };
+    }
+    if (c.id === 'num') {
+      if (moyen.code === 'moncash') return { ...c, label: pd.moyens.moncash.coordNum };
+      if (moyen.code === 'natcash_agent') return { ...c, label: pd.moyens.natcash_agent.coordNum };
+    }
+    if (c.id === 'compte') {
+      if (moyen.code === 'sogebank_gds') return { ...c, label: pd.moyens.sogebank_gds.coordCompte };
+      if (moyen.code === 'sogebank_usd') return { ...c, label: pd.moyens.sogebank_usd.coordCompte };
+      if (moyen.code === 'unibank_usd') return { ...c, label: pd.moyens.unibank_usd.coordCompte };
+    }
+    if (c.id === 'email' && moyen.code === 'zelle_usd') {
+      return { ...c, label: pd.moyens.zelle_usd.coordEmail };
+    }
+    return c;
+  });
+
+  const rateFormatted = (() => {
+    try {
+      const num = new Intl.NumberFormat(obtenirLocaleIntlPaiement(langue), {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(moyen.ratePerUsd);
+      return `1 USD = ${num} ${moyen.currency}`;
+    } catch {
+      return moyen.rateDisplay;
+    }
+  })();
+
+  return {
+    ...moyen,
+    name: loc.name,
+    actionLabel: loc.actionLabel,
+    accountLabel: loc.accountLabel,
+    instructions: loc.instructions,
+    rateDisplay: rateFormatted,
+    accountNote:
+      moyen.code === 'unibank_gds' ? pd.moyens.unibank_gds.accountNote : moyen.accountNote,
+    coordonnees,
+  };
+}
+
+export function obtenirMoyensPaiementLocalises(
+  langue: CodeLangue = obtenirLangueActive()
+): MoyenPaiementDefinition[] {
+  return MOYENS_PAIEMENT_OFFICIELS.map((m) => localiserMoyenPaiement(m, langue));
+}
+
+export function obtenirRepertoireCoordonneesLocalise(
+  langue: CodeLangue = obtenirLangueActive()
+): Array<{
+  id: string;
+  methodCode: CodeMoyenPaiement;
+  titre: string;
+  principal: string;
+  details: string;
+  telephone?: string;
+}> {
+  const pd = obtenirDictionnaire(langue).paiementsEtDons;
+  return REPERTOIRE_COORDONNEES_RAPIDES.map((item) => {
+    const moyen = MOYENS_PAIEMENT_OFFICIELS.find((m) => m.code === item.methodCode);
+    if (!moyen) return item;
+    const parties = [`${pd.titulaire} : ${moyen.holderName}`];
+    if (item.methodCode === 'sogebank_gds' || item.methodCode === 'sogebank_usd' || item.methodCode === 'unibank_usd') {
+      if (moyen.city) parties.push(moyen.city);
+      if (moyen.phone) parties.push(`${pd.telCourt} : ${moyen.phone}`);
+    }
+    return {
+      ...item,
+      details: parties.join(' · '),
+    };
+  });
+}
+
+export function trouverMoyenPaiement(
+  code?: string | null,
+  langue?: CodeLangue
+): MoyenPaiementDefinition | undefined {
   if (!code) return undefined;
   const norm = String(code).trim().toLowerCase();
-  return MOYENS_PAIEMENT_OFFICIELS.find(
+  const base = MOYENS_PAIEMENT_OFFICIELS.find(
     (m) => m.code === norm || m.name.toLowerCase() === norm
   );
+  if (!base) return undefined;
+  return langue ? localiserMoyenPaiement(base, langue) : base;
 }
 
 export function calculerConversionPaiement(
@@ -388,15 +491,19 @@ export function calculerConversionPaiement(
   };
 }
 
-export function formaterMontantDeviseSimple(cents: number, currency: string): string {
+export function formaterMontantDeviseSimple(
+  cents: number,
+  currency: string,
+  langue: CodeLangue = obtenirLangueActive()
+): string {
   const dev = (currency || 'USD').trim().toUpperCase();
   const valeur = (Number(cents) || 0) / 100;
   try {
-    const fmt = new Intl.NumberFormat('fr-FR', {
+    const fmt = new Intl.NumberFormat(obtenirLocaleIntlPaiement(langue), {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(valeur);
-    return dev === 'USD' ? `${fmt} $ USD` : `${fmt} ${dev}`;
+    return dev === 'USD' ? (langue === 'en' ? `$${fmt} USD` : `${fmt} $ USD`) : `${fmt} ${dev}`;
   } catch {
     return `${valeur.toFixed(2)} ${dev}`;
   }
@@ -466,21 +573,30 @@ export interface DonneesRecuPaiement {
   note?: string;
 }
 
-export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
+export function genererHtmlRecuPaiement(
+  donnees: DonneesRecuPaiement,
+  langue: CodeLangue = obtenirLangueActive()
+): string {
+  const pd = obtenirDictionnaire(langue).paiementsEtDons;
+  const rc = pd.recu;
+  const moyenLoc = localiserMoyenPaiement(donnees.moyen, langue);
+  const tLoc = (cle: string, vars?: Record<string, string | number>) =>
+    traduire(cle, vars, undefined, langue);
+
   const origine =
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
-      : 'https://clairlivre.pythonanywhere.com';
-  const logoRel = validerCheminLogo(donnees.moyen.logoUrl);
+      : 'https://www.clairlivre.com';
+  const logoRel = validerCheminLogo(moyenLoc.logoUrl);
   const logoAbs = logoRel ? `${origine}${logoRel}` : '';
   const titreDoc =
     donnees.type === 'don'
-      ? `Reçu de don — ${donnees.transactionReference}`
-      : `Reçu de paiement — ${donnees.transactionReference}`;
+      ? tLoc('paiementsEtDons.recu.docTitreDon', { ref: donnees.transactionReference })
+      : tLoc('paiementsEtDons.recu.docTitrePaiement', { ref: donnees.transactionReference });
 
   const dateFormatee = (() => {
     try {
-      return new Intl.DateTimeFormat('fr-FR', {
+      return new Intl.DateTimeFormat(obtenirLocaleIntlPaiement(langue), {
         dateStyle: 'long',
         timeStyle: 'short',
       }).format(new Date(donnees.dateIso));
@@ -489,7 +605,7 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
     }
   })();
 
-  const lignesCoord = donnees.moyen.coordonnees
+  const lignesCoord = moyenLoc.coordonnees
     .map(
       (c) =>
         `<tr><td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(c.label)}</td>` +
@@ -500,7 +616,7 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
     .join('');
 
   return `<!doctype html>
-<html lang="fr">
+<html lang="${echapperHtml(langue)}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -513,9 +629,9 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
     .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
     .badge { display: inline-block; padding: 5px 10px; border-radius: 6px; font-size: 12px; font-weight: 700; background: #059669; color: #ffffff; }
     .body { padding: 28px; }
-    .method-box { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 10px; border: 1px solid #e2e8f0; background: ${echapperHtml(donnees.moyen.brandBgHex)}; margin-bottom: 20px; }
+    .method-box { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: 10px; border: 1px solid #e2e8f0; background: ${echapperHtml(moyenLoc.brandBgHex)}; margin-bottom: 20px; }
     .method-logo { width: 48px; height: 48px; border-radius: 10px; object-fit: contain; background: #ffffff; border: 1px solid #e2e8f0; padding: 4px; }
-    .method-fallback { width: 48px; height: 48px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #ffffff; background: ${echapperHtml(donnees.moyen.brandAccentHex)}; letter-spacing: 0.02em; flex-shrink: 0; }
+    .method-fallback { width: 48px; height: 48px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; color: #ffffff; background: ${echapperHtml(moyenLoc.brandAccentHex)}; letter-spacing: 0.02em; flex-shrink: 0; }
     table { width: 100%; border-collapse: collapse; }
     .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: #64748b; font-weight: 700; margin: 20px 0 8px; }
     .total-box { margin-top: 18px; padding: 16px; border-radius: 10px; background: #f1f5f9; border: 1px solid #cbd5e1; }
@@ -528,9 +644,9 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
     <div class="header">
       <div>
         <div class="brand">${echapperHtml(donnees.platformName)}</div>
-        <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">${
-          donnees.type === 'don' ? 'Reçu de contribution / don' : "Reçu de paiement d'abonnement"
-        }</div>
+        <div style="font-size:12px;color:#cbd5e1;margin-top:4px;">${echapperHtml(
+          donnees.type === 'don' ? rc.sousTitreDon : rc.sousTitreAbonnement
+        )}</div>
       </div>
       <div style="text-align:right;">
         <span class="badge">${echapperHtml(donnees.statusLabel)}</span>
@@ -541,52 +657,52 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
       <div class="method-box">
         ${
           logoAbs
-            ? `<img src="${echapperHtml(logoAbs)}" alt="${echapperHtml(donnees.moyen.name)}" class="method-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" /><span class="method-fallback" style="display:none;">${echapperHtml(donnees.moyen.shortTag)}</span>`
-            : `<span class="method-fallback">${echapperHtml(donnees.moyen.shortTag)}</span>`
+            ? `<img src="${echapperHtml(logoAbs)}" alt="${echapperHtml(moyenLoc.name)}" class="method-logo" onerror="this.style.display='none';this.nextElementSibling.style.display='inline-flex';" /><span class="method-fallback" style="display:none;">${echapperHtml(moyenLoc.shortTag)}</span>`
+            : `<span class="method-fallback">${echapperHtml(moyenLoc.shortTag)}</span>`
         }
         <div>
-          <div style="font-size:15px;font-weight:700;color:#0f172a;">${echapperHtml(donnees.moyen.name)}</div>
-          <div style="font-size:12px;color:#334155;">${echapperHtml(donnees.moyen.actionLabel)} · Taux appliqué : <strong>${echapperHtml(donnees.rateDisplay)}</strong></div>
+          <div style="font-size:15px;font-weight:700;color:#0f172a;">${echapperHtml(moyenLoc.name)}</div>
+          <div style="font-size:12px;color:#334155;">${echapperHtml(moyenLoc.actionLabel)} · ${echapperHtml(pd.tauxApplique)} : <strong>${echapperHtml(moyenLoc.rateDisplay)}</strong></div>
         </div>
       </div>
 
-      <div class="section-title">Détails de l'opération</div>
+      <div class="section-title">${echapperHtml(rc.detailsOperation)}</div>
       <table>
         <tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Référence ClairLivre</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(tLoc('paiementsEtDons.recu.referencePlateforme', { platform: donnees.platformName }))}</td>
           <td style="padding:6px 0;text-align:right;font-weight:700;font-family:'Courier New',monospace;font-size:13px;">${echapperHtml(donnees.transactionReference)}</td>
         </tr>
         ${
           donnees.proofReference
             ? `<tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Référence de transfert / preuve</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(rc.referencePreuve)}</td>
           <td style="padding:6px 0;text-align:right;font-weight:700;font-family:'Courier New',monospace;font-size:13px;">${echapperHtml(donnees.proofReference)}</td>
         </tr>`
             : ''
         }
         <tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Date</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(rc.date)}</td>
           <td style="padding:6px 0;text-align:right;font-size:13px;">${echapperHtml(dateFormatee)}</td>
         </tr>
         <tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Émetteur / Payeur</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(rc.emetteurPayeur)}</td>
           <td style="padding:6px 0;text-align:right;font-size:13px;font-weight:600;">${echapperHtml(donnees.payerName)}</td>
         </tr>
         ${
           donnees.companyName
             ? `<tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Entreprise</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(rc.entreprise)}</td>
           <td style="padding:6px 0;text-align:right;font-size:13px;font-weight:600;">${echapperHtml(donnees.companyName)}</td>
         </tr>`
             : ''
         }
         <tr>
-          <td style="padding:6px 0;color:#475569;font-size:13px;">Objet</td>
+          <td style="padding:6px 0;color:#475569;font-size:13px;">${echapperHtml(rc.objet)}</td>
           <td style="padding:6px 0;text-align:right;font-size:13px;font-weight:600;">${echapperHtml(donnees.planLabel)}</td>
         </tr>
       </table>
 
-      <div class="section-title">Coordonnées bénéficiaire utilisées</div>
+      <div class="section-title">${echapperHtml(rc.coordonneesBeneficiaireUtilisees)}</div>
       <table>
         ${lignesCoord}
       </table>
@@ -594,43 +710,48 @@ export function genererHtmlRecuPaiement(donnees: DonneesRecuPaiement): string {
       <div class="total-box">
         <table>
           <tr>
-            <td style="padding:4px 0;color:#334155;font-size:13px;">Montant de référence (${echapperHtml(donnees.baseCurrency)})</td>
-            <td style="padding:4px 0;text-align:right;font-family:'Courier New',monospace;font-weight:700;font-size:14px;">${echapperHtml(formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency))}</td>
+            <td style="padding:4px 0;color:#334155;font-size:13px;">${echapperHtml(tLoc('paiementsEtDons.recu.montantReference', { currency: donnees.baseCurrency }))}</td>
+            <td style="padding:4px 0;text-align:right;font-family:'Courier New',monospace;font-weight:700;font-size:14px;">${echapperHtml(formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency, langue))}</td>
           </tr>
           <tr>
-            <td style="padding:4px 0;color:#334155;font-size:13px;">Taux de conversion</td>
-            <td style="padding:4px 0;text-align:right;font-family:'Courier New',monospace;font-size:13px;">${echapperHtml(donnees.rateDisplay)}</td>
+            <td style="padding:4px 0;color:#334155;font-size:13px;">${echapperHtml(pd.tauxConversion)}</td>
+            <td style="padding:4px 0;text-align:right;font-family:'Courier New',monospace;font-size:13px;">${echapperHtml(moyenLoc.rateDisplay)}</td>
           </tr>
           <tr>
-            <td style="padding:8px 0 0;color:#0f172a;font-size:15px;font-weight:800;border-top:1px solid #cbd5e1;">Montant payé / à transférer</td>
-            <td style="padding:8px 0 0;text-align:right;font-family:'Courier New',monospace;font-size:18px;font-weight:800;color:#047857;border-top:1px solid #cbd5e1;">${echapperHtml(formaterMontantDeviseSimple(donnees.convertedAmountCents, donnees.convertedCurrency))}</td>
+            <td style="padding:8px 0 0;color:#0f172a;font-size:15px;font-weight:800;border-top:1px solid #cbd5e1;">${echapperHtml(rc.montantPayeATransferer)}</td>
+            <td style="padding:8px 0 0;text-align:right;font-family:'Courier New',monospace;font-size:18px;font-weight:800;color:#047857;border-top:1px solid #cbd5e1;">${echapperHtml(formaterMontantDeviseSimple(donnees.convertedAmountCents, donnees.convertedCurrency, langue))}</td>
           </tr>
         </table>
       </div>
 
       ${
         donnees.note
-          ? `<div style="margin-top:16px;padding:12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#334155;"><strong>Note :</strong> ${echapperHtml(donnees.note)}</div>`
+          ? `<div style="margin-top:16px;padding:12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#334155;"><strong>${echapperHtml(pd.note)} :</strong> ${echapperHtml(donnees.note)}</div>`
           : ''
       }
 
       <div class="no-print" style="margin-top:20px;text-align:right;">
-        <button onclick="window.print()" style="background:#059669;color:#fff;border:none;padding:9px 16px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;">Imprimer / Enregistrer en PDF</button>
+        <button onclick="window.print()" style="background:#059669;color:#fff;border:none;padding:9px 16px;border-radius:8px;font-weight:600;font-size:13px;cursor:pointer;">${echapperHtml(pd.imprimerOuPdf)}</button>
       </div>
     </div>
     <div class="footer">
-      <span>${echapperHtml(donnees.platformName)} · Reçu généré automatiquement</span>
-      <span>Conservez ce document comme justificatif (${echapperHtml(donnees.transactionReference)})</span>
+      <span>${echapperHtml(tLoc('paiementsEtDons.recu.piedAuto', { platform: donnees.platformName }))}</span>
+      <span>${echapperHtml(tLoc('paiementsEtDons.recu.piedJustificatif', { ref: donnees.transactionReference }))}</span>
     </div>
   </div>
 </body>
 </html>`;
 }
 
-export function telechargerRecuPaiement(donnees: DonneesRecuPaiement): void {
-  const pdf = genererPdfRecuPaiement(donnees);
+export function telechargerRecuPaiement(
+  donnees: DonneesRecuPaiement,
+  langue: CodeLangue = obtenirLangueActive()
+): void {
+  const rc = obtenirDictionnaire(langue).paiementsEtDons.recu;
+  const pdf = genererPdfRecuPaiement(donnees, langue);
   const slugRef = donnees.transactionReference.replace(/[^A-Za-z0-9_-]/g, '_');
-  pdf.save(`recu-${donnees.type}-${slugRef}.pdf`);
+  const prefixe = donnees.type === 'don' ? rc.fichierPrefixeDon : rc.fichierPrefixeAbonnement;
+  pdf.save(`${prefixe}-${slugRef}.pdf`);
 }
 
 function normaliserTextePdf(texte: unknown): string {
@@ -649,7 +770,16 @@ function couleurHexEnRgb(hex: string): [number, number, number] {
     : [15, 23, 42];
 }
 
-export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
+export function genererPdfRecuPaiement(
+  donnees: DonneesRecuPaiement,
+  langue: CodeLangue = obtenirLangueActive()
+): jsPDF {
+  const pd = obtenirDictionnaire(langue).paiementsEtDons;
+  const rc = pd.recu;
+  const moyenLoc = localiserMoyenPaiement(donnees.moyen, langue);
+  const tLoc = (cle: string, vars?: Record<string, string | number>) =>
+    traduire(cle, vars, undefined, langue);
+
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
   const largeurPage = pdf.internal.pageSize.getWidth();
   const hauteurPage = pdf.internal.pageSize.getHeight();
@@ -700,7 +830,7 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
 
   const dateFormatee = (() => {
     try {
-      return new Intl.DateTimeFormat('fr-FR', {
+      return new Intl.DateTimeFormat(obtenirLocaleIntlPaiement(langue), {
         dateStyle: 'long',
         timeStyle: 'short',
       }).format(new Date(donnees.dateIso));
@@ -719,7 +849,7 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
   pdf.setFontSize(9);
   pdf.setTextColor(203, 213, 225);
   pdf.text(
-    donnees.type === 'don' ? 'Reçu de contribution / don' : "Reçu de paiement d'abonnement",
+    normaliserTextePdf(donnees.type === 'don' ? rc.sousTitreDon : rc.sousTitreAbonnement),
     marge,
     26
   );
@@ -737,53 +867,58 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
     { align: 'right' }
   );
 
-  const couleurFondMoyen = couleurHexEnRgb(donnees.moyen.brandBgHex);
-  const couleurAccent = couleurHexEnRgb(donnees.moyen.brandAccentHex);
+  const couleurFondMoyen = couleurHexEnRgb(moyenLoc.brandBgHex);
+  const couleurAccent = couleurHexEnRgb(moyenLoc.brandAccentHex);
   pdf.setFillColor(...couleurFondMoyen);
   pdf.setDrawColor(...couleurAccent);
   pdf.roundedRect(marge, y, largeurContenu, 24, 2, 2, 'FD');
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(13);
   pdf.setTextColor(...couleurAccent);
-  pdf.text(normaliserTextePdf(donnees.moyen.name), marge + 5, y + 9);
+  pdf.text(normaliserTextePdf(moyenLoc.name), marge + 5, y + 9);
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(9);
   pdf.setTextColor(51, 65, 85);
   pdf.text(
-    normaliserTextePdf(`${donnees.moyen.actionLabel} · Taux appliqué : ${donnees.rateDisplay}`),
+    normaliserTextePdf(`${moyenLoc.actionLabel} · ${pd.tauxApplique} : ${moyenLoc.rateDisplay}`),
     marge + 5,
     y + 16
   );
   y += 32;
 
-  ajouterSection("Détails de l'opération");
-  ajouterLigne('Référence ClairLivre', donnees.transactionReference);
-  if (donnees.proofReference) {
-    ajouterLigne('Référence de transfert / preuve', donnees.proofReference);
-  }
-  ajouterLigne('Date', dateFormatee);
-  ajouterLigne('Émetteur / Payeur', donnees.payerName);
-  if (donnees.companyName) ajouterLigne('Entreprise', donnees.companyName);
-  ajouterLigne('Objet', donnees.planLabel);
-
-  ajouterSection('Coordonnées du bénéficiaire');
-  donnees.moyen.coordonnees.forEach((champ) => ajouterLigne(champ.label, champ.value));
-
-  ajouterSection('Montants');
+  ajouterSection(rc.detailsOperation);
   ajouterLigne(
-    `Montant de référence (${donnees.baseCurrency})`,
-    formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency)
+    tLoc('paiementsEtDons.recu.referencePlateforme', { platform: donnees.platformName }),
+    donnees.transactionReference
   );
-  ajouterLigne('Taux de conversion', donnees.rateDisplay);
+  if (donnees.proofReference) {
+    ajouterLigne(rc.referencePreuve, donnees.proofReference);
+  }
+  ajouterLigne(rc.date, dateFormatee);
+  ajouterLigne(rc.emetteurPayeur, donnees.payerName);
+  if (donnees.companyName) ajouterLigne(rc.entreprise, donnees.companyName);
+  ajouterLigne(rc.objet, donnees.planLabel);
+
+  ajouterSection(rc.coordonneesBeneficiaire);
+  moyenLoc.coordonnees.forEach((champ) => ajouterLigne(champ.label, champ.value));
+
+  ajouterSection(rc.montantsSection);
+  ajouterLigne(
+    tLoc('paiementsEtDons.recu.montantReference', { currency: donnees.baseCurrency }),
+    formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency, langue)
+  );
+  ajouterLigne(pd.tauxConversion, moyenLoc.rateDisplay);
   assurerEspace(20);
   pdf.setFillColor(236, 253, 245);
   pdf.roundedRect(marge, y, largeurContenu, 16, 2, 2, 'F');
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(10);
   pdf.setTextColor(6, 95, 70);
-  pdf.text('Montant à payer / transférer', marge + 4, y + 10);
+  pdf.text(normaliserTextePdf(rc.montantAPayerTransferer), marge + 4, y + 10);
   pdf.text(
-    formaterMontantDeviseSimple(donnees.convertedAmountCents, donnees.convertedCurrency),
+    normaliserTextePdf(
+      formaterMontantDeviseSimple(donnees.convertedAmountCents, donnees.convertedCurrency, langue)
+    ),
     largeurPage - marge - 4,
     y + 10,
     { align: 'right' }
@@ -799,7 +934,7 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(9);
     pdf.setTextColor(51, 65, 85);
-    pdf.text('Note', marge + 4, y + 6);
+    pdf.text(normaliserTextePdf(pd.note), marge + 4, y + 6);
     pdf.setFont('helvetica', 'normal');
     pdf.text(lignesNote, marge + 4, y + 12);
     y += hauteurNote + 4;
@@ -814,7 +949,9 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
     pdf.setFontSize(8);
     pdf.setTextColor(100, 116, 139);
     pdf.text(
-      normaliserTextePdf(`${donnees.platformName} · Reçu généré automatiquement`),
+      normaliserTextePdf(
+        tLoc('paiementsEtDons.recu.piedAuto', { platform: donnees.platformName })
+      ),
       marge,
       hauteurPage - 10
     );
@@ -824,7 +961,7 @@ export function genererPdfRecuPaiement(donnees: DonneesRecuPaiement): jsPDF {
   }
 
   pdf.setProperties({
-    title: `Recu - ${donnees.transactionReference}`,
+    title: normaliserTextePdf(`${pd.recuCourt} - ${donnees.transactionReference}`),
     subject: normaliserTextePdf(donnees.planLabel),
     creator: donnees.platformName,
   });

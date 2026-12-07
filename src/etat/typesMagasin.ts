@@ -425,6 +425,16 @@ export interface EtatMagasinApplication {
     userId: string,
     payload: { isActive?: boolean; isStaff?: boolean }
   ) => Promise<{ ok: boolean; error?: string }>;
+  reinitialiserMotDePasseUtilisateurPlateforme: (
+    userId: string,
+    parametres: {
+      mode: 'temp_password' | 'send_reset';
+      temporaryPassword?: string;
+      mustChangePassword?: boolean;
+      revokeSessions?: boolean;
+      channel?: 'auto' | 'email' | 'sms';
+    }
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
   majProfilSuperuserPlateforme: (payload: {
     name?: string;
     jobTitle?: string;

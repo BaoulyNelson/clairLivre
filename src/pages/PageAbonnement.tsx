@@ -43,9 +43,9 @@ import {
 } from '../configuration/devises';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
 import {
-  MOYENS_PAIEMENT_OFFICIELS,
   calculerConversionPaiement,
   formaterMontantDeviseSimple,
+  obtenirMoyensPaiementLocalises,
   trouverMoyenPaiement,
   type CodeMoyenPaiement,
   type DonneesRecuPaiement,
@@ -93,19 +93,38 @@ function libelleCycle(
   return ab.cycleAucune;
 }
 
-function libelleStatutPaiementRecu(status: PaiementAbonnement['status']): string {
+function libelleStatutPaiementRecu(
+  rc: DictionnaireTraduction['paiementsEtDons']['recu'],
+  status: PaiementAbonnement['status']
+): string {
   switch (status) {
     case 'REUSSI':
-      return 'Payé · Confirmé';
+      return rc.statutReussi;
     case 'EN_VERIFICATION':
-      return 'Preuve soumise · En vérification';
+      return rc.statutVerification;
     case 'ECHOUE':
-      return 'Échoué / Refusé';
+      return rc.statutEchoue;
     case 'REMBOURSE':
-      return 'Remboursé';
+      return rc.statutRembourse;
     default:
-      return 'En attente de paiement';
+      return rc.statutEnAttente;
   }
+}
+
+function libelleForfaitLocalise(
+  defaults: DictionnaireTraduction['abonnementSelecteur']['plansDefaults'],
+  code?: string | null,
+  nom?: string | null
+): string {
+  const codeNorm = (code || '').trim().toLowerCase();
+  const nomNet = (nom || '').trim();
+  if (codeNorm === 'gratuit_limite' && (!nomNet || nomNet === 'Gratuit limité')) {
+    return defaults.gratuitName;
+  }
+  if (codeNorm === 'pro' && (!nomNet || nomNet === 'Pro' || nomNet === 'Forfait Pro')) {
+    return defaults.proName;
+  }
+  return nomNet || (codeNorm === 'gratuit_limite' ? defaults.gratuitName : defaults.proName);
 }
 
 export function PageAbonnement() {
@@ -130,6 +149,8 @@ export function PageAbonnement() {
 
   const { langue, dict, t } = utiliserTraduction();
   const ab = dict.abonnementPage;
+  const pd = dict.paiementsEtDons;
+  const pda = pd.abonnement;
   const entreprise = obtenirEntrepriseActive();
   const plateforme = obtenirConfigPlateforme();
   const activeCompanyId = entreprise.settings.id;
@@ -215,12 +236,10 @@ export function PageAbonnement() {
     }
   }, [paiementEnAttente?.id, paiementEnAttente?.paymentMethod, paiementEnAttente?.proofReference, paiementEnAttente?.proofNote]);
 
-  const moyenSelectionne = useMemo(
-    () =>
-      MOYENS_PAIEMENT_OFFICIELS.find((m) => m.code === selectedMethodCode) ||
-      MOYENS_PAIEMENT_OFFICIELS[0],
-    [selectedMethodCode]
-  );
+  const moyenSelectionne = useMemo(() => {
+    const liste = obtenirMoyensPaiementLocalises(langue);
+    return liste.find((m) => m.code === selectedMethodCode) || liste[0];
+  }, [selectedMethodCode, langue]);
 
   const conversionAttente = useMemo(() => {
     if (!paiementEnAttente) return null;
@@ -287,7 +306,8 @@ export function PageAbonnement() {
   ): DonneesRecuPaiement => {
     const moyen =
       trouverMoyenPaiement(
-        moyenForcage || p.paymentMethod || p.gatewayCode || p.provider
+        moyenForcage || p.paymentMethod || p.gatewayCode || p.provider,
+        langue
       ) || moyenSelectionne;
     const conv = calculerConversionPaiement(p.amountCents, p.currency, moyen);
     const convertedCents =
@@ -295,16 +315,25 @@ export function PageAbonnement() {
         ? p.convertedAmountCents
         : conv.convertedAmountCents;
     const convertedCurr = p.convertedCurrency || conv.convertedCurrency;
+    const nomPlateforme = plateforme.platformName || 'ClairLivre';
+    const nomPlan = libelleForfaitLocalise(
+      dict.abonnementSelecteur.plansDefaults,
+      p.planCode,
+      p.planNameSnapshot || p.planName
+    );
     return {
       type: 'abonnement',
-      platformName: plateforme.platformName || 'ClairLivre',
+      platformName: nomPlateforme,
       transactionReference: p.transactionReference,
       proofReference: p.proofReference || p.providerTransactionId || undefined,
-      statusLabel: libelleStatutPaiementRecu(p.status),
+      statusLabel: libelleStatutPaiementRecu(pd.recu, p.status),
       dateIso: p.paidAt || p.proofSubmittedAt || p.createdAt,
-      payerName: p.initiatedByName || currentUserName || 'Client ClairLivre',
+      payerName:
+        p.initiatedByName ||
+        currentUserName ||
+        t('paiementsEtDons.recu.clientDefaut', { platform: nomPlateforme }),
       companyName: entreprise.settings.name,
-      planLabel: `${p.planNameSnapshot || p.planName || p.planCode} (${libelleCycle(ab, p.billingCycle)})`,
+      planLabel: `${nomPlan} (${libelleCycle(ab, p.billingCycle)})`,
       baseAmountCents: p.amountCents,
       baseCurrency: p.currency,
       moyen,
@@ -358,8 +387,8 @@ export function PageAbonnement() {
     const refNet = proofReference.trim();
     if (refNet.length < 3) {
       afficherNotification({
-        title: 'Référence de transfert requise',
-        description: 'Saisissez la référence de votre transfert (au moins 3 caractères).',
+        title: pda.refRequiseTitre,
+        description: pda.refRequiseDesc,
         variant: 'erreur',
       });
       return;
@@ -404,9 +433,8 @@ export function PageAbonnement() {
     e.preventDefault();
     if (!estAdminPlateforme) {
       afficherNotification({
-        title: 'Action non autorisée',
-        description:
-          "Seul l'administrateur de la plateforme peut modifier les tarifs commerciaux.",
+        title: pda.actionNonAutoriseeTitre,
+        description: pda.actionNonAutoriseeDesc,
         variant: 'erreur',
       });
       return;
@@ -448,7 +476,7 @@ export function PageAbonnement() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <BoutonSecondaire onClick={() => setModaleDonOuverte(true)}>
-              <Heart className="w-3.5 h-3.5 text-rose-600" /> Faire un don
+              <Heart className="w-3.5 h-3.5 text-rose-600" /> {pd.faireUnDon}
             </BoutonSecondaire>
             <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
               <RefreshCw className="w-3.5 h-3.5" /> {ab.actualiserEtatServeur}
@@ -501,11 +529,11 @@ export function PageAbonnement() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <CarteStatistique
           label={ab.kpiForfaitActif}
-          value={
-            abonnement?.planNameSnapshot ||
-            planActuel?.name ||
-            dict.abonnementSelecteur.plansDefaults.proName
-          }
+          value={libelleForfaitLocalise(
+            dict.abonnementSelecteur.plansDefaults,
+            abonnement?.planCode || planActuel?.code,
+            abonnement?.planNameSnapshot || planActuel?.name
+          )}
           meta={libelleModalite(ab, abonnement?.modality)}
           tone={abonnement?.status === 'expire' ? 'danger' : 'positive'}
         />
@@ -562,14 +590,14 @@ export function PageAbonnement() {
         <div ref={blocPaiementRef}>
           <Carte
             title={ab.cartePaiementTitre}
-            subtitle="Sélectionnez un moyen de paiement ci-dessous pour afficher le montant converti, copier les coordonnées et soumettre votre référence de transfert."
+            subtitle={pda.cartePaiementSousTitre}
             action={
               <div className="flex flex-wrap items-center gap-2">
                 {paiementEnAttente && (
                   <BoutonSecondaire
                     onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
                   >
-                    <Download className="w-3.5 h-3.5" /> Reçu
+                    <Download className="w-3.5 h-3.5" /> {pd.recuCourt}
                   </BoutonSecondaire>
                 )}
                 <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
@@ -607,7 +635,8 @@ export function PageAbonnement() {
                             →{' '}
                             {formaterMontantDeviseSimple(
                               conversionAttente.convertedAmountCents,
-                              conversionAttente.convertedCurrency
+                              conversionAttente.convertedCurrency,
+                              langue
                             )}{' '}
                             ({moyenSelectionne.name})
                           </div>
@@ -621,7 +650,7 @@ export function PageAbonnement() {
                         <LogoMoyenPaiement moyen={moyenSelectionne} taille="xs" />
                         <div className="min-w-0">
                           <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                            Moyen sélectionné
+                            {pda.moyenSelectionne}
                           </div>
                           <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {moyenSelectionne.name} · {moyenSelectionne.actionLabel}
@@ -633,18 +662,20 @@ export function PageAbonnement() {
                           {ab.forfaitViseLabel}
                         </div>
                         <div className="font-semibold text-slate-900 dark:text-slate-100">
-                          {paiementEnAttente.planNameSnapshot ||
-                            paiementEnAttente.planName ||
-                            paiementEnAttente.planCode}{' '}
+                          {libelleForfaitLocalise(
+                            dict.abonnementSelecteur.plansDefaults,
+                            paiementEnAttente.planCode,
+                            paiementEnAttente.planNameSnapshot || paiementEnAttente.planName
+                          )}{' '}
                           ({libelleCycle(ab, paiementEnAttente.billingCycle)})
                         </div>
                       </div>
                       <div>
                         <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                          Taux de change appliqué
+                          {pd.tauxChangeApplique}
                         </div>
                         <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                          {conversionAttente.rateLabel}
+                          {moyenSelectionne.rateDisplay}
                         </div>
                       </div>
                     </div>
@@ -656,17 +687,15 @@ export function PageAbonnement() {
                       <div className="flex items-start gap-2.5 min-w-0">
                         <CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                         <div className="min-w-0">
-                          <div className="font-bold">
-                            Preuve de paiement transmise — en cours de vérification
-                          </div>
+                          <div className="font-bold">{pda.preuveTransmiseTitre}</div>
                           <div className="text-[11px] mt-0.5 text-sky-800 dark:text-sky-200">
-                            Moyen :{' '}
+                            {pda.moyenCol} :{' '}
                             <strong>
-                              {trouverMoyenPaiement(paiementEnAttente.paymentMethod)?.name ||
+                              {trouverMoyenPaiement(paiementEnAttente.paymentMethod, langue)?.name ||
                                 paiementEnAttente.provider ||
                                 moyenSelectionne.name}
                             </strong>{' '}
-                            · Réf. transfert :{' '}
+                            · {pd.refCourte}{' '}
                             <code className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900 font-mono font-bold">
                               {paiementEnAttente.proofReference ||
                                 paiementEnAttente.providerTransactionId}
@@ -674,7 +703,10 @@ export function PageAbonnement() {
                             {paiementEnAttente.proofSubmittedAt && (
                               <span>
                                 {' '}
-                                · Envoyée le {formaterDateTimeFr(paiementEnAttente.proofSubmittedAt)}
+                                ·{' '}
+                                {t('paiementsEtDons.abonnement.envoyeeLe', {
+                                  date: formaterDateTimeFr(paiementEnAttente.proofSubmittedAt),
+                                })}
                               </span>
                             )}
                           </div>
@@ -683,7 +715,7 @@ export function PageAbonnement() {
                       <BoutonSecondaire
                         onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
                       >
-                        <Receipt className="w-3.5 h-3.5" /> Voir le reçu
+                        <Receipt className="w-3.5 h-3.5" /> {pd.voirRecu}
                       </BoutonSecondaire>
                     </div>
                   )}
@@ -692,7 +724,7 @@ export function PageAbonnement() {
                   <div className="space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                        1. Choisissez votre moyen de paiement (7 options disponibles)
+                        {pda.etape1Titre}
                       </h3>
                       <button
                         type="button"
@@ -700,8 +732,8 @@ export function PageAbonnement() {
                         className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                       >
                         {afficherToutesCoordonnees
-                          ? 'Masquer le répertoire complet'
-                          : 'Afficher toutes les coordonnées'}
+                          ? pd.masquerRepertoire
+                          : pd.afficherToutesCoordonnees}
                       </button>
                     </div>
                     <GrilleMoyensPaiement
@@ -715,7 +747,9 @@ export function PageAbonnement() {
                   {/* Étape 2 : Coordonnées détaillées & copiables du moyen sélectionné */}
                   <div className="space-y-2.5">
                     <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                      2. Effectuez le transfert avec ces coordonnées ({moyenSelectionne.name})
+                      {t('paiementsEtDons.abonnement.etape2Titre', {
+                        method: moyenSelectionne.name,
+                      })}
                     </h3>
                     <CarteCoordonneesMoyen
                       moyen={moyenSelectionne}
@@ -738,7 +772,7 @@ export function PageAbonnement() {
                       className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4"
                     >
                       <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                        3. Confirmez votre référence de transaction / preuve de paiement
+                        {pda.etape3Titre}
                       </h3>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -747,7 +781,7 @@ export function PageAbonnement() {
                             htmlFor="preuve-reference"
                             className="block font-semibold mb-1 text-slate-800 dark:text-slate-200"
                           >
-                            Référence de transfert / ID SMS / bordereau *
+                            {pda.refLabel}
                           </label>
                           <input
                             id="preuve-reference"
@@ -759,12 +793,12 @@ export function PageAbonnement() {
                             onChange={(e) => setProofReference(e.target.value)}
                             placeholder={
                               moyenSelectionne.code === 'moncash'
-                                ? 'Ex. MC-98234102'
+                                ? 'MC-98234102'
                                 : moyenSelectionne.code === 'natcash_agent'
-                                  ? 'Ex. NC-774512'
+                                  ? 'NC-774512'
                                   : moyenSelectionne.code === 'zelle_usd'
-                                    ? 'Ex. ZELLE-AB123456'
-                                    : 'Ex. BORD-2026-00481'
+                                    ? 'ZELLE-AB123456'
+                                    : pda.refPlaceholderBord
                             }
                             className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                           />
@@ -774,7 +808,7 @@ export function PageAbonnement() {
                             htmlFor="preuve-note"
                             className="block font-semibold mb-1 text-slate-800 dark:text-slate-200"
                           >
-                            Nom de l'expéditeur ou note (optionnel)
+                            {pda.noteLabel}
                           </label>
                           <input
                             id="preuve-note"
@@ -782,7 +816,7 @@ export function PageAbonnement() {
                             maxLength={500}
                             value={proofNote}
                             onChange={(e) => setProofNote(e.target.value)}
-                            placeholder="Ex. Envoyé depuis +509 3XXX-XXXX"
+                            placeholder={pda.notePlaceholder}
                             className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                           />
                         </div>
@@ -791,7 +825,7 @@ export function PageAbonnement() {
                       {/* Récapitulatif complet avant confirmation */}
                       <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-3.5 space-y-2">
                         <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Récapitulatif avant confirmation
+                          {pda.recapAvantConfirmation}
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
@@ -808,15 +842,15 @@ export function PageAbonnement() {
                                 <span className="font-mono font-semibold">
                                   {moyenSelectionne.accountValue}
                                 </span>{' '}
-                                · Titulaire : <strong>{moyenSelectionne.holderName}</strong>
+                                · {pd.titulaire} : <strong>{moyenSelectionne.holderName}</strong>
                               </div>
                               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Réf. :{' '}
+                                {pd.refCourte} :{' '}
                                 <span className="font-mono">
                                   {paiementEnAttente.transactionReference}
                                 </span>{' '}
-                                · Taux :{' '}
-                                <span className="font-mono">{conversionAttente.rateLabel}</span>
+                                · {pd.taux} :{' '}
+                                <span className="font-mono">{moyenSelectionne.rateDisplay}</span>
                               </div>
                             </div>
                           </div>
@@ -824,11 +858,12 @@ export function PageAbonnement() {
                             <div className="font-mono font-bold text-sm text-emerald-700 dark:text-emerald-400">
                               {formaterMontantDeviseSimple(
                                 conversionAttente.convertedAmountCents,
-                                conversionAttente.convertedCurrency
+                                conversionAttente.convertedCurrency,
+                                langue
                               )}
                             </div>
                             <div className="text-[10px] font-mono text-slate-500">
-                              Base :{' '}
+                              {pd.baseLabel} :{' '}
                               {formaterMontantAbonnement(
                                 paiementEnAttente.amountCents,
                                 paiementEnAttente.currency
@@ -857,15 +892,15 @@ export function PageAbonnement() {
                             )
                           }
                         >
-                          <Download className="w-3.5 h-3.5" /> Aperçu / Reçu
+                          <Download className="w-3.5 h-3.5" /> {pd.apercuRecu}
                         </BoutonSecondaire>
                         <BoutonPrincipal type="submit" disabled={preuveEnCours}>
                           <Send className="w-3.5 h-3.5" />{' '}
                           {preuveEnCours
-                            ? 'Envoi en cours...'
+                            ? pda.envoiEnCours
                             : paiementEnAttente.status === 'EN_VERIFICATION'
-                              ? 'Mettre à jour la référence de paiement'
-                              : 'Soumettre la confirmation de paiement'}
+                              ? pda.majReference
+                              : pda.soumettreConfirmation}
                         </BoutonPrincipal>
                       </div>
                     </form>
@@ -876,7 +911,7 @@ export function PageAbonnement() {
                     <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                        Superadmin plateforme : valider ou refuser cette transaction après contrôle.
+                        {pda.superadminNote}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <BoutonPrincipal
@@ -888,7 +923,7 @@ export function PageAbonnement() {
                             })
                           }
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Valider & activer Pro
+                          <CheckCircle2 className="w-3.5 h-3.5" /> {pda.validerActiverPro}
                         </BoutonPrincipal>
                         <BoutonSecondaire
                           disabled={preuveEnCours}
@@ -896,11 +931,11 @@ export function PageAbonnement() {
                             void validerPaiementAdminAction({
                               transactionReference: paiementEnAttente.transactionReference,
                               outcome: 'ECHOUE',
-                              reason: 'Preuve de paiement refusée par l’administrateur.',
+                              reason: pda.raisonRefusAdmin,
                             })
                           }
                         >
-                          <X className="w-3.5 h-3.5" /> Refuser
+                          <X className="w-3.5 h-3.5" /> {pda.refuser}
                         </BoutonSecondaire>
                       </div>
                     </div>
@@ -910,7 +945,10 @@ export function PageAbonnement() {
                   {estProprietaire && gateway.devSimulationAllowed && (
                     <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {ab.envDevActif} (enregistre le moyen « {moyenSelectionne.name} » et génère le reçu)
+                        {ab.envDevActif}{' '}
+                        {t('paiementsEtDons.abonnement.devSimDetail', {
+                          method: moyenSelectionne.name,
+                        })}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
                         <BoutonPrincipal
@@ -1112,14 +1150,14 @@ export function PageAbonnement() {
           subtitle={
             estAdminPlateforme
               ? ab.configTarifsSousTitre
-              : "Grille tarifaire officielle définie par l'administrateur de la plateforme (consultation en lecture seule)."
+              : pda.tarifsLectureSeuleSousTitre
           }
           action={
             estAdminPlateforme ? (
               <Settings className="w-4 h-4 text-emerald-600" />
             ) : (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                <Lock className="w-3 h-3" /> Lecture seule · Admin plateforme
+                <Lock className="w-3 h-3" /> {pda.tarifsLectureSeuleBadge}
               </span>
             )
           }
@@ -1128,10 +1166,7 @@ export function PageAbonnement() {
             {!estAdminPlateforme && (
               <div className="px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-[11px] text-slate-600 dark:text-slate-300 flex items-start gap-2">
                 <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
-                <span>
-                  Ces tarifs commerciaux sont verrouillés pour les comptes entreprises et réservés
-                  exclusivement au superadministrateur de la plateforme.
-                </span>
+                <span>{pda.tarifsVerrouillesNote}</span>
               </div>
             )}
 
@@ -1283,16 +1318,17 @@ export function PageAbonnement() {
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
                     <th className="py-2 pr-3 font-medium">{ab.colReference}</th>
-                    <th className="py-2 pr-3 font-medium">Moyen</th>
+                    <th className="py-2 pr-3 font-medium">{pda.moyenCol}</th>
                     <th className="py-2 pr-3 font-medium text-right">{ab.colMontant}</th>
                     <th className="py-2 pr-2 font-medium">{ab.colStatut}</th>
-                    <th className="py-2 font-medium text-right">Reçu</th>
+                    <th className="py-2 font-medium text-right">{pd.recuCourt}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
                   {paiements.map((p) => {
                     const moyenLigne = trouverMoyenPaiement(
-                      p.paymentMethod || p.gatewayCode || p.provider
+                      p.paymentMethod || p.gatewayCode || p.provider,
+                      langue
                     );
                     return (
                       <tr key={p.id}>
@@ -1303,7 +1339,7 @@ export function PageAbonnement() {
                           </div>
                           {(p.proofReference || p.providerTransactionId) && (
                             <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                              Réf. : {p.proofReference || p.providerTransactionId}
+                              {pd.refCourte} : {p.proofReference || p.providerTransactionId}
                             </div>
                           )}
                         </td>
@@ -1324,7 +1360,7 @@ export function PageAbonnement() {
                             <span className="text-slate-500 dark:text-slate-400 text-[11px]">
                               {p.provider && p.provider !== 'non_configuree'
                                 ? p.provider
-                                : 'À choisir'}
+                                : pd.aChoisir}
                             </span>
                           )}
                         </td>
@@ -1339,7 +1375,8 @@ export function PageAbonnement() {
                               <div className="text-[10px] text-emerald-700 dark:text-emerald-400">
                                 {formaterMontantDeviseSimple(
                                   p.convertedAmountCents,
-                                  p.convertedCurrency
+                                  p.convertedCurrency,
+                                  langue
                                 )}
                               </div>
                             )}
@@ -1352,9 +1389,9 @@ export function PageAbonnement() {
                             type="button"
                             onClick={() => setRecuActif(construireDonneesRecu(p))}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                            title="Voir ou télécharger le reçu"
+                            title={pd.voirOuTelechargerRecu}
                           >
-                            <Download className="w-3 h-3" /> Reçu
+                            <Download className="w-3 h-3" /> {pd.recuCourt}
                           </button>
                         </td>
                       </tr>

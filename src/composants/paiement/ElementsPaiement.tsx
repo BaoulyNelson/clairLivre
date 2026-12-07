@@ -12,17 +12,20 @@ import {
   Printer,
 } from 'lucide-react';
 import {
-  MOYENS_PAIEMENT_OFFICIELS,
-  REPERTOIRE_COORDONNEES_RAPIDES,
   calculerConversionPaiement,
   copierTextePressePapiers,
   formaterMontantDeviseSimple,
+  localiserMoyenPaiement,
+  obtenirLocaleIntlPaiement,
+  obtenirMoyensPaiementLocalises,
+  obtenirRepertoireCoordonneesLocalise,
   telechargerRecuPaiement,
   trouverMoyenPaiement,
   type CodeMoyenPaiement,
   type DonneesRecuPaiement,
   type MoyenPaiementDefinition,
 } from '../../services/moyensPaiement';
+import { utiliserTraduction } from '../../traductions';
 import {
   BoutonPrincipal,
   BoutonSecondaire,
@@ -83,13 +86,16 @@ export function LogoMoyenPaiement({
 
 export function BoutonCopier({
   valeur,
-  label = 'Copier',
+  label,
   compact = false,
 }: {
   valeur: string;
   label?: string;
   compact?: boolean;
 }) {
+  const { dict } = utiliserTraduction();
+  const pd = dict.paiementsEtDons;
+  const texteBouton = label ?? pd.copier;
   const [copie, setCopie] = useState(false);
 
   const gererCopie = async () => {
@@ -104,7 +110,7 @@ export function BoutonCopier({
     <button
       type="button"
       onClick={() => void gererCopie()}
-      aria-label={`${label} : ${valeur}`}
+      aria-label={`${texteBouton} : ${valeur}`}
       className={`inline-flex items-center gap-1 rounded-md border font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
         compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-[11px]'
       } ${
@@ -116,12 +122,12 @@ export function BoutonCopier({
       {copie ? (
         <>
           <Check className="w-3 h-3" />
-          <span>Copié !</span>
+          <span>{pd.copieOk}</span>
         </>
       ) : (
         <>
           <Copy className="w-3 h-3" />
-          <span>{label}</span>
+          <span>{texteBouton}</span>
         </>
       )}
     </button>
@@ -141,13 +147,16 @@ export function GrilleMoyensPaiement({
   baseCurrency: string;
   compact?: boolean;
 }) {
+  const { langue } = utiliserTraduction();
+  const moyens = obtenirMoyensPaiementLocalises(langue);
+
   return (
     <div
       className={`grid grid-cols-1 ${
         compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'
       } gap-2.5`}
     >
-      {MOYENS_PAIEMENT_OFFICIELS.map((moyen) => {
+      {moyens.map((moyen) => {
         const actif = moyen.code === selectedCode;
         const conv = calculerConversionPaiement(baseAmountCents, baseCurrency, moyen);
         return (
@@ -180,7 +189,11 @@ export function GrilleMoyensPaiement({
                   {moyen.rateDisplay}
                 </span>
                 <span className="text-xs font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
-                  {formaterMontantDeviseSimple(conv.convertedAmountCents, conv.convertedCurrency)}
+                  {formaterMontantDeviseSimple(
+                    conv.convertedAmountCents,
+                    conv.convertedCurrency,
+                    langue
+                  )}
                 </span>
               </div>
             </div>
@@ -202,36 +215,44 @@ export function CarteCoordonneesMoyen({
   convertedAmountCents: number;
   convertedCurrency: string;
 }) {
+  const { langue, dict, t } = utiliserTraduction();
+  const pd = dict.paiementsEtDons;
+  const moyenLoc = localiserMoyenPaiement(moyen, langue);
+
   const resumeComplet = [
-    `${moyen.name} (${moyen.rateDisplay})`,
-    ...moyen.coordonnees.map((c) => `${c.label} : ${c.value}`),
-    `Montant à envoyer : ${formaterMontantDeviseSimple(convertedAmountCents, convertedCurrency)}`,
-    ...(referenceMemo ? [`Référence / Mémo : ${referenceMemo}`] : []),
+    `${moyenLoc.name} (${moyenLoc.rateDisplay})`,
+    ...moyenLoc.coordonnees.map((c) => `${c.label} : ${c.value}`),
+    `${pd.montantAEnvoyer} : ${formaterMontantDeviseSimple(
+      convertedAmountCents,
+      convertedCurrency,
+      langue
+    )}`,
+    ...(referenceMemo ? [`${pd.referenceMemo} : ${referenceMemo}`] : []),
   ].join('\n');
 
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <LogoMoyenPaiement moyen={moyen} taille="md" />
+          <LogoMoyenPaiement moyen={moyenLoc} taille="md" />
           <div className="min-w-0">
             <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
-              {moyen.name}
+              {moyenLoc.name}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              {moyen.actionLabel} · <span className="font-mono">{moyen.rateDisplay}</span>
+              {moyenLoc.actionLabel} · <span className="font-mono">{moyenLoc.rateDisplay}</span>
             </div>
           </div>
         </div>
-        <BoutonCopier valeur={resumeComplet} label="Tout copier" />
+        <BoutonCopier valeur={resumeComplet} label={pd.toutCopier} />
       </div>
 
       <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed bg-slate-50 dark:bg-slate-900/70 rounded-lg px-3 py-2 border border-slate-100 dark:border-slate-800">
-        {moyen.instructions}
+        {moyenLoc.instructions}
       </p>
 
       <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800 overflow-hidden">
-        {moyen.coordonnees.map((champ) => (
+        {moyenLoc.coordonnees.map((champ) => (
           <div
             key={champ.id}
             className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-white dark:bg-slate-950 text-xs"
@@ -251,11 +272,11 @@ export function CarteCoordonneesMoyen({
         ))}
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs">
           <span className="font-semibold text-emerald-900 dark:text-emerald-200">
-            Montant exact à transférer ({convertedCurrency})
+            {t('paiementsEtDons.montantExactATransferer', { currency: convertedCurrency })}
           </span>
           <div className="flex items-center gap-2">
             <span className="font-mono tabular-nums font-bold text-sm text-emerald-700 dark:text-emerald-300">
-              {formaterMontantDeviseSimple(convertedAmountCents, convertedCurrency)}
+              {formaterMontantDeviseSimple(convertedAmountCents, convertedCurrency, langue)}
             </span>
             <BoutonCopier
               valeur={(convertedAmountCents / 100).toFixed(2)}
@@ -265,7 +286,9 @@ export function CarteCoordonneesMoyen({
         </div>
         {referenceMemo && (
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-900/60 text-xs">
-            <span className="text-slate-500 dark:text-slate-400">Référence à indiquer en mémo</span>
+            <span className="text-slate-500 dark:text-slate-400">
+              {pd.referenceIndiquerMemo}
+            </span>
             <div className="flex items-center gap-2">
               <code className="font-mono font-bold text-slate-900 dark:text-slate-100">
                 {referenceMemo}
@@ -276,10 +299,10 @@ export function CarteCoordonneesMoyen({
         )}
       </div>
 
-      {moyen.accountNote && (
+      {moyenLoc.accountNote && (
         <div className="flex items-start gap-2 text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-lg px-3 py-2">
           <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>{moyen.accountNote}</span>
+          <span>{moyenLoc.accountNote}</span>
         </div>
       )}
     </div>
@@ -293,14 +316,18 @@ export function RepertoireCoordonneesComplet({
   onSelectMethod?: (code: CodeMoyenPaiement) => void;
   selectedCode?: CodeMoyenPaiement;
 }) {
+  const { langue, dict } = utiliserTraduction();
+  const pd = dict.paiementsEtDons;
+  const repertoire = obtenirRepertoireCoordonneesLocalise(langue);
+
   return (
     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-2.5">
       <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-        Toutes les coordonnées de paiement officielles (copie rapide)
+        {pd.repertoireCompletTitre}
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-        {REPERTOIRE_COORDONNEES_RAPIDES.map((item) => {
-          const moyen = trouverMoyenPaiement(item.methodCode)!;
+        {repertoire.map((item) => {
+          const moyen = trouverMoyenPaiement(item.methodCode, langue)!;
           const actif = selectedCode === item.methodCode;
           return (
             <div
@@ -346,11 +373,16 @@ export function ApercuRecuPaiementModal({
   donnees: DonneesRecuPaiement | null;
   onClose: () => void;
 }) {
+  const { langue, dict, t } = utiliserTraduction();
   if (!donnees) return null;
+
+  const pd = dict.paiementsEtDons;
+  const rc = pd.recu;
+  const moyenLoc = localiserMoyenPaiement(donnees.moyen, langue);
 
   const dateFormatee = (() => {
     try {
-      return new Intl.DateTimeFormat('fr-FR', {
+      return new Intl.DateTimeFormat(obtenirLocaleIntlPaiement(langue), {
         dateStyle: 'long',
         timeStyle: 'short',
       }).format(new Date(donnees.dateIso));
@@ -363,22 +395,22 @@ export function ApercuRecuPaiementModal({
     <Modale
       open={Boolean(donnees)}
       onClose={onClose}
-      title={donnees.type === 'don' ? 'Reçu de don' : "Reçu de paiement d'abonnement"}
+      title={donnees.type === 'don' ? rc.titreDon : rc.titreAbonnement}
       subtitle={donnees.transactionReference}
       maxWidthClass="max-w-xl"
     >
       <div className="space-y-4 text-xs">
         <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <LogoMoyenPaiement moyen={donnees.moyen} taille="lg" />
+            <LogoMoyenPaiement moyen={moyenLoc} taille="lg" />
             <div className="min-w-0">
               <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                {donnees.moyen.name}
+                {moyenLoc.name}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                {donnees.moyen.actionLabel} · Taux :{' '}
+                {moyenLoc.actionLabel} · {pd.taux} :{' '}
                 <strong className="font-mono text-slate-700 dark:text-slate-200">
-                  {donnees.rateDisplay}
+                  {moyenLoc.rateDisplay}
                 </strong>
               </div>
             </div>
@@ -390,46 +422,48 @@ export function ApercuRecuPaiementModal({
 
         <dl className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 px-4">
           <div className="py-2.5 flex justify-between gap-3">
-            <dt className="text-slate-500 dark:text-slate-400">Référence ClairLivre</dt>
+            <dt className="text-slate-500 dark:text-slate-400">
+              {t('paiementsEtDons.recu.referencePlateforme', { platform: donnees.platformName })}
+            </dt>
             <dd className="font-mono font-bold text-slate-900 dark:text-slate-100">
               {donnees.transactionReference}
             </dd>
           </div>
           {donnees.proofReference && (
             <div className="py-2.5 flex justify-between gap-3">
-              <dt className="text-slate-500 dark:text-slate-400">Référence transfert / preuve</dt>
+              <dt className="text-slate-500 dark:text-slate-400">{rc.referencePreuve}</dt>
               <dd className="font-mono font-bold text-slate-900 dark:text-slate-100">
                 {donnees.proofReference}
               </dd>
             </div>
           )}
           <div className="py-2.5 flex justify-between gap-3">
-            <dt className="text-slate-500 dark:text-slate-400">Date</dt>
+            <dt className="text-slate-500 dark:text-slate-400">{rc.date}</dt>
             <dd className="text-slate-900 dark:text-slate-100">{dateFormatee}</dd>
           </div>
           <div className="py-2.5 flex justify-between gap-3">
-            <dt className="text-slate-500 dark:text-slate-400">Payeur</dt>
+            <dt className="text-slate-500 dark:text-slate-400">{rc.payeur}</dt>
             <dd className="font-semibold text-slate-900 dark:text-slate-100">{donnees.payerName}</dd>
           </div>
           {donnees.companyName && (
             <div className="py-2.5 flex justify-between gap-3">
-              <dt className="text-slate-500 dark:text-slate-400">Entreprise</dt>
+              <dt className="text-slate-500 dark:text-slate-400">{rc.entreprise}</dt>
               <dd className="font-semibold text-slate-900 dark:text-slate-100">
                 {donnees.companyName}
               </dd>
             </div>
           )}
           <div className="py-2.5 flex justify-between gap-3">
-            <dt className="text-slate-500 dark:text-slate-400">Objet</dt>
+            <dt className="text-slate-500 dark:text-slate-400">{rc.objet}</dt>
             <dd className="font-semibold text-slate-900 dark:text-slate-100">{donnees.planLabel}</dd>
           </div>
         </dl>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 p-4 space-y-1.5">
           <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2">
-            Coordonnées bénéficiaire utilisées
+            {rc.coordonneesBeneficiaireUtilisees}
           </div>
-          {donnees.moyen.coordonnees.map((c) => (
+          {moyenLoc.coordonnees.map((c) => (
             <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
               <span className="text-slate-500 dark:text-slate-400">{c.label}</span>
               <span
@@ -445,35 +479,41 @@ export function ApercuRecuPaiementModal({
 
         <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 space-y-1.5">
           <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-300">
-            <span>Montant de référence ({donnees.baseCurrency})</span>
+            <span>
+              {t('paiementsEtDons.recu.montantReference', { currency: donnees.baseCurrency })}
+            </span>
             <span className="font-mono font-semibold">
-              {formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency)}
+              {formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency, langue)}
             </span>
           </div>
           <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-300">
-            <span>Taux appliqué</span>
-            <span className="font-mono">{donnees.rateDisplay}</span>
+            <span>{pd.tauxApplique}</span>
+            <span className="font-mono">{moyenLoc.rateDisplay}</span>
           </div>
           <div className="flex justify-between gap-2 pt-2 border-t border-emerald-200 dark:border-emerald-800 text-sm font-bold text-slate-900 dark:text-slate-100">
-            <span>Montant payé / à transférer</span>
+            <span>{rc.montantPayeATransferer}</span>
             <span className="font-mono text-emerald-700 dark:text-emerald-300">
-              {formaterMontantDeviseSimple(donnees.convertedAmountCents, donnees.convertedCurrency)}
+              {formaterMontantDeviseSimple(
+                donnees.convertedAmountCents,
+                donnees.convertedCurrency,
+                langue
+              )}
             </span>
           </div>
         </div>
 
         {donnees.note && (
           <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300">
-            <strong>Note :</strong> {donnees.note}
+            <strong>{pd.note} :</strong> {donnees.note}
           </div>
         )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
           <BoutonSecondaire onClick={() => window.print()}>
-            <Printer className="w-3.5 h-3.5" /> Imprimer
+            <Printer className="w-3.5 h-3.5" /> {pd.imprimer}
           </BoutonSecondaire>
-          <BoutonPrincipal onClick={() => telechargerRecuPaiement(donnees)}>
-            <Download className="w-3.5 h-3.5" /> Télécharger le reçu PDF
+          <BoutonPrincipal onClick={() => telechargerRecuPaiement(donnees, langue)}>
+            <Download className="w-3.5 h-3.5" /> {pd.telechargerRecuPdf}
           </BoutonPrincipal>
         </div>
       </div>

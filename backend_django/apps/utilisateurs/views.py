@@ -214,8 +214,28 @@ class ClairLivreTokenRefreshView(TokenRefreshView):
         try:
             serializer.is_valid(raise_exception=True)
         except (TokenError, InvalidToken) as exc:
+            codes_err = exc.get_codes() if hasattr(exc, "get_codes") else None
+            detail_err = exc.detail if hasattr(exc, "detail") else exc
+            est_mdp_requis = (
+                codes_err == "password_change_required"
+                or (isinstance(codes_err, dict) and "password_change_required" in codes_err.values())
+                or (isinstance(detail_err, dict) and detail_err.get("code") == "password_change_required")
+            )
+            if isinstance(detail_err, dict) and detail_err.get("detail"):
+                detail_str = str(detail_err["detail"])
+            else:
+                detail_str = str(detail_err)
+            if est_mdp_requis:
+                return Response(
+                    {
+                        "ok": False,
+                        "detail": detail_str,
+                        "code": "password_change_required",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             resp_err = Response(
-                {"ok": False, "detail": str(exc.detail if hasattr(exc, "detail") else exc), "code": "token_not_valid"},
+                {"ok": False, "detail": detail_str, "code": "token_not_valid"},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
             if via_cookie:
@@ -481,6 +501,30 @@ class ConnexionJwtView(APIView):
 
         utilisateur = correspondances[0] if correspondances else None
         if (
+            utilisateur
+            and utilisateur.is_active
+            and utilisateur.auth_provider == Utilisateur.FournisseurAuth.GOOGLE
+            and not utilisateur.has_usable_password()
+        ):
+            enregistrer_evenement_limite("auth_ip", ip)
+            enregistrer_evenement_limite("auth_ident", ident_norm)
+            msg_google = (
+                "Ce compte a été créé avec Google et n'a pas encore de mot de passe. "
+                "Cliquez sur « Continuer avec Google » pour vous connecter "
+                "(vous pourrez ensuite définir un mot de passe dans « Mon profil »)."
+            )
+            return Response(
+                {
+                    "ok": False,
+                    "code": "GOOGLE_ACCOUNT_ONLY",
+                    "authProvider": "google",
+                    "detail": msg_google,
+                    "error": msg_google,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        if (
             not utilisateur
             or not utilisateur.is_active
             or not utilisateur.has_usable_password()
@@ -670,6 +714,31 @@ class ConnexionTelephoneView(APIView):
             )
 
         utilisateur = correspondances[0] if correspondances else None
+        if (
+            utilisateur
+            and utilisateur.phone_verified
+            and utilisateur.is_active
+            and utilisateur.auth_provider == Utilisateur.FournisseurAuth.GOOGLE
+            and not utilisateur.has_usable_password()
+        ):
+            enregistrer_evenement_limite("auth_ip", ip)
+            enregistrer_evenement_limite("auth_ident", phone_e164)
+            msg_google = (
+                "Ce compte a été créé avec Google et n'a pas encore de mot de passe. "
+                "Connectez-vous avec Google, puis définissez un mot de passe dans « Mon profil » "
+                "pour activer la connexion par téléphone."
+            )
+            return Response(
+                {
+                    "ok": False,
+                    "code": "GOOGLE_ACCOUNT_ONLY",
+                    "authProvider": "google",
+                    "detail": msg_google,
+                    "error": msg_google,
+                },
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
         if (
             not utilisateur
             or not utilisateur.phone_verified
@@ -1519,6 +1588,20 @@ class AccepterInvitationView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if request.user and request.user.is_authenticated:
+            email_connecte = (request.user.email or "").strip().lower()
+            if email_connecte and email_connecte != email:
+                return Response(
+                    {
+                        "detail": (
+                            f"Vous êtes actuellement connecté avec {email_connecte}, mais cette invitation "
+                            f"est réservée à {email}. Déconnectez-vous d'abord pour l'accepter."
+                        ),
+                        "code": "invitation_email_mismatch",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         utilisateur_existant = Utilisateur.objects.filter(email__iexact=email).first()
         statut_http = status.HTTP_201_CREATED
         payload_snap = None
@@ -1530,6 +1613,27 @@ class AccepterInvitationView(APIView):
                 and request.user.email.strip().lower() == email
             )
             if not est_connecte_meme_email:
+                if (
+                    utilisateur_existant.is_active
+                    and utilisateur_existant.auth_provider == Utilisateur.FournisseurAuth.GOOGLE
+                    and not utilisateur_existant.has_usable_password()
+                ):
+                    enregistrer_evenement_limite("auth_ip", ip)
+                    enregistrer_evenement_limite("auth_ident", email)
+                    msg_inv_google = (
+                        "Ce compte a été créé avec Google et n'a pas encore de mot de passe. "
+                        "Cliquez sur « Continuer avec Google » pour accepter cette invitation."
+                    )
+                    return Response(
+                        {
+                            "ok": False,
+                            "code": "GOOGLE_ACCOUNT_ONLY",
+                            "authProvider": "google",
+                            "detail": msg_inv_google,
+                            "error": msg_inv_google,
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
                 if not utilisateur_existant.has_usable_password() or not utilisateur_existant.check_password(data["password"]):
                     enregistrer_evenement_limite("auth_ip", ip)
                     enregistrer_evenement_limite("auth_ident", email)

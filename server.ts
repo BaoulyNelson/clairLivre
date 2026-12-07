@@ -2186,7 +2186,7 @@ async function demarrerServeur(): Promise<void> {
 
   // Relais brut AVANT express.json() pour conserver les formulaires URL-encoded / multipart de l'admin Django et les fichiers statiques.
   if (DJANGO_API_TARGET) {
-    app.use(['/admin', '/static', '/media'], proxyBrutVersDjango);
+    app.use(['/clairLivre', '/static', '/media'], proxyBrutVersDjango);
   } else {
     const djangoStaticDir = path.resolve(__dirname, 'backend_django', 'static');
     if (fs.existsSync(djangoStaticDir)) {
@@ -2197,9 +2197,9 @@ async function demarrerServeur(): Promise<void> {
         })
       );
     }
-    app.use('/admin', (req: Request, res: Response) => {
+    app.use('/clairLivre', (req: Request, res: Response) => {
       const msg =
-        "L'interface d'administration Django (/admin/) nécessite le backend Django actif et la variable DJANGO_API_TARGET (ex. http://127.0.0.1:8000).";
+        "L'interface d'administration Django (/clairLivre/) nécessite le backend Django actif et la variable DJANGO_API_TARGET (ex. http://127.0.0.1:8000).";
       if (req.accepts('json') && !req.accepts('html')) {
         res.status(503).json({ detail: msg });
         return;
@@ -2210,7 +2210,7 @@ async function demarrerServeur(): Promise<void> {
         .send(
           '<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Admin Django indisponible</title></head>' +
             '<body style="font-family:system-ui,sans-serif;max-width:560px;margin:4rem auto;padding:1.5rem;color:#0f172a;line-height:1.6">' +
-            '<h1 style="font-size:1.25rem;margin-bottom:0.75rem">Administration Django (/admin/) non connectée</h1>' +
+            '<h1 style="font-size:1.25rem;margin-bottom:0.75rem">Administration Django (/clairLivre/) non connectée</h1>' +
             '<p>Démarrez le backend Django sur le port 8000 puis définissez <code>DJANGO_API_TARGET=http://127.0.0.1:8000</code> dans <code>.env</code> avant de relancer le serveur.</p>' +
             '<p><a href="/" style="color:#047857;font-weight:600">Retourner à ClairLivre</a></p>' +
             '</body></html>'
@@ -2907,6 +2907,169 @@ async function demarrerServeur(): Promise<void> {
       res.json({ ok: true, user: userMisAJour });
     });
 
+    app.post(
+      '/api/v1/noyau/plateforme-admin/utilisateurs/:userId/reinitialiser-mot-de-passe/',
+      async (req: Request, res: Response) => {
+        const session = extraireSession(req);
+        if (!session) {
+          res.status(401).json({ ok: false, detail: 'Authentification requise.' });
+          return;
+        }
+        if (!session.isSuperuser) {
+          res.status(403).json({ ok: false, detail: 'Accès réservé au superutilisateur de la plateforme.' });
+          return;
+        }
+        const userId = String(req.params.userId || '').trim();
+        if (userId === session.userId) {
+          res.status(400).json({
+            ok: false,
+            detail: 'Pour modifier votre propre mot de passe superutilisateur, utilisez la page « Mon profil ».',
+          });
+          return;
+        }
+        const ws = await chargerEspaceServeur();
+        const seed = await obtenirSeedModule();
+
+        let cible: any =
+          (Array.isArray(ws.platformSuperusers)
+            ? ws.platformSuperusers.find((u: any) => String(u.id) === userId)
+            : null) || null;
+        let compRef: any = null;
+        for (const comp of Object.values(ws.companies || {}) as any[]) {
+          if (!Array.isArray(comp.users)) continue;
+          const match = comp.users.find((u: any) => String(u.id) === userId);
+          if (match) {
+            if (!cible) cible = match;
+            if (!compRef) compRef = comp;
+          }
+        }
+        if (!cible) {
+          res.status(404).json({ ok: false, detail: 'Utilisateur introuvable.' });
+          return;
+        }
+
+        const p = req.body || {};
+        const mode = p.mode === 'send_reset' ? 'send_reset' : 'temp_password';
+        const maintenant = new Date().toISOString();
+        const nomCible = cible.name || cible.email;
+
+        if (mode === 'send_reset') {
+          const canalDemande = String(p.channel || 'auto').trim().toLowerCase();
+          const channel = (canalDemande === 'sms' ? 'sms' : canalDemande === 'email' ? 'email' : 'auto') as
+            | 'auto'
+            | 'email'
+            | 'sms';
+          const envoi = await creerEtEnvoyerDefiReinitialisationServeur({
+            utilisateur: cible,
+            channel,
+            requestIp: extraireIpCliente(req),
+            language: resoudreLangueServeur(req, cible, compRef || undefined),
+            countryCode: extrairePaysDepuisE164Serveur(cible.phoneE164 || '', seed),
+          });
+          if (!envoi.ok) {
+            res.status(envoi.status).json({
+              ok: false,
+              error: envoi.error,
+              detail: envoi.error,
+              retryAfterSeconds: envoi.retryAfterSeconds,
+            });
+            return;
+          }
+          for (const comp of Object.values(ws.companies || {}) as any[]) {
+            if (Array.isArray(comp.users) && comp.users.some((u: any) => String(u.id) === userId)) {
+              comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs, {
+                id: seed.identifiantSuivantMoteur('aud'),
+                timestamp: maintenant,
+                userId: session.userId,
+                userName: session.userName,
+                userRole: 'Superutilisateur plateforme',
+                action: 'modification',
+                entityType: 'Sécurité utilisateur',
+                entityId: cible.id,
+                entityLabel: nomCible,
+                afterSummary: `Code de réinitialisation envoyé par le superutilisateur plateforme (${envoi.channel})`,
+              });
+            }
+          }
+          sauvegarderEspaceServeur(ws);
+          const userMaj = construireUtilisateursGlobauxPlateforme(ws).find((u) => u.id === userId);
+          res.json({
+            ok: true,
+            mode: 'send_reset',
+            channel: envoi.channel,
+            resolvedUserId: cible.id,
+            user: userMaj,
+            message: `Un code de réinitialisation a été envoyé à ${nomCible}.`,
+          });
+          return;
+        }
+
+        const tempPassword = String(p.temporaryPassword ?? p.temporary_password ?? '');
+        const mustChangePassword =
+          p.mustChangePassword !== undefined
+            ? Boolean(p.mustChangePassword)
+            : p.must_change_password !== undefined
+              ? Boolean(p.must_change_password)
+              : true;
+        const revokeSessions =
+          p.revokeSessions !== undefined
+            ? Boolean(p.revokeSessions)
+            : p.revoke_sessions !== undefined
+              ? Boolean(p.revoke_sessions)
+              : true;
+
+        const verifMdp = validerRobustesseMotDePasseServeur(tempPassword, {
+          email: cible.email,
+          username: cible.username,
+          fullName: cible.name,
+        });
+        if (!verifMdp.ok) {
+          res.status(400).json({ ok: false, error: verifMdp.error, detail: verifMdp.error });
+          return;
+        }
+
+        const nouveauHash = hacherMotDePasseScrypt(tempPassword);
+        const { companiesUpdated } = propagerMajMotDePasseUtilisateur(ws, {
+          userId: cible.id,
+          email: cible.email,
+          passwordHash: nouveauHash,
+          mustChangePassword,
+          passwordUpdatedAt: maintenant,
+        });
+
+        for (const compMaj of companiesUpdated) {
+          compMaj.auditLogs = seed.ajouterJournalAuditScelle(compMaj.auditLogs, {
+            id: seed.identifiantSuivantMoteur('aud'),
+            timestamp: maintenant,
+            userId: session.userId,
+            userName: session.userName,
+            userRole: 'Superutilisateur plateforme',
+            action: 'modification',
+            entityType: 'Sécurité utilisateur',
+            entityId: cible.id,
+            entityLabel: nomCible,
+            afterSummary: `Mot de passe temporaire défini par le superutilisateur plateforme${mustChangePassword ? ' (renouvellement imposé)' : ''}`,
+          });
+        }
+
+        sauvegarderEspaceServeur(ws);
+        if (revokeSessions) {
+          revoquerSessionsUtilisateur(cible.id);
+        }
+
+        const userMaj = construireUtilisateursGlobauxPlateforme(ws).find((u) => u.id === userId);
+        res.json({
+          ok: true,
+          mode: 'temp_password',
+          resolvedUserId: cible.id,
+          mustChangePassword,
+          passwordUpdatedAt: maintenant,
+          user: userMaj,
+          message: `Mot de passe temporaire enregistré pour ${nomCible}.`,
+        });
+      }
+    );
+
     app.patch('/api/v1/noyau/plateforme-admin/mon-profil/', async (req: Request, res: Response) => {
       const session = extraireSession(req);
       if (!session) {
@@ -3506,6 +3669,30 @@ async function demarrerServeur(): Promise<void> {
             payload.companies[compId] = compExistante;
             continue;
           }
+          // Préserver les clés financières omises lors d'une sauvegarde non financière
+          for (const cleFin of [
+            'accounts',
+            'journalEntries',
+            'salesDocuments',
+            'purchaseDocuments',
+            'customerPayments',
+            'vendorPayments',
+            'bankAccounts',
+            'bankTransactions',
+            'bankRules',
+            'bankReconciliations',
+            'checks',
+            'inventoryMovements',
+            'taxDeclarations',
+            'taxRates',
+            'payRuns',
+            'leaveRequests',
+            'projects',
+          ]) {
+            if (!(cleFin in comp) && cleFin in compExistante) {
+              comp[cleFin] = compExistante[cleFin];
+            }
+          }
           const roleComp = String(verifAcces.user?.role || session.userRole || '');
           const estAdminComp =
             session.isSuperuser || roleComp === 'Propriétaire' || roleComp === 'Administrateur';
@@ -3859,7 +4046,15 @@ async function demarrerServeur(): Promise<void> {
       if (utilisateurTrouve.authProvider === 'google' && !utilisateurTrouve.passwordHash) {
         enregistrerEvenementLimite('auth_ip', ip);
         enregistrerEvenementLimite('auth_ident', identNorm);
-        res.status(401).json({ ok: false, error: 'Identifiant ou mot de passe incorrect.' });
+        const msgGoogle =
+          "Ce compte a été créé avec Google et n'a pas encore de mot de passe. Cliquez sur « Continuer avec Google » pour vous connecter (vous pourrez ensuite définir un mot de passe dans « Mon profil »).";
+        res.status(401).json({
+          ok: false,
+          code: 'GOOGLE_ACCOUNT_ONLY',
+          authProvider: 'google',
+          error: msgGoogle,
+          detail: msgGoogle,
+        });
         return;
       }
       if (utilisateurTrouve.passwordHash) {
@@ -4025,14 +4220,24 @@ async function demarrerServeur(): Promise<void> {
       }
 
       const utilisateur = correspondances[0].user;
-      if (
-        !utilisateur.phoneVerified ||
-        !utilisateur.isActive ||
-        (utilisateur.authProvider === 'google' && !utilisateur.passwordHash)
-      ) {
+      if (!utilisateur.phoneVerified || !utilisateur.isActive) {
         enregistrerEvenementLimite('auth_ip', ip);
         enregistrerEvenementLimite('auth_ident', norm.e164);
         res.status(401).json({ ok: false, error: 'Numéro de téléphone ou mot de passe incorrect.' });
+        return;
+      }
+      if (utilisateur.authProvider === 'google' && !utilisateur.passwordHash) {
+        enregistrerEvenementLimite('auth_ip', ip);
+        enregistrerEvenementLimite('auth_ident', norm.e164);
+        const msgGoogle =
+          "Ce compte a été créé avec Google et n'a pas encore de mot de passe. Connectez-vous avec Google, puis définissez un mot de passe dans « Mon profil » pour activer la connexion par téléphone.";
+        res.status(401).json({
+          ok: false,
+          code: 'GOOGLE_ACCOUNT_ONLY',
+          authProvider: 'google',
+          error: msgGoogle,
+          detail: msgGoogle,
+        });
         return;
       }
 
@@ -7649,8 +7854,8 @@ async function demarrerServeur(): Promise<void> {
       if (
         (req.method !== 'GET' && req.method !== 'HEAD') ||
         req.path.startsWith('/api/') ||
-        req.path === '/admin' ||
-        req.path.startsWith('/admin/') ||
+        req.path === '/clairLivre' ||
+        req.path.startsWith('/clairLivre/') ||
         req.path.startsWith('/static/') ||
         req.path.startsWith('/media/')
       ) {

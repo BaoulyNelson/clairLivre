@@ -234,7 +234,16 @@ async function rafraichirJetonSession(): Promise<boolean> {
         cache: 'no-store',
       });
       if (!reponse.ok) {
-        jetonSessionMemoire = null;
+        let codeErr = '';
+        try {
+          const bodyErr = (await reponse.json()) as { code?: string; detail?: string };
+          codeErr = String(bodyErr?.code || '').trim();
+        } catch {
+          // Corps non JSON
+        }
+        if (reponse.status !== 403 && codeErr !== 'password_change_required') {
+          jetonSessionMemoire = null;
+        }
         return false;
       }
       const texte = await reponse.text();
@@ -310,9 +319,18 @@ async function appelApi<T>(
     !tentativeApresRefresh &&
     !CHEMINS_SANS_AUTO_REFRESH.some((prefixe) => chemin.startsWith(prefixe))
   ) {
-    const rafraichi = await rafraichirJetonSession();
-    if (rafraichi) {
-      return appelApi<T>(chemin, init, true);
+    let estBlocageMdpTemp = false;
+    try {
+      const cloneJson = (await reponse.clone().json()) as { code?: string; detail?: string };
+      estBlocageMdpTemp = cloneJson?.code === 'password_change_required';
+    } catch {
+      // Corps non JSON
+    }
+    if (!estBlocageMdpTemp) {
+      const rafraichi = await rafraichirJetonSession();
+      if (rafraichi) {
+        return appelApi<T>(chemin, init, true);
+      }
     }
   }
 
@@ -622,31 +640,80 @@ export const clientApi = {
   },
 
   async sauvegarderEspace(
-    workspace: InstantaneEspace
+    workspace: InstantaneEspace,
+    precedent?: InstantaneEspace
   ): Promise<{ ok: boolean; status?: number; usedBytes?: number; error?: string }> {
     if (workspace.activeCompanyId) {
       entrepriseActiveMemoire = workspace.activeCompanyId;
     }
-    const res = await appelApi<{ ok?: boolean; usedBytes?: number; error?: string; detail?: string }>(
+    const CLES_FINANCIERES_VERROUILLEES = [
+      'accounts',
+      'journalEntries',
+      'salesDocuments',
+      'purchaseDocuments',
+      'customerPayments',
+      'vendorPayments',
+      'bankAccounts',
+      'bankTransactions',
+      'bankRules',
+      'bankReconciliations',
+      'checks',
+      'inventoryMovements',
+      'taxDeclarations',
+      'taxRates',
+      'payRuns',
+      'leaveRequests',
+      'projects',
+    ] as const;
+    const companiesFiltrees: Record<string, unknown> = {};
+    for (const [cid, comp] of Object.entries(workspace.companies || {})) {
+      if (!comp || typeof comp !== 'object') {
+        companiesFiltrees[cid] = comp;
+        continue;
+      }
+      const prevComp = precedent?.companies?.[cid] as Record<string, unknown> | undefined;
+      const copie: Record<string, unknown> = { ...(comp as unknown as Record<string, unknown>) };
+      for (const cle of CLES_FINANCIERES_VERROUILLEES) {
+        if (!prevComp || copie[cle] === prevComp[cle]) {
+          delete copie[cle];
+        }
+      }
+      companiesFiltrees[cid] = copie;
+    }
+    const workspaceAEnvoyer = {
+      ...workspace,
+      companies: companiesFiltrees,
+    };
+    const res = await appelApi<{
+      ok?: boolean;
+      usedBytes?: number;
+      error?: string;
+      detail?: string;
+      fields?: string[];
+    }>(
       '/api/v1/noyau/espace/',
       {
         method: 'PUT',
-        body: JSON.stringify({ workspace }),
+        body: JSON.stringify({ workspace: workspaceAEnvoyer }),
       }
     );
     const succes = res.ok && (res.data.ok ?? true);
     if (!succes) {
+      const baseErr = extraireMessageErreurApi(
+        res.data,
+        res.status === 401
+          ? 'Votre session a expiré. Reconnectez-vous avant de réessayer.'
+          : res.status === 403
+            ? 'Action refusée par les permissions du serveur.'
+            : "Impossible d'enregistrer les modifications sur le serveur."
+      );
+      const champs = Array.isArray(res.data?.fields)
+        ? res.data.fields.filter((f): f is string => typeof f === 'string' && f.length > 0)
+        : [];
       return {
         ok: false,
         status: res.status,
-        error: extraireMessageErreurApi(
-          res.data,
-          res.status === 401
-            ? 'Votre session a expiré. Reconnectez-vous avant de réessayer.'
-            : res.status === 403
-              ? 'Action refusée par les permissions du serveur.'
-              : "Impossible d'enregistrer les modifications sur le serveur."
-        ),
+        error: champs.length > 0 ? `${baseErr} (${champs.join(', ')})` : baseErr,
       };
     }
     return { ok: true, status: res.status, usedBytes: res.data.usedBytes };
@@ -1943,6 +2010,65 @@ export const clientApi = {
       };
     }
     return { ok: true, user: res.data.user };
+  },
+
+  async reinitialiserMotDePasseUtilisateurPlateformeAdmin(
+    userId: string,
+    parametres: {
+      mode: 'temp_password' | 'send_reset';
+      temporaryPassword?: string;
+      mustChangePassword?: boolean;
+      revokeSessions?: boolean;
+      channel?: 'auto' | 'email' | 'sms';
+    }
+  ): Promise<{
+    ok: boolean;
+    mode?: 'temp_password' | 'send_reset';
+    channel?: 'email' | 'sms';
+    message?: string;
+    user?: UtilisateurResumePlateforme;
+    error?: string;
+    retryAfterSeconds?: number;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      mode?: 'temp_password' | 'send_reset';
+      channel?: 'email' | 'sms';
+      message?: string;
+      user?: UtilisateurResumePlateforme;
+      error?: string;
+      detail?: string;
+      retryAfterSeconds?: number;
+    }>(`/api/v1/noyau/plateforme-admin/utilisateurs/${encodeURIComponent(userId)}/reinitialiser-mot-de-passe/`, {
+      method: 'POST',
+      body: JSON.stringify({
+        mode: parametres.mode,
+        channel: parametres.channel || 'auto',
+        temporaryPassword: parametres.temporaryPassword,
+        temporary_password: parametres.temporaryPassword,
+        mustChangePassword: parametres.mustChangePassword ?? true,
+        must_change_password: parametres.mustChangePassword ?? true,
+        revokeSessions: parametres.revokeSessions ?? true,
+        revoke_sessions: parametres.revokeSessions ?? true,
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          'Impossible de réinitialiser le mot de passe de cet utilisateur.'
+        ),
+        retryAfterSeconds: res.data.retryAfterSeconds,
+      };
+    }
+    return {
+      ok: true,
+      mode: res.data.mode || parametres.mode,
+      channel: res.data.channel,
+      message: res.data.message,
+      user: res.data.user,
+    };
   },
 
   async majProfilSuperuserPlateforme(payload: {

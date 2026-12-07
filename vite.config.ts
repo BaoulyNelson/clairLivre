@@ -16,7 +16,7 @@ export default defineConfig(() => {
   const proxy = djangoTarget
     ? {
         '/api/v1': { target: djangoTarget, changeOrigin: false, xfwd: true },
-        '/admin': { target: djangoTarget, changeOrigin: false, xfwd: true },
+        '/clairLivre': { target: djangoTarget, changeOrigin: false, xfwd: true },
         '/static': { target: djangoTarget, changeOrigin: false, xfwd: true },
         '/media': { target: djangoTarget, changeOrigin: false, xfwd: true },
       }
@@ -93,11 +93,14 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/admin\//, /^\/static\//, /^\/media\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/clairLivre(?:\/|$)/, /^\/static\//, /^\/media\//],
           runtimeCaching: [
             {
               // Ne jamais mettre en cache les données financières ou d'authentification API
-              urlPattern: ({url}) => url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin/'),
+              urlPattern: ({url}) =>
+                url.pathname.startsWith('/api/') ||
+                url.pathname === '/clairLivre' ||
+                url.pathname.startsWith('/clairLivre/'),
               handler: 'NetworkOnly',
             },
             {

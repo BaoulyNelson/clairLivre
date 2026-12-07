@@ -1,5 +1,8 @@
 """Vues d'administration générale de la plateforme réservées exclusivement aux superutilisateurs Django."""
 from datetime import timedelta
+import logging
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -8,6 +11,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
+from apps.utilisateurs.serializers import AdminReinitialiserMotDePasseMembreSerializer
+from apps.utilisateurs.services_mot_de_passe import (
+    creer_et_envoyer_defi_reinitialisation,
+    revoquer_jetons_utilisateur,
+    synchroniser_champs_mdp_snapshot,
+)
+from apps.utilisateurs.services_otp import ErreurLimiteDebit
+from apps.utilisateurs.services_telephone import extraire_ip_cliente
 from .models import (
     AbonnementEntreprise,
     Entreprise,
@@ -25,6 +36,9 @@ from .serializers import (
 )
 from .services_abonnement import assurer_forfaits_par_defaut, synchroniser_expiration_abonnement
 from .services_snapshot import construire_superuser_snapshot, valider_avatar_data_url
+from .utils_timezone import resoudre_langue_requete
+
+logger = logging.getLogger("clairlivre.auth")
 
 STATUTS_ADMIN_AUTORISES = {
     AbonnementEntreprise.Statut.GRATUIT,
@@ -75,6 +89,8 @@ def _serialiser_utilisateur_plateforme(user: Utilisateur) -> dict:
         "isStaff": bool(user.is_staff),
         "isSuperuser": bool(user.is_superuser),
         "authProvider": user.auth_provider,
+        "hasUsablePassword": bool(user.has_usable_password()),
+        "mustChangePassword": bool(getattr(user, "must_change_password", False)),
         "lastLogin": user.last_login.isoformat() if user.last_login else None,
         "companiesCount": len(appartenances),
         "rolesSummary": ", ".join(roles_uniques) if roles_uniques else ("Superutilisateur plateforme" if user.is_superuser else "Aucun dossier"),
@@ -332,6 +348,143 @@ class PlateformeAdminUtilisateurView(APIView):
             cible.save(update_fields=champs_maj)
 
         return Response({"ok": True, "user": _serialiser_utilisateur_plateforme(cible)})
+
+
+class PlateformeAdminUtilisateurReinitialiserMdpView(APIView):
+    """Permet exclusivement à un superutilisateur Django de réinitialiser le mot de passe
+    d'un compte utilisateur global (mot de passe temporaire ou envoi de code OTP)."""
+
+    permission_classes = [EstSuperutilisateurPlateforme]
+
+    def post(self, request, user_id):
+        acteur: Utilisateur = request.user
+        cible = (
+            Utilisateur.objects.prefetch_related("appartenances__entreprise")
+            .filter(id=user_id)
+            .first()
+        )
+        if not cible:
+            return Response({"ok": False, "detail": "Utilisateur introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        if str(cible.id) == str(acteur.id):
+            return Response(
+                {
+                    "ok": False,
+                    "detail": "Pour modifier votre propre mot de passe superutilisateur, utilisez la page « Mon profil ».",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = AdminReinitialiserMotDePasseMembreSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        mode = data["mode"]
+        appartenances_actives = [m for m in cible.appartenances.all() if m.is_active and m.entreprise_id]
+        entreprise_ref = appartenances_actives[0].entreprise if appartenances_actives else None
+
+        if mode == "send_reset":
+            try:
+                defi = creer_et_envoyer_defi_reinitialisation(
+                    utilisateur=cible,
+                    channel=data.get("channel") or "auto",
+                    request_ip=extraire_ip_cliente(request),
+                    language=resoudre_langue_requete(request, utilisateur=cible, entreprise=entreprise_ref),
+                )
+            except ErreurLimiteDebit as exc:
+                return Response(
+                    {"ok": False, "detail": str(exc), "retry_after_seconds": exc.retry_after_seconds},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            except Exception:
+                return Response(
+                    {"ok": False, "detail": "Impossible d'envoyer le code de réinitialisation à cet utilisateur."},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
+
+            resume_audit = f"Code de réinitialisation envoyé par le superutilisateur plateforme ({defi.channel})"
+            for appart in appartenances_actives:
+                JournalAudit.enregistrer_scelle(
+                    entreprise=appart.entreprise,
+                    user_id=str(acteur.id),
+                    user_name=acteur.full_name or acteur.email,
+                    user_role="Superutilisateur plateforme",
+                    action=JournalAudit.Action.MODIFICATION,
+                    entity_type="Sécurité utilisateur",
+                    entity_id=str(cible.id),
+                    entity_label=cible.full_name or cible.email,
+                    after_summary=resume_audit,
+                )
+            logger.info(
+                "Superuser %s sent password reset OTP (%s) to user %s",
+                acteur.id,
+                defi.channel,
+                cible.id,
+            )
+            return Response(
+                {
+                    "ok": True,
+                    "mode": "send_reset",
+                    "channel": defi.channel,
+                    "resolvedUserId": str(cible.id),
+                    "user": _serialiser_utilisateur_plateforme(cible),
+                    "message": f"Un code de réinitialisation a été envoyé à {cible.full_name or cible.email}.",
+                }
+            )
+
+        temp_password = data["temporary_password"]
+        must_change = bool(data.get("must_change_password", True))
+        revoke_sessions = bool(data.get("revoke_sessions", True))
+        try:
+            validate_password(temp_password, user=cible)
+        except DjangoValidationError as exc:
+            return Response({"ok": False, "detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+        maintenant = timezone.now()
+        with transaction.atomic():
+            cible.set_password(temp_password)
+            cible.password_updated_at = maintenant
+            cible.must_change_password = must_change
+            cible.credential_version = int(getattr(cible, "credential_version", 0) or 0) + 1
+            cible.save(
+                update_fields=["password", "password_updated_at", "must_change_password", "credential_version"]
+            )
+            if revoke_sessions:
+                revoquer_jetons_utilisateur(cible)
+            synchroniser_champs_mdp_snapshot(cible)
+            resume_audit = (
+                "Mot de passe temporaire défini par le superutilisateur plateforme"
+                f"{' (renouvellement imposé)' if must_change else ''}"
+            )
+            for appart in appartenances_actives:
+                JournalAudit.enregistrer_scelle(
+                    entreprise=appart.entreprise,
+                    user_id=str(acteur.id),
+                    user_name=acteur.full_name or acteur.email,
+                    user_role="Superutilisateur plateforme",
+                    action=JournalAudit.Action.MODIFICATION,
+                    entity_type="Sécurité utilisateur",
+                    entity_id=str(cible.id),
+                    entity_label=cible.full_name or cible.email,
+                    after_summary=resume_audit,
+                )
+        logger.info(
+            "Superuser %s reset password for user %s (must_change=%s, revoke_sessions=%s)",
+            acteur.id,
+            cible.id,
+            must_change,
+            revoke_sessions,
+        )
+        return Response(
+            {
+                "ok": True,
+                "mode": "temp_password",
+                "resolvedUserId": str(cible.id),
+                "mustChangePassword": must_change,
+                "passwordUpdatedAt": maintenant.isoformat(),
+                "user": _serialiser_utilisateur_plateforme(cible),
+                "message": f"Mot de passe temporaire enregistré pour {cible.full_name or cible.email}.",
+            }
+        )
 
 
 class PlateformeAdminMonProfilView(APIView):

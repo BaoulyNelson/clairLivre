@@ -708,6 +708,9 @@ class EspaceSnapshotView(APIView):
                         },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+                for cle_fin in _CLES_FINANCIERES_SNAPSHOT_VERROUILLEES:
+                    if cle_fin not in comp_val and cle_fin in ancien_comp:
+                        comp_val[cle_fin] = deepcopy(ancien_comp[cle_fin])
             for cle_prot in ("subscription", "payments", "subscriptionHistory"):
                 if isinstance(ancien_comp, dict) and cle_prot in ancien_comp:
                     comp_val[cle_prot] = ancien_comp[cle_prot]

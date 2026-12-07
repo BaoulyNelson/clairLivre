@@ -2,7 +2,7 @@
 from urllib.parse import urlparse
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
@@ -169,7 +169,7 @@ class ClairLivreJWTAuthentication(JWTAuthentication):
         if getattr(utilisateur, "must_change_password", False) and not self._chemin_autorise_pour_mot_de_passe(
             request
         ):
-            raise AuthenticationFailed(
+            raise PermissionDenied(
                 "Vous devez changer votre mot de passe temporaire avant de continuer.",
                 code="password_change_required",
             )
@@ -214,7 +214,13 @@ class ClairLivreTokenRefreshSerializer(TokenRefreshSerializer):
             and not getattr(utilisateur, "is_superuser", False)
             and not getattr(utilisateur, "email_verified", True)
         ):
-            raise InvalidToken("Veuillez confirmer votre adresse e-mail avant de continuer.")
+            raise InvalidToken(
+                "Veuillez confirmer votre adresse e-mail avant de continuer.",
+                code="email_not_verified",
+            )
         if getattr(utilisateur, "must_change_password", False):
-            raise InvalidToken("Vous devez changer votre mot de passe temporaire.")
+            raise InvalidToken(
+                "Vous devez changer votre mot de passe temporaire.",
+                code="password_change_required",
+            )
         return super().validate(attrs)

@@ -6,13 +6,15 @@
 import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Download, Heart, RotateCcw } from 'lucide-react';
 import {
-  MOYENS_PAIEMENT_OFFICIELS,
   calculerConversionPaiement,
   formaterMontantDeviseSimple,
+  localiserMoyenPaiement,
+  obtenirMoyensPaiementLocalises,
   telechargerRecuPaiement,
   type CodeMoyenPaiement,
   type DonneesRecuPaiement,
 } from '../../services/moyensPaiement';
+import { utiliserTraduction } from '../../traductions';
 import {
   BoutonPrincipal,
   BoutonSecondaire,
@@ -47,6 +49,10 @@ export function ModaleDonPlateforme({
   defaultDonorName?: string;
   companyName?: string;
 }) {
+  const { langue, dict, t } = utiliserTraduction();
+  const pd = dict.paiementsEtDons;
+  const dn = pd.don;
+
   const [montantUsd, setMontantUsd] = useState<string>('10');
   const [selectedMethod, setSelectedMethod] = useState<CodeMoyenPaiement>('moncash');
   const [nomDonateur, setNomDonateur] = useState<string>(defaultDonorName);
@@ -56,12 +62,10 @@ export function ModaleDonPlateforme({
   const [afficherRepertoire, setAfficherRepertoire] = useState<boolean>(true);
   const [recuConfirme, setRecuConfirme] = useState<DonneesRecuPaiement | null>(null);
 
-  const moyenActif = useMemo(
-    () =>
-      MOYENS_PAIEMENT_OFFICIELS.find((m) => m.code === selectedMethod) ||
-      MOYENS_PAIEMENT_OFFICIELS[0],
-    [selectedMethod]
-  );
+  const moyenActif = useMemo(() => {
+    const liste = obtenirMoyensPaiementLocalises(langue);
+    return liste.find((m) => m.code === selectedMethod) || liste[0];
+  }, [selectedMethod, langue]);
 
   const baseAmountCents = useMemo(() => {
     const num = Number(String(montantUsd).replace(',', '.'));
@@ -94,43 +98,46 @@ export function ModaleDonPlateforme({
       platformName,
       transactionReference: referenceDon,
       proofReference: referenceTransfert.trim() || undefined,
-      statusLabel: referenceTransfert.trim()
-        ? 'Transfert déclaré · Merci !'
-        : 'En attente de transfert',
+      statusLabel: referenceTransfert.trim() ? dn.statutDeclare : dn.statutEnAttente,
       dateIso: new Date().toISOString(),
-      payerName: nomDonateur.trim() || defaultDonorName || 'Donateur ClairLivre',
+      payerName:
+        nomDonateur.trim() ||
+        defaultDonorName ||
+        t('paiementsEtDons.don.donateurDefaut', { platform: platformName }),
       companyName: companyName || undefined,
-      planLabel: `Contribution volontaire / Don — ${platformName}`,
+      planLabel: t('paiementsEtDons.don.objetDon', { platform: platformName }),
       baseAmountCents,
       baseCurrency: 'USD',
       moyen: moyenActif,
       convertedAmountCents: conversion.convertedAmountCents,
       convertedCurrency: conversion.convertedCurrency,
-      rateDisplay: conversion.rateLabel,
+      rateDisplay: moyenActif.rateDisplay,
       note: messageDon.trim() || undefined,
     };
     setRecuConfirme(recu);
   };
 
+  const recuMoyenLoc = recuConfirme ? localiserMoyenPaiement(recuConfirme.moyen, langue) : null;
+
   return (
     <Modale
       open={open}
       onClose={fermerEtReinitialiser}
-      title={`Soutenir ${platformName}`}
-      subtitle="Choisissez un moyen de paiement pour copier les coordonnées exactes et générer votre reçu."
+      title={t('paiementsEtDons.don.titre', { platform: platformName })}
+      subtitle={dn.sousTitre}
       maxWidthClass="max-w-3xl"
     >
-      {recuConfirme ? (
+      {recuConfirme && recuMoyenLoc ? (
         <div className="space-y-4 text-xs">
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-4 flex items-start gap-3">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="text-sm font-bold text-emerald-900 dark:text-emerald-100">
-                Merci pour votre soutien à {platformName} !
+                {t('paiementsEtDons.don.merciTitre', { platform: platformName })}
               </div>
               <p className="text-emerald-800 dark:text-emerald-200">
-                Votre récapitulatif de don <strong>{recuConfirme.transactionReference}</strong> est prêt.
-                Téléchargez le reçu PDF ci-dessous pour conserver une trace complète.
+                {dn.merciDescAvant}{' '}
+                <strong>{recuConfirme.transactionReference}</strong> {dn.merciDescApres}
               </p>
             </div>
           </div>
@@ -138,13 +145,13 @@ export function ModaleDonPlateforme({
           <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-3">
-                <LogoMoyenPaiement moyen={recuConfirme.moyen} taille="lg" />
+                <LogoMoyenPaiement moyen={recuMoyenLoc} taille="lg" />
                 <div>
                   <div className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                    {recuConfirme.moyen.name}
+                    {recuMoyenLoc.name}
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {recuConfirme.moyen.actionLabel} · {recuConfirme.rateDisplay}
+                    {recuMoyenLoc.actionLabel} · {recuMoyenLoc.rateDisplay}
                   </div>
                 </div>
               </div>
@@ -152,18 +159,20 @@ export function ModaleDonPlateforme({
                 <div className="font-mono text-base font-bold text-emerald-700 dark:text-emerald-400">
                   {formaterMontantDeviseSimple(
                     recuConfirme.convertedAmountCents,
-                    recuConfirme.convertedCurrency
+                    recuConfirme.convertedCurrency,
+                    langue
                   )}
                 </div>
                 <div className="text-[11px] font-mono text-slate-500">
-                  Équiv. {formaterMontantDeviseSimple(recuConfirme.baseAmountCents, 'USD')}
+                  {dn.equiv}{' '}
+                  {formaterMontantDeviseSimple(recuConfirme.baseAmountCents, 'USD', langue)}
                 </div>
               </div>
             </div>
 
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <dt className="text-[11px] text-slate-500 dark:text-slate-400">Référence</dt>
+                <dt className="text-[11px] text-slate-500 dark:text-slate-400">{dn.reference}</dt>
                 <dd className="font-mono font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 mt-0.5">
                   <span>{recuConfirme.transactionReference}</span>
                   <BoutonCopier valeur={recuConfirme.transactionReference} compact />
@@ -172,14 +181,14 @@ export function ModaleDonPlateforme({
               {recuConfirme.proofReference && (
                 <div>
                   <dt className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Référence de transfert
+                    {dn.referenceTransfert}
                   </dt>
                   <dd className="font-mono font-bold text-slate-900 dark:text-slate-100 mt-0.5">
                     {recuConfirme.proofReference}
                   </dd>
                 </div>
               )}
-              {recuConfirme.moyen.coordonnees.map((c) => (
+              {recuMoyenLoc.coordonnees.map((c) => (
                 <div key={c.id}>
                   <dt className="text-[11px] text-slate-500 dark:text-slate-400">{c.label}</dt>
                   <dd
@@ -196,12 +205,27 @@ export function ModaleDonPlateforme({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
             <BoutonSecondaire onClick={nouveauDon}>
-              <RotateCcw className="w-3.5 h-3.5" /> Faire un autre don
+              <RotateCcw className="w-3.5 h-3.5" /> {dn.faireAutreDon}
             </BoutonSecondaire>
             <div className="flex flex-wrap items-center gap-2">
-              <BoutonSecondaire onClick={fermerEtReinitialiser}>Fermer</BoutonSecondaire>
-              <BoutonPrincipal onClick={() => telechargerRecuPaiement(recuConfirme)}>
-                <Download className="w-3.5 h-3.5" /> Télécharger le reçu PDF
+              <BoutonSecondaire onClick={fermerEtReinitialiser}>{pd.fermer}</BoutonSecondaire>
+              <BoutonPrincipal
+                onClick={() =>
+                  telechargerRecuPaiement(
+                    {
+                      ...recuConfirme,
+                      statusLabel: recuConfirme.proofReference
+                        ? dn.statutDeclare
+                        : dn.statutEnAttente,
+                      planLabel: t('paiementsEtDons.don.objetDon', { platform: platformName }),
+                      moyen: recuMoyenLoc,
+                      rateDisplay: recuMoyenLoc.rateDisplay,
+                    },
+                    langue
+                  )
+                }
+              >
+                <Download className="w-3.5 h-3.5" /> {pd.telechargerRecuPdf}
               </BoutonPrincipal>
             </div>
           </div>
@@ -210,8 +234,11 @@ export function ModaleDonPlateforme({
         <form onSubmit={confirmerDon} className="space-y-5 text-xs">
           {/* Montant du don */}
           <div className="space-y-2">
-            <label htmlFor="don-montant-usd" className="block font-bold text-slate-900 dark:text-slate-100">
-              1. Montant de votre contribution (USD)
+            <label
+              htmlFor="don-montant-usd"
+              className="block font-bold text-slate-900 dark:text-slate-100"
+            >
+              {dn.etape1Montant}
             </label>
             <div className="flex flex-wrap items-center gap-2">
               {MONTANTS_RAPIDES_USD.map((preset) => {
@@ -227,7 +254,7 @@ export function ModaleDonPlateforme({
                         : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-500'
                     }`}
                   >
-                    {preset} $
+                    {langue === 'en' ? `$${preset}` : `${preset} $`}
                   </button>
                 );
               })}
@@ -249,9 +276,7 @@ export function ModaleDonPlateforme({
 
           {/* 7 moyens de paiement */}
           <div className="space-y-2">
-            <div className="font-bold text-slate-900 dark:text-slate-100">
-              2. Choisissez votre moyen de paiement (conversion automatique)
-            </div>
+            <div className="font-bold text-slate-900 dark:text-slate-100">{dn.etape2Moyen}</div>
             <GrilleMoyensPaiement
               selectedCode={selectedMethod}
               onSelect={setSelectedMethod}
@@ -265,16 +290,14 @@ export function ModaleDonPlateforme({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-bold text-slate-900 dark:text-slate-100">
-                3. Coordonnées de transfert ({moyenActif.name})
+                {t('paiementsEtDons.don.etape3Coordonnees', { method: moyenActif.name })}
               </span>
               <button
                 type="button"
                 onClick={() => setAfficherRepertoire((v) => !v)}
                 className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
               >
-                {afficherRepertoire
-                  ? 'Masquer le répertoire complet'
-                  : 'Voir toutes les coordonnées'}
+                {afficherRepertoire ? pd.masquerRepertoire : pd.voirToutesCoordonnees}
               </button>
             </div>
             <CarteCoordonneesMoyen
@@ -295,7 +318,7 @@ export function ModaleDonPlateforme({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="don-nom" className="block font-semibold mb-1">
-                Votre nom (optionnel)
+                {dn.votreNomOpt}
               </label>
               <input
                 id="don-nom"
@@ -303,13 +326,13 @@ export function ModaleDonPlateforme({
                 maxLength={120}
                 value={nomDonateur}
                 onChange={(e) => setNomDonateur(e.target.value)}
-                placeholder="Ex. Jean-Marc Pierre"
+                placeholder={dn.votreNomPlaceholder}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
             <div>
               <label htmlFor="don-ref" className="block font-semibold mb-1">
-                Référence de transfert / bordereau (optionnel)
+                {dn.refTransfertOpt}
               </label>
               <input
                 id="don-ref"
@@ -317,7 +340,7 @@ export function ModaleDonPlateforme({
                 maxLength={120}
                 value={referenceTransfert}
                 onChange={(e) => setReferenceTransfert(e.target.value)}
-                placeholder="Ex. MC-845920 / Zelle ID"
+                placeholder={dn.refTransfertPlaceholder}
                 className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
@@ -325,7 +348,7 @@ export function ModaleDonPlateforme({
 
           <div>
             <label htmlFor="don-msg" className="block font-semibold mb-1">
-              Message d'encouragement (optionnel)
+              {dn.messageOpt}
             </label>
             <input
               id="don-msg"
@@ -333,7 +356,7 @@ export function ModaleDonPlateforme({
               maxLength={300}
               value={messageDon}
               onChange={(e) => setMessageDon(e.target.value)}
-              placeholder="Merci pour le développement de ClairLivre..."
+              placeholder={dn.messagePlaceholder}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
           </div>
@@ -344,25 +367,26 @@ export function ModaleDonPlateforme({
               <LogoMoyenPaiement moyen={moyenActif} taille="sm" />
               <div className="min-w-0">
                 <div className="font-bold text-slate-900 dark:text-slate-100">
-                  Récapitulatif : {moyenActif.name} ·{' '}
+                  {dn.recapitulatif} : {moyenActif.name} ·{' '}
                   <span className="font-mono text-emerald-700 dark:text-emerald-400">
                     {formaterMontantDeviseSimple(
                       conversion.convertedAmountCents,
-                      conversion.convertedCurrency
+                      conversion.convertedCurrency,
+                      langue
                     )}
                   </span>
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Taux : {conversion.rateLabel} · {moyenActif.accountLabel} :{' '}
-                  <span className="font-mono font-semibold">{moyenActif.accountValue}</span> · Réf.{' '}
-                  <span className="font-mono">{referenceDon}</span>
+                  {pd.taux} : {moyenActif.rateDisplay} · {moyenActif.accountLabel} :{' '}
+                  <span className="font-mono font-semibold">{moyenActif.accountValue}</span> ·{' '}
+                  {pd.refCourte} <span className="font-mono">{referenceDon}</span>
                 </div>
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <BoutonSecondaire onClick={fermerEtReinitialiser}>Annuler</BoutonSecondaire>
+              <BoutonSecondaire onClick={fermerEtReinitialiser}>{pd.annuler}</BoutonSecondaire>
               <BoutonPrincipal type="submit" disabled={baseAmountCents <= 0}>
-                <Heart className="w-3.5 h-3.5" /> Confirmer & obtenir le reçu
+                <Heart className="w-3.5 h-3.5" /> {dn.confirmerObtenirRecu}
               </BoutonPrincipal>
             </div>
           </div>

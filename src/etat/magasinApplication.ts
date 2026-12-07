@@ -152,7 +152,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     precedent?: InstantaneEspace,
     options?: { silencieux?: boolean }
   ): Promise<ResultatSauvegardeApi> => {
-    const res = await serviceDonnees.sauvegarderVersApi(espaceSuivant);
+    const res = await serviceDonnees.sauvegarderVersApi(espaceSuivant, precedent);
     if (res.ok) {
       if (get().saveError) {
         set({ saveError: null });
@@ -597,15 +597,18 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           activeRoute: nouvelleRoute,
           activeSubTab: null,
         });
-        if (doitSauvegarderLangue) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+        const doitChangerMdp = Boolean(res.mustChangePassword);
+        if (!doitChangerMdp) {
+          if (doitSauvegarderLangue) {
+            void serviceDonnees.sauvegarderVersApi(wsFinal);
+          }
+          if (estSuperuserSansDossier) {
+            void get().chargerApercuPlateformeAdmin();
+          } else {
+            void get().rafraichirMonAbonnement();
+          }
+          void get().rafraichirMesInvitations();
         }
-        if (estSuperuserSansDossier) {
-          void get().chargerApercuPlateformeAdmin();
-        } else {
-          void get().rafraichirMonAbonnement();
-        }
-        void get().rafraichirMesInvitations();
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
             nom: res.currentUserName || get().currentUserName,
@@ -704,15 +707,18 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           activeRoute: routeCible,
           activeSubTab: null,
         });
-        if (doitSauvegarderLangue) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+        const doitChangerMdp = Boolean(res.mustChangePassword);
+        if (!doitChangerMdp) {
+          if (doitSauvegarderLangue) {
+            void serviceDonnees.sauvegarderVersApi(wsFinal);
+          }
+          if (estSuperuserSansDossier) {
+            void get().chargerApercuPlateformeAdmin();
+          } else {
+            void get().rafraichirMonAbonnement();
+          }
+          void get().rafraichirMesInvitations();
         }
-        if (estSuperuserSansDossier) {
-          void get().chargerApercuPlateformeAdmin();
-        } else {
-          void get().rafraichirMonAbonnement();
-        }
-        void get().rafraichirMesInvitations();
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
             nom: res.currentUserName || get().currentUserName,
@@ -1248,6 +1254,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     },
 
     rafraichirMonAbonnement: async () => {
+      if (get().mustChangePassword) return null;
       try {
         const res = await clientApi.chargerMonAbonnement();
         if (res.ok) {
@@ -1294,6 +1301,9 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         });
         return [];
       }
+      if (get().mustChangePassword) {
+        return get().pendingInvitations;
+      }
       void get().rafraichirNotificationsServeur();
       try {
         const res = await clientApi.chargerMesInvitations();
@@ -1320,6 +1330,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         });
         return;
       }
+      if (get().mustChangePassword) return;
       try {
         const res = await clientApi.chargerEtatNotificationsServeur();
         if (res.ok) {
@@ -1649,6 +1660,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     },
 
     definirMotDePasse: async ({ currentPassword, newPassword, revokeOtherSessions }) => {
+      const etaitMdpTempObligatoire = get().mustChangePassword;
       try {
         const res = await clientApi.definirMotDePasse({
           currentPassword,
@@ -1688,6 +1700,15 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
               ),
             }));
           }
+        }
+        if (etaitMdpTempObligatoire) {
+          const estSuperuserSansDossier = get().isSuperuser && get().attachedCompaniesCount === 0;
+          if (estSuperuserSansDossier) {
+            void get().chargerApercuPlateformeAdmin();
+          } else {
+            void get().rafraichirMonAbonnement();
+          }
+          void get().rafraichirMesInvitations();
         }
         const notifDict = obtenirDictionnaire().notifications;
         get().afficherNotification({
@@ -1833,6 +1854,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     },
 
     chargerApercuPlateformeAdmin: async () => {
+      if (get().mustChangePassword) return null;
       set({ platformAdminLoading: true });
       try {
         const res = await clientApi.obtenirApercuPlateformeAdmin();
@@ -1904,6 +1926,33 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         return { ok: true };
       } catch {
         return { ok: false, error: obtenirDictionnaire().notifications.erreurReseau };
+      }
+    },
+
+    reinitialiserMotDePasseUtilisateurPlateforme: async (userId, parametres) => {
+      try {
+        const res = await clientApi.reinitialiserMotDePasseUtilisateurPlateformeAdmin(userId, parametres);
+        if (!res.ok) {
+          get().afficherNotification({
+            title: obtenirDictionnaire().notifications.actionMdpRefusee,
+            description: res.error,
+            variant: 'erreur',
+          });
+          return { ok: false, error: res.error };
+        }
+        await get().chargerApercuPlateformeAdmin();
+        const notifDict = obtenirDictionnaire().notifications;
+        get().afficherNotification({
+          title:
+            parametres.mode === 'send_reset'
+              ? notifDict.codeResetEnvoye
+              : notifDict.mdpTempEnregistre,
+          description: res.message,
+          variant: 'succes',
+        });
+        return { ok: true, message: res.message };
+      } catch {
+        return { ok: false, error: obtenirDictionnaire().notifications.erreurReseauOperation };
       }
     },
 

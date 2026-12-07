@@ -239,6 +239,7 @@ export function PageAccueilPublique({
   const [maintenantMs, setMaintenantMs] = useState(() => Date.now());
   const [erreurConnexion, setErreurConnexion] = useState<string | null>(null);
   const [emailNonVerifieConnexion, setEmailNonVerifieConnexion] = useState<string | null>(null);
+  const [compteGoogleRequisConnexion, setCompteGoogleRequisConnexion] = useState(false);
   const [succesConnexion, setSuccesConnexion] = useState<string | null>(null);
   const [modaleDonOuverte, setModaleDonOuverte] = useState(false);
 
@@ -382,10 +383,18 @@ export function PageAccueilPublique({
       hashQuery?.get('invitation') ||
       hashQuery?.get('code') ||
       ''
-    ).trim();
+    )
+      .trim()
+      .slice(0, 160);
     if (codeUrl) {
       setOngletAcces('invitation');
       setInvCodeOuEmail(codeUrl);
+      window.setTimeout(() => {
+        const cible = document.getElementById('acces-espace');
+        if (cible) {
+          cible.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }, 150);
     }
   }, []);
 
@@ -668,6 +677,7 @@ export function PageAccueilPublique({
     e.preventDefault();
     setErreurConnexion(null);
     setEmailNonVerifieConnexion(null);
+    setCompteGoogleRequisConnexion(false);
     setConnexionEnCours(true);
     try {
       const res = await connecterParIdentifiants({
@@ -681,6 +691,11 @@ export function PageAccueilPublique({
         return;
       }
       if (!res.ok) {
+        if (res.code === 'GOOGLE_ACCOUNT_ONLY') {
+          setCompteGoogleRequisConnexion(true);
+          setErreurConnexion(tr.acces.errCompteGoogleUniquement);
+          return;
+        }
         if (res.requiresEmailVerification || res.code === 'EMAIL_NOT_VERIFIED') {
           const emailCible =
             res.email || (loginIdentifiant.includes('@') ? loginIdentifiant.trim().toLowerCase() : '');
@@ -696,6 +711,7 @@ export function PageAccueilPublique({
   const gererSoumissionTelephone = async (e: React.FormEvent) => {
     e.preventDefault();
     setErreurConnexion(null);
+    setCompteGoogleRequisConnexion(false);
     const norm = normaliserTelephoneE164(loginNumeroTelephone, loginPaysTelephone);
     if (!norm.ok) {
       setErreurConnexion(norm.error);
@@ -1887,8 +1903,30 @@ export function PageAccueilPublique({
                             )}
 
                             {erreurConnexion && (
-                              <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+                              <div
+                                className={`p-3 rounded-lg border text-xs ${
+                                  compteGoogleRequisConnexion
+                                    ? 'border-amber-200 dark:border-amber-900/70 bg-amber-50 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                                    : 'border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-red-700 dark:text-red-300'
+                                }`}
+                              >
                                 <p>{erreurConnexion}</p>
+                                {compteGoogleRequisConnexion && (
+                                  <div className="mt-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setErreurConnexion(null);
+                                        setCompteGoogleRequisConnexion(false);
+                                        void ouvrirModaleGoogle({ flow: 'login' });
+                                      }}
+                                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+                                    >
+                                      <IconeGoogle className="w-3.5 h-3.5" />
+                                      {tr.acces.boutonContinuerAvecGoogle}
+                                    </button>
+                                  </div>
+                                )}
                                 {emailNonVerifieConnexion && (
                                   <CarteConfirmationEmailEnAttente
                                     variante="inline"
@@ -2915,7 +2953,7 @@ export function PageAccueilPublique({
                     onClick={() => setModaleDonOuverte(true)}
                     className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 font-semibold hover:underline underline-offset-4 text-left cursor-pointer"
                   >
-                    <Heart className="w-3.5 h-3.5 shrink-0" /> Faire un don
+                    <Heart className="w-3.5 h-3.5 shrink-0" /> {dict.paiementsEtDons.faireUnDon}
                   </button>
                 </li>
               </ul>

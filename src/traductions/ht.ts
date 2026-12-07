@@ -10,6 +10,7 @@ import { parametresEtAdminTraductions } from './modules/parametresEtAdmin';
 import { outilsEtAideTraductions } from './modules/outilsEtAide';
 import { modalesTransactionsTraductions } from './modules/modalesTransactions';
 import { systemeEtExportsTraductions } from './modules/systemeEtExports';
+import { paiementsEtDonsTraductions } from './modules/paiementsEtDons';
 
 export const HT: DictionnaireTraduction = {
   app: {
@@ -189,6 +190,9 @@ export const HT: DictionnaireTraduction = {
       boutonConnexion: 'Konekte',
       connexionEnCours: 'Koneksyon…',
       errConnexion: 'Enposib pou konekte.',
+      errCompteGoogleUniquement:
+        'Kont sa a te kreye ak Google epi li poko gen modpas. Konekte ak Google anba a (apre sa ou ka kreye yon modpas nan « Pwofil mwen »).',
+      boutonContinuerAvecGoogle: 'Kontinye ak Google',
       errTelOuMdp: 'Nimewo telefòn oswa modpas la pa kòrèk.',
       errCodeInvalide: 'Kòd verifikasyon an pa valab.',
       errRenvoiOtp: 'Enposib pou revoye kòd SMS la.',
@@ -586,4 +590,5 @@ export const HT: DictionnaireTraduction = {
   ...outilsEtAideTraductions.ht,
   ...modalesTransactionsTraductions.ht,
   ...systemeEtExportsTraductions.ht,
+  ...paiementsEtDonsTraductions.ht,
 };
