@@ -955,7 +955,7 @@ export function PageAdminPlateforme() {
                       </code>{' '}
                       {ap.djangoAdminDesc2}{' '}
                       <code className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">
-                        /admin/
+                        /clairLivre/
                       </code>
                       .
                     </p>

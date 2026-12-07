@@ -40,7 +40,7 @@ _FICHIERS_RACINE_PWA = {
 
 def racine_api_introuvable(_request):
     return JsonResponse(
-        {"detail": "Ressource introuvable. Utilisez /api/v1/ ou /admin/."},
+        {"detail": "Ressource introuvable. Utilisez /api/v1/ ou /clairLivre/."},
         status=404,
     )
 
@@ -100,7 +100,7 @@ def servir_spa_index(request):
 
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
+    path("clairLivre/", admin.site.urls),
     path("api/v1/sante/", sante_api, name="sante-api"),
     path("api/v1/geo-defaults/", GeoDefaultsView.as_view(), name="geo-defaults"),
     path("api/v1/contact/demandes/", DemandeContactView.as_view(), name="contact-demandes"),
@@ -134,7 +134,7 @@ if getattr(settings, "SERVE_FRONTEND_DIST", False):
         ),
         re_path(r"^assets/(?P<asset_path>.+)$", servir_asset_dist, name="pwa-assets"),
         re_path(
-            r"^(?!api/|admin/|static/|media/|assets/).*$",
+            r"^(?!api/|admin/|clairLivre/|static/|media/|assets/).*$",
             servir_spa_index,
             name="pwa-spa-fallback",
         ),

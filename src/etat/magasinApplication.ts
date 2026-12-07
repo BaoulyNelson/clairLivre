@@ -1931,13 +1931,19 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           const suMaj = res.superuser;
           const listeActuelle = s.workspace.platformSuperusers || [];
           const existe = listeActuelle.some((u) => u.id === suMaj.id);
+          const avatarDansReponse = Object.prototype.hasOwnProperty.call(suMaj, 'avatarDataUrl');
+          const avatarModifie = Object.prototype.hasOwnProperty.call(payload, 'avatarDataUrl');
           const nextSuperusers = existe
             ? listeActuelle.map((u) =>
                 u.id === suMaj.id
                   ? {
                       ...u,
                       ...suMaj,
-                      avatarDataUrl: suMaj.avatarDataUrl || undefined,
+                      avatarDataUrl: avatarDansReponse
+                        ? suMaj.avatarDataUrl || undefined
+                        : avatarModifie
+                          ? undefined
+                          : u.avatarDataUrl,
                       jobTitle: suMaj.jobTitle || undefined,
                       bio: suMaj.bio || undefined,
                     }
@@ -1956,7 +1962,11 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
                   ? {
                       ...u,
                       ...(suMaj.name ? { name: suMaj.name } : {}),
-                      avatarDataUrl: suMaj.avatarDataUrl || undefined,
+                      avatarDataUrl: avatarDansReponse
+                        ? suMaj.avatarDataUrl || undefined
+                        : avatarModifie
+                          ? undefined
+                          : u.avatarDataUrl,
                       jobTitle: suMaj.jobTitle || undefined,
                       bio: suMaj.bio || undefined,
                     }

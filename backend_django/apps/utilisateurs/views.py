@@ -114,7 +114,7 @@ logger = logging.getLogger("clairlivre.auth")
 
 
 def _synchroniser_session_admin(request, utilisateur: Utilisateur) -> None:
-    """Ouvre la session cookie Django pour /admin/ lorsque le compte connecté est staff/superuser."""
+    """Ouvre la session cookie Django pour /clairLivre/ aux comptes staff/superutilisateurs."""
     if utilisateur.is_active and (utilisateur.is_staff or utilisateur.is_superuser):
         login(request, utilisateur, backend="django.contrib.auth.backends.ModelBackend")
 

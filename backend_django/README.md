@@ -34,7 +34,7 @@ backend_django/
 ├── config/
 │   ├── __init__.py               # Enregistrement automatique de PyMySQL comme MySQLdb
 │   ├── settings.py               # Configuration MySQL, DRF, SimpleJWT, CORS/CSRF, médias
-│   ├── urls.py                   # Routage racine (/admin/, /api/v1/...)
+│   ├── urls.py                   # Routage racine (/clairLivre/, /api/v1/...)
 │   ├── wsgi.py                   # Point d'entrée WSGI (Gunicorn)
 │   └── asgi.py                   # Point d'entrée ASGI
 └── apps/

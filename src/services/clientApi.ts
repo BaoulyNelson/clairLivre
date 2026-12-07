@@ -34,7 +34,7 @@ const BASE_API = (
 ).replace(/\/$/, '');
 
 export function obtenirUrlAdminDjango(): string {
-  return BASE_API ? `${BASE_API}/admin/` : '/admin/';
+  return BASE_API ? `${BASE_API}/clairLivre/` : '/clairLivre/';
 }
 
 let jetonSessionMemoire: string | null = null;
@@ -1966,6 +1966,22 @@ export const clientApi = {
         ok: false,
         error: res.data.error || res.data.detail || 'Impossible de mettre à jour le profil superutilisateur.',
       };
+    }
+    if (!res.data.superuser && !res.data.workspace) {
+      return {
+        ok: false,
+        error: 'Le serveur n’a pas confirmé la mise à jour du profil superutilisateur.',
+      };
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'avatarDataUrl')) {
+      const avatarAttendu = payload.avatarDataUrl || undefined;
+      const avatarConfirme = res.data.superuser?.avatarDataUrl || undefined;
+      if (avatarConfirme !== avatarAttendu) {
+        return {
+          ok: false,
+          error: 'Le serveur n’a pas confirmé la mise à jour de la photo de profil.',
+        };
+      }
     }
     return {
       ok: true,
