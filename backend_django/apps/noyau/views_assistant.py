@@ -277,7 +277,7 @@ class AssistantComptableView(APIView):
                     "code": "GEMINI_NOT_CONFIGURED",
                     "error": (
                         "L'assistant IA Gemini n'est pas configuré sur ce serveur Django "
-                        "(ajoutez GEMINI_API_KEY dans backend_django/.env)."
+                        "(ajoutez GEMINI_API_KEY dans le .env à la racine du dépôt)."
                     ),
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -368,7 +368,7 @@ class AssistantComptableView(APIView):
                 {
                     "ok": False,
                     "code": "GEMINI_AUTH_ERROR",
-                    "error": "Clé API Gemini invalide ou refusée. Vérifiez GEMINI_API_KEY dans backend_django/.env.",
+                    "error": "Clé API Gemini invalide ou refusée. Vérifiez GEMINI_API_KEY dans le .env à la racine du dépôt.",
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )

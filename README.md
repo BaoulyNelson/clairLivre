@@ -84,7 +84,7 @@ python manage.py initialiser_plateforme
 python manage.py runserver 0.0.0.0:8000
 ```
 
-> **Note sur `initialiser_plateforme`** : crée `PlateformeConfig` (`id=1`) de manière idempotente. Si vous définissez `DJANGO_BOOTSTRAP_SUPERUSER_EMAIL` et `DJANGO_BOOTSTRAP_SUPERUSER_PASSWORD` (et éventuellement `DJANGO_BOOTSTRAP_SUPERUSER_NAME`) dans `backend_django/.env`, la commande crée aussi le superutilisateur initial (sans jamais élever un compte non-administrateur existant). Avec `DJANGO_BOOTSTRAP_SUPERUSER_RESET_PASSWORD=true`, elle met à jour son mot de passe et révoque ses anciens jetons JWT. Vous pouvez également utiliser `python manage.py createsuperuser`.
+> **Note sur `initialiser_plateforme`** : crée `PlateformeConfig` (`id=1`) de manière idempotente. Si vous définissez `DJANGO_BOOTSTRAP_SUPERUSER_EMAIL` et `DJANGO_BOOTSTRAP_SUPERUSER_PASSWORD` (et éventuellement `DJANGO_BOOTSTRAP_SUPERUSER_NAME`) dans le `.env` racine, la commande crée aussi le superutilisateur initial (sans jamais élever un compte non-administrateur existant). Avec `DJANGO_BOOTSTRAP_SUPERUSER_RESET_PASSWORD=true`, elle met à jour son mot de passe et révoque ses anciens jetons JWT. Vous pouvez également utiliser `python manage.py createsuperuser`.
 
 Vérifiez la disponibilité de l'API sur `http://127.0.0.1:8000/api/v1/sante/` (`{"service": "clairlivre-django", "statut": "ok"}`).
 
