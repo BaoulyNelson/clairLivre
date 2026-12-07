@@ -3,7 +3,7 @@
 // ============================================================================
 
 import React, { useMemo, useState } from 'react';
-import { Check, Download, Plus, Receipt, X } from 'lucide-react';
+import { Check, Download, Plus, Receipt, Upload, X } from 'lucide-react';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { calculerSynthesePrestataires } from '../../moteur/moteurAvance';
 import type { NoteFraisEmploye } from '../../types/comptabilite';
@@ -25,6 +25,7 @@ import {
   Modale,
   TableauDonnees,
 } from '../interface/ComposantsCommuns';
+import { ModaleImportMassePaie } from './ModaleImportMassePaie';
 
 // ----------------------------------------------------------------------------
 // 1. NOTES DE FRAIS EMPLOYÉS (SOUMISSION -> APPROBATION 4280 -> REMBOURSEMENT)
@@ -44,6 +45,7 @@ export function OngletNotesFrais() {
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
 
   const [nouveauOuvert, setNouveauOuvert] = useState(false);
+  const [importMasseOuvert, setImportMasseOuvert] = useState(false);
   const [employeId, setEmployeId] = useState(entreprise.employees[0]?.id || '');
   const [date, setDate] = useState(todayIso);
   const [compteId, setCompteId] = useState(
@@ -92,9 +94,14 @@ export function OngletNotesFrais() {
         <div className="text-xs text-slate-500">
           {nDict.circuitDescription}
         </div>
-        <BoutonPrincipal onClick={() => setNouveauOuvert(true)}>
-          <Plus className="w-3.5 h-3.5" /> {nDict.nouvelleBtn}
-        </BoutonPrincipal>
+        <div className="flex flex-wrap items-center gap-2">
+          <BoutonSecondaire onClick={() => setImportMasseOuvert(true)}>
+            <Upload className="w-3.5 h-3.5" /> {dict.paie.importMasse.boutonOuvrir}
+          </BoutonSecondaire>
+          <BoutonPrincipal onClick={() => setNouveauOuvert(true)}>
+            <Plus className="w-3.5 h-3.5" /> {nDict.nouvelleBtn}
+          </BoutonPrincipal>
+        </div>
       </div>
 
       <TableauDonnees
@@ -271,6 +278,12 @@ export function OngletNotesFrais() {
           </div>
         </Modale>
       )}
+
+      <ModaleImportMassePaie
+        open={importMasseOuvert}
+        type="notes_frais"
+        onClose={() => setImportMasseOuvert(false)}
+      />
     </div>
   );
 }
@@ -282,6 +295,7 @@ export function OngletPrestataires() {
   const { dict, t } = utiliserTraduction();
   const prDict = dict.notesFraisEtPrestataires.prestataires;
   const { obtenirEntrepriseActive } = utiliserMagasinApplication();
+  const [importMasseOuvert, setImportMasseOuvert] = useState(false);
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const taxIdLabel = entreprise.settings.taxIdLabel || prDict.idFiscalDefaut;
@@ -317,7 +331,10 @@ export function OngletPrestataires() {
       title={prDict.titre}
       subtitle={t('notesFraisEtPrestataires.prestataires.sousTitre', '', { autorite: taxAuthority })}
       action={
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <BoutonSecondaire onClick={() => setImportMasseOuvert(true)}>
+            <Upload className="w-3.5 h-3.5" /> {dict.paie.importMasse.boutonOuvrir}
+          </BoutonSecondaire>
           <BoutonSecondaire onClick={() => gererExport('csv')}>
             <Download className="w-3.5 h-3.5" /> {prDict.csvBtn}
           </BoutonSecondaire>
@@ -368,6 +385,11 @@ export function OngletPrestataires() {
           </table>
         </div>
       )}
+      <ModaleImportMassePaie
+        open={importMasseOuvert}
+        type="prestataires"
+        onClose={() => setImportMasseOuvert(false)}
+      />
     </Carte>
   );
 }

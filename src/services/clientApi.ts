@@ -16,6 +16,7 @@ import type {
   FormatDatePreference,
   FrequenceFacturation,
   HistoriqueAbonnement,
+  IntegrationExterne,
   InvitationUtilisateur,
   ModaliteSouscription,
   PaiementAbonnement,
@@ -352,7 +353,10 @@ async function appelApi<T>(
     !reponse.ok &&
     typeof window !== 'undefined' &&
     (reponse.status === 402 ||
-      (data && typeof data === 'object' && (data as Record<string, unknown>).code === 'subscription_expired'))
+      (data &&
+        typeof data === 'object' &&
+        ((data as Record<string, unknown>).code === 'subscription_expired' ||
+          (data as Record<string, unknown>).code === 'subscription_pending_payment')))
   ) {
     window.dispatchEvent(new CustomEvent('clairlivre:subscription-expired', { detail: { path: chemin } }));
   }
@@ -1247,6 +1251,7 @@ export const clientApi = {
     recipientName?: string;
     role: TypeRole;
     expiresAt?: string;
+    customPermissions?: string[];
   }): Promise<{
     ok: boolean;
     invitation?: InvitationUtilisateur;
@@ -1264,6 +1269,8 @@ export const clientApi = {
       recipient_name?: string;
       recipientName?: string;
       role?: TypeRole;
+      customPermissions?: string[];
+      activationUrl?: string;
       entreprise?: string;
       companyId?: string;
       companyName?: string;
@@ -1304,6 +1311,12 @@ export const clientApi = {
               res.data.recipientName || res.data.recipient_name || nomNet || payload.email
             ),
             role: (res.data.role || payload.role) as TypeRole,
+            ...(Array.isArray(res.data.customPermissions || payload.customPermissions)
+              ? { customPermissions: res.data.customPermissions || payload.customPermissions }
+              : {}),
+            activationUrl:
+              res.data.activationUrl ||
+              `/?invitation=${encodeURIComponent(String(res.data.code))}#acces-espace`,
             companyId: String(res.data.companyId || res.data.entreprise || ''),
             companyName: String(res.data.companyName || ''),
             invitedByName: String(res.data.invitedByName || ''),
@@ -1320,6 +1333,74 @@ export const clientApi = {
       ok: true,
       invitation: invitationFormatee,
       emailSent: Boolean(res.data.emailSent),
+    };
+  },
+
+  async creerInvitationsLotServeur(payload: {
+    items: { email: string; recipientName?: string; role?: TypeRole; customPermissions?: string[] }[];
+    defaultRole: TypeRole;
+    defaultCustomPermissions?: string[];
+    expiresInDays?: number;
+  }): Promise<{
+    ok: boolean;
+    created: InvitationUtilisateur[];
+    rejected: { email: string; reason: string }[];
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      created?: InvitationUtilisateur[];
+      rejected?: { email: string; reason: string }[];
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/invitations/lot/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        created: Array.isArray(res.data?.created) ? res.data.created : [],
+        rejected: Array.isArray(res.data?.rejected) ? res.data.rejected : [],
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'envoyer le lot d'invitations."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      created: Array.isArray(res.data.created) ? res.data.created : [],
+      rejected: Array.isArray(res.data.rejected) ? res.data.rejected : [],
+    };
+  },
+
+  async renvoyerInvitationServeur(id: string): Promise<{
+    ok: boolean;
+    invitation?: InvitationUtilisateur;
+    activationUrl?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      invitation?: InvitationUtilisateur;
+      activationUrl?: string;
+      error?: string;
+      detail?: string;
+    }>(`/api/v1/auth/invitations/${encodeURIComponent(id)}/renvoyer/`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, "Impossible de renvoyer l'invitation."),
+      };
+    }
+    return {
+      ok: true,
+      invitation: res.data.invitation,
+      activationUrl: res.data.activationUrl,
     };
   },
 
@@ -1888,6 +1969,7 @@ export const clientApi = {
   async initierPaiementAbonnement(parametres: {
     planCode?: string;
     billingCycle?: FrequenceFacturation;
+    paymentMethod?: string;
     idempotencyKey?: string;
     companyId?: string;
   }): Promise<{
@@ -2399,6 +2481,129 @@ export const clientApi = {
       createdAt: res.data.createdAt,
       emailNotified: Boolean(res.data.emailNotified),
       message: res.data.message,
+    };
+  },
+
+  async configurerIntegrationServeur(payload: {
+    companyId?: string;
+    integrationId: string;
+    mode: 'simulation' | 'api' | 'webhook';
+    endpointUrl?: string;
+    apiKey?: string;
+    clearSecret?: boolean;
+    syncFrequency: 'manuel' | 'horaire' | 'quotidien' | 'temps_reel';
+    sandboxMode: boolean;
+    status?: 'connectée' | 'déconnectée';
+  }): Promise<{ ok: boolean; integration?: IntegrationExterne; error?: string }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      integration?: IntegrationExterne;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/noyau/integrations/configurer/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || !res.data.integration) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'enregistrer la configuration de l'intégration."
+        ),
+      };
+    }
+    return { ok: true, integration: res.data.integration };
+  },
+
+  async testerIntegrationServeur(payload: {
+    companyId?: string;
+    integrationId: string;
+    endpointUrl?: string;
+  }): Promise<{
+    ok: boolean;
+    simulated?: boolean;
+    httpStatus?: number;
+    message?: string;
+    integration?: IntegrationExterne;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      simulated?: boolean;
+      httpStatus?: number;
+      message?: string;
+      integration?: IntegrationExterne;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/noyau/integrations/tester/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        simulated: res.data.simulated,
+        httpStatus: res.data.httpStatus,
+        integration: res.data.integration,
+        error: extraireMessageErreurApi(res.data, 'Échec du test de connexion.'),
+      };
+    }
+    return {
+      ok: true,
+      simulated: Boolean(res.data.simulated),
+      httpStatus: res.data.httpStatus,
+      message: res.data.message,
+      integration: res.data.integration,
+    };
+  },
+
+  async importerMassePaieServeur(payload: {
+    companyId?: string;
+    type: 'employes' | 'prestataires' | 'notes_frais';
+    rows: Record<string, unknown>[];
+  }): Promise<{
+    ok: boolean;
+    createdCount: number;
+    rejectedCount: number;
+    created: unknown[];
+    rejected: { rowIndex: number; label?: string; reason: string }[];
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      createdCount?: number;
+      rejectedCount?: number;
+      created?: unknown[];
+      rejected?: { rowIndex: number; label?: string; reason: string }[];
+      workspace?: InstantaneEspace;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/paie/import-masse/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        createdCount: 0,
+        rejectedCount: res.data.rejectedCount || 0,
+        created: [],
+        rejected: Array.isArray(res.data.rejected) ? res.data.rejected : [],
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'importer ces lignes sur le serveur."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      createdCount: res.data.createdCount || 0,
+      rejectedCount: res.data.rejectedCount || 0,
+      created: Array.isArray(res.data.created) ? res.data.created : [],
+      rejected: Array.isArray(res.data.rejected) ? res.data.rejected : [],
+      workspace: res.data.workspace,
     };
   },
 

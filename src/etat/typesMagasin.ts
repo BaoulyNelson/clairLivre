@@ -32,6 +32,7 @@ import type {
   Fournisseur,
   FrequenceFacturation,
   Immobilisation,
+  IntegrationExterne,
   InvitationUtilisateur,
   JournalAudit,
   LigneBudget,
@@ -336,6 +337,7 @@ export interface EtatMagasinApplication {
   initierPaiementAbonnementAction: (parametres: {
     planCode?: string;
     billingCycle?: FrequenceFacturation;
+    paymentMethod?: string;
     idempotencyKey?: string;
   }) => Promise<{ ok: boolean; payment?: PaiementAbonnement; error?: string }>;
   soumettrePreuvePaiementAction: (parametres: {
@@ -666,6 +668,16 @@ export interface EtatMagasinApplication {
   }) => { ok: boolean; error?: string };
   enregistrerLigneBudget: (ligne: LigneBudget) => void;
   ajouterEmploye: (employe: Employe) => void;
+  importerMassePaie: (parametres: {
+    type: 'employes' | 'prestataires' | 'notes_frais';
+    rows: Record<string, unknown>[];
+  }) => Promise<{
+    ok: boolean;
+    createdCount: number;
+    rejectedCount: number;
+    rejected: { rowIndex: number; label?: string; reason: string }[];
+    error?: string;
+  }>;
   executerPaieMensuelle: (
     libellePeriode: string,
     datePaiement: string,
@@ -706,6 +718,19 @@ export interface EtatMagasinApplication {
   // Automatisation, Documents, Espace comptable, Dimensions & Rapports
   ajouterPieceJointe: (piece: PieceJointe) => void;
   basculerIntegration: (id: string) => void;
+  configurerIntegration: (parametres: {
+    integrationId: string;
+    mode: 'simulation' | 'api' | 'webhook';
+    endpointUrl?: string;
+    apiKey?: string;
+    clearSecret?: boolean;
+    syncFrequency: 'manuel' | 'horaire' | 'quotidien' | 'temps_reel';
+    sandboxMode: boolean;
+    status?: 'connectée' | 'déconnectée';
+  }) => Promise<{ ok: boolean; integration?: IntegrationExterne; error?: string }>;
+  testerIntegration: (
+    integrationId: string
+  ) => Promise<{ ok: boolean; simulated?: boolean; message?: string; error?: string }>;
   basculerChecklistComptable: (id: string) => void;
   ajouterCommentaireComptable: (
     commentaire: Omit<CommentaireComptable, 'id' | 'createdAt' | 'isResolved'>
@@ -740,12 +765,26 @@ export interface EtatMagasinApplication {
     recipientName?: string;
     email: string;
     role: TypeRole;
+    customPermissions?: string[];
   }) => Promise<{
     ok: boolean;
     invitation?: InvitationUtilisateur;
     emailSent?: boolean;
     error?: string;
   }>;
+  creerInvitationsLot: (parametres: {
+    items: { email: string; recipientName?: string; role?: TypeRole; customPermissions?: string[] }[];
+    defaultRole: TypeRole;
+    defaultCustomPermissions?: string[];
+  }) => Promise<{
+    ok: boolean;
+    created: InvitationUtilisateur[];
+    rejected: { email: string; reason: string }[];
+    error?: string;
+  }>;
+  renvoyerInvitationUtilisateur: (
+    invitationId: string
+  ) => Promise<{ ok: boolean; invitation?: InvitationUtilisateur; error?: string }>;
   revoquerInvitationUtilisateur: (
     invitationId: string
   ) => Promise<{ ok: boolean; error?: string }>;

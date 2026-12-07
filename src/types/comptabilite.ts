@@ -806,11 +806,29 @@ export interface PieceJointe {
 export interface IntegrationExterne {
   id: string;
   name: string;
-  category: 'banque' | 'paiement_mobile' | 'passerelle' | 'ecommerce' | 'crm' | 'courriel' | 'comptable';
+  category:
+    | 'banque'
+    | 'paiement_mobile'
+    | 'passerelle'
+    | 'ecommerce'
+    | 'crm'
+    | 'courriel'
+    | 'comptable'
+    | 'stockage'
+    | 'notification';
   description: string;
   status: 'connectée' | 'déconnectée';
   lastSyncAt?: string;
-  syncLogs: { date: string; message: string; status: 'succès' | 'info' }[];
+  syncLogs: { date: string; message: string; status: 'succès' | 'info' | 'erreur' }[];
+  mode?: 'simulation' | 'api' | 'webhook';
+  endpointUrl?: string;
+  apiKeyHint?: string;
+  hasSecret?: boolean;
+  syncFrequency?: 'manuel' | 'horaire' | 'quotidien' | 'temps_reel';
+  sandboxMode?: boolean;
+  lastTestAt?: string;
+  lastTestStatus?: 'ok' | 'erreur' | 'simule';
+  lastTestMessage?: string;
 }
 
 export type TypeRole =
@@ -850,6 +868,7 @@ export interface CompteUtilisateur {
   passwordUpdatedAt?: string;
   mustChangePassword?: boolean;
   preferredLanguage?: CodeLangue;
+  customPermissions?: string[];
   isSuperuser?: boolean;
   isStaff?: boolean;
 }
@@ -860,12 +879,15 @@ export interface InvitationUtilisateur {
   email: string;
   recipientName: string;
   role: TypeRole;
+  customPermissions?: string[];
+  activationUrl?: string;
   companyId: string;
   companyName: string;
   invitedByName: string;
   createdAt: string;
   expiresAt: string;
-  status: 'en_attente' | 'acceptée' | 'révoquée' | 'refusée';
+  resentAt?: string;
+  status: 'en_attente' | 'acceptée' | 'révoquée' | 'refusée' | 'expirée';
   acceptedAt?: string;
   hasActiveMembership?: boolean;
 }

@@ -50,6 +50,7 @@ type ActionsComptabiliteEtPaie = Pick<
   | 'cederImmobilisation'
   | 'enregistrerLigneBudget'
   | 'ajouterEmploye'
+  | 'importerMassePaie'
   | 'executerPaieMensuelle'
   | 'mettreAJourStatutConge'
   | 'soumettreNoteFrais'
@@ -400,6 +401,70 @@ export function creerActionsComptabiliteEtPaie(
         }),
         variant: 'succes',
       });
+    },
+
+    importerMassePaie: async ({ type, rows }) => {
+      const etat = ctx.lireEtat();
+      const entreprise = etat.obtenirEntrepriseActive();
+      if (type === 'employes') {
+        const acces = verifierAccesFonctionnalite(entreprise, etat.workspace.plans, 'payroll');
+        if (!acces.allowed) {
+          etat.afficherNotification({
+            title: obtenirDictionnaire().notifications.paieReserveePro,
+            description: acces.reason,
+            variant: 'erreur',
+          });
+          return {
+            ok: false,
+            createdCount: 0,
+            rejectedCount: rows.length,
+            rejected: [],
+            error: acces.reason,
+          };
+        }
+      }
+
+      const res = await clientApi.importerMassePaieServeur({
+        companyId: entreprise.settings.id,
+        type,
+        rows,
+      });
+
+      if (!res.ok) {
+        etat.afficherNotification({
+          title: res.error || "Erreur lors de l'importation en lot.",
+          variant: 'erreur',
+        });
+        return {
+          ok: false,
+          createdCount: 0,
+          rejectedCount: res.rejectedCount,
+          rejected: res.rejected,
+          error: res.error,
+        };
+      }
+
+      if (res.workspace) {
+        ctx.ecrireEtat({ workspace: res.workspace });
+      }
+
+      if (res.createdCount > 0) {
+        etat.afficherNotification({
+          title: `${res.createdCount} élément(s) importé(s)`,
+          description:
+            res.rejectedCount > 0
+              ? `${res.rejectedCount} ligne(s) ignorée(s) lors de la validation.`
+              : undefined,
+          variant: 'succes',
+        });
+      }
+
+      return {
+        ok: true,
+        createdCount: res.createdCount,
+        rejectedCount: res.rejectedCount,
+        rejected: res.rejected,
+      };
     },
 
     executerPaieMensuelle: (libellePeriode, datePaiement, payerImmediatement, compteBancaireId) => {

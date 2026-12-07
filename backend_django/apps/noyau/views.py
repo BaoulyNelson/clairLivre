@@ -756,14 +756,18 @@ class EspaceSnapshotView(APIView):
                 verrouille, abo_verr = est_abonnement_entreprise_verrouille(membre_courant.entreprise)
                 if verrouille:
                     dt_ech = (abo_verr.current_period_end or abo_verr.trial_end_at) if abo_verr else None
+                    est_attente = bool(abo_verr and abo_verr.status == "en_attente_paiement")
                     return Response(
                         {
                             "ok": False,
-                            "code": "subscription_expired",
+                            "code": "subscription_pending_payment" if est_attente else "subscription_expired",
                             "status": abo_verr.status if abo_verr else "expire",
                             "expiredAt": dt_ech.isoformat() if dt_ech else None,
                             "detail": (
-                                "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                                "Votre paiement initial est en attente de finalisation. Réglez ou confirmez "
+                                "votre abonnement pour modifier ce dossier."
+                                if est_attente
+                                else "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
                                 "pour modifier ce dossier (toutes vos données sont conservées)."
                             ),
                         },

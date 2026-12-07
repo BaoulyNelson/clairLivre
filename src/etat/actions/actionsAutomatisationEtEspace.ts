@@ -31,12 +31,16 @@ type ActionsAutomatisationEtEspace = Pick<
   EtatMagasinApplication,
   | 'ajouterPieceJointe'
   | 'basculerIntegration'
+  | 'configurerIntegration'
+  | 'testerIntegration'
   | 'basculerChecklistComptable'
   | 'ajouterCommentaireComptable'
   | 'resoudreCommentaireComptable'
   | 'enregistrerCompteUtilisateur'
   | 'mettreAJourProfilUtilisateur'
   | 'creerInvitationUtilisateur'
+  | 'creerInvitationsLot'
+  | 'renvoyerInvitationUtilisateur'
   | 'revoquerInvitationUtilisateur'
   | 'enregistrerSuccursale'
   | 'enregistrerEntrepot'
@@ -101,6 +105,82 @@ export function creerActionsAutomatisationEtEspace(
         title: notifDict.etatIntegrationMaj,
         variant: 'info',
       });
+    },
+
+    configurerIntegration: async (parametres) => {
+      const etat = ctx.lireEtat();
+      const entreprise = etat.obtenirEntrepriseActive();
+      const res = await clientApi.configurerIntegrationServeur({
+        companyId: entreprise.settings.id,
+        ...parametres,
+      });
+      if (!res.ok || !res.integration) {
+        const error = res.error || "Impossible d'enregistrer la configuration.";
+        etat.afficherNotification({ title: 'Configuration refusée', description: error, variant: 'erreur' });
+        return { ok: false, error };
+      }
+      const maj = res.integration;
+      ctx.ecrireEtat((s) => {
+        const comp = s.workspace.companies[s.workspace.activeCompanyId];
+        if (!comp) return {};
+        return {
+          workspace: {
+            ...s.workspace,
+            companies: {
+              ...s.workspace.companies,
+              [s.workspace.activeCompanyId]: {
+                ...comp,
+                integrations: (comp.integrations || []).map((i) => (i.id === maj.id ? maj : i)),
+              },
+            },
+          },
+        };
+      });
+      etat.afficherNotification({
+        title: obtenirDictionnaire().notifications.etatIntegrationMaj,
+        description: maj.syncLogs?.[0]?.message,
+        variant: 'succes',
+      });
+      return { ok: true, integration: maj };
+    },
+
+    testerIntegration: async (integrationId) => {
+      const etat = ctx.lireEtat();
+      const entreprise = etat.obtenirEntrepriseActive();
+      const res = await clientApi.testerIntegrationServeur({
+        companyId: entreprise.settings.id,
+        integrationId,
+      });
+      if (res.integration) {
+        const maj = res.integration;
+        ctx.ecrireEtat((s) => {
+          const comp = s.workspace.companies[s.workspace.activeCompanyId];
+          if (!comp) return {};
+          return {
+            workspace: {
+              ...s.workspace,
+              companies: {
+                ...s.workspace.companies,
+                [s.workspace.activeCompanyId]: {
+                  ...comp,
+                  integrations: (comp.integrations || []).map((i) => (i.id === maj.id ? maj : i)),
+                },
+              },
+            },
+          };
+        });
+      }
+      if (!res.ok) {
+        const error = res.error || 'Échec du test de connexion.';
+        etat.afficherNotification({ title: 'Test échoué', description: error, variant: 'erreur' });
+        return { ok: false, error };
+      }
+      etat.afficherNotification({
+        title: res.simulated ? 'Test simulé localement' : 'Connexion vérifiée',
+        description: res.message,
+        variant: res.simulated ? 'info' : 'succes',
+      });
+      return { ok: true, simulated: res.simulated, message: res.message };
     },
 
     basculerChecklistComptable: (id) => {
@@ -240,7 +320,7 @@ export function creerActionsAutomatisationEtEspace(
       }
     },
 
-    creerInvitationUtilisateur: async ({ recipientName, email, role }) => {
+    creerInvitationUtilisateur: async ({ recipientName, email, role, customPermissions }) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const notifDict = obtenirDictionnaire().notifications;
@@ -326,6 +406,7 @@ export function creerActionsAutomatisationEtEspace(
         recipientName: nomNet,
         role,
         expiresAt: expiration.toISOString(),
+        ...(customPermissions && customPermissions.length > 0 ? { customPermissions } : {}),
       });
       if (!resServeur.ok || !resServeur.invitation) {
         const error =
@@ -392,6 +473,142 @@ export function creerActionsAutomatisationEtEspace(
         variant: 'succes',
       });
       return { ok: true, invitation: invitationPersistee, emailSent: resServeur.emailSent };
+    },
+
+    creerInvitationsLot: async ({ items, defaultRole, defaultCustomPermissions }) => {
+      const etat = ctx.lireEtat();
+      const entreprise = etat.obtenirEntrepriseActive();
+      const notifDict = obtenirDictionnaire().notifications;
+      if (!etat.isAuthenticated) {
+        const error = 'Authentification requise pour enregistrer des invitations.';
+        etat.afficherNotification({
+          title: notifDict.invitationInvalide,
+          description: error,
+          variant: 'erreur',
+        });
+        return { ok: false, created: [], rejected: [], error };
+      }
+      if (!etat.isSuperuser && !['Propriétaire', 'Administrateur'].includes(etat.currentUserRole)) {
+        const error = 'Seuls les propriétaires et administrateurs peuvent inviter en masse.';
+        etat.afficherNotification({
+          title: notifDict.accesNonAutorise,
+          description: error,
+          variant: 'erreur',
+        });
+        return { ok: false, created: [], rejected: [], error };
+      }
+
+      const resServeur = await clientApi.creerInvitationsLotServeur({
+        items,
+        defaultRole,
+        defaultCustomPermissions,
+        expiresInDays: 30,
+      });
+
+      if (resServeur.created.length > 0) {
+        const creeesEnrichies: InvitationUtilisateur[] = resServeur.created.map((inv) => ({
+          ...inv,
+          companyId: inv.companyId || entreprise.settings.id,
+          companyName: inv.companyName || entreprise.settings.name,
+          invitedByName: inv.invitedByName || etat.currentUserName,
+        }));
+        ctx.ecrireEtat((s) => {
+          const comp = s.workspace.companies[s.workspace.activeCompanyId];
+          if (!comp) return {};
+          const idsExistant = new Set((comp.invitations || []).map((i) => i.id));
+          const nouvelles = creeesEnrichies.filter((i) => !idsExistant.has(i.id));
+          return {
+            workspace: {
+              ...s.workspace,
+              companies: {
+                ...s.workspace.companies,
+                [s.workspace.activeCompanyId]: {
+                  ...comp,
+                  invitations: [...nouvelles, ...(comp.invitations || [])],
+                  auditLogs: ajouterJournalAuditScelle(
+                    comp.auditLogs,
+                    ctx.creerAudit(
+                      'création',
+                      'Invitation collaborateur (lot)',
+                      nouvelles[0]?.id || 'lot',
+                      `${nouvelles.length} invitation(s)`,
+                      `${nouvelles.length} invitation(s) émise(s) · Rôle : ${defaultRole}`
+                    )
+                  ),
+                },
+              },
+            },
+          };
+        });
+        etat.afficherNotification({
+          title: traduire('utilisateursPage.resultatLotResume', {
+            created: resServeur.created.length,
+            rejected: resServeur.rejected.length,
+          }),
+          variant: 'succes',
+        });
+      } else {
+        etat.afficherNotification({
+          title: notifDict.invitationInvalide,
+          description: resServeur.error || "Aucune invitation n'a pu être créée.",
+          variant: 'erreur',
+        });
+      }
+
+      return resServeur;
+    },
+
+    renvoyerInvitationUtilisateur: async (invitationId) => {
+      const etat = ctx.lireEtat();
+      if (!etat.isAuthenticated) {
+        const error = 'Authentification requise pour renvoyer une invitation.';
+        etat.afficherNotification({ title: 'Action impossible', description: error, variant: 'erreur' });
+        return { ok: false, error };
+      }
+      const resServeur = await clientApi.renvoyerInvitationServeur(invitationId);
+      if (!resServeur.ok || !resServeur.invitation) {
+        const error = resServeur.error || "Impossible de renvoyer l'invitation.";
+        etat.afficherNotification({
+          title: 'Renvoi refusé',
+          description: error,
+          variant: 'erreur',
+        });
+        return { ok: false, error };
+      }
+      const invMaj = resServeur.invitation;
+      ctx.ecrireEtat((s) => {
+        const comp = s.workspace.companies[s.workspace.activeCompanyId];
+        if (!comp) return {};
+        return {
+          workspace: {
+            ...s.workspace,
+            companies: {
+              ...s.workspace.companies,
+              [s.workspace.activeCompanyId]: {
+                ...comp,
+                invitations: (comp.invitations || []).map((inv) =>
+                  inv.id === invMaj.id ? { ...inv, ...invMaj } : inv
+                ),
+                auditLogs: ajouterJournalAuditScelle(
+                  comp.auditLogs,
+                  ctx.creerAudit(
+                    'modification',
+                    'Invitation collaborateur',
+                    invMaj.id,
+                    invMaj.code,
+                    `Invitation renvoyée à ${invMaj.email}`
+                  )
+                ),
+              },
+            },
+          },
+        };
+      });
+      etat.afficherNotification({
+        title: traduire('utilisateursPage.invRenvoiOk', { code: invMaj.code }),
+        variant: 'succes',
+      });
+      return { ok: true, invitation: invMaj };
     },
 
     revoquerInvitationUtilisateur: async (invitationId) => {

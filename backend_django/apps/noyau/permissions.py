@@ -108,15 +108,19 @@ class EstMembreEntreprise(permissions.BasePermission):
                     if abonnement is not None:
                         dt = abonnement.current_period_end or abonnement.trial_end_at
                         echeance = dt.isoformat() if dt else None
+                    est_attente = bool(abonnement and abonnement.status == "en_attente_paiement")
                     raise AbonnementExpireAPIException(
                         detail={
                             "ok": False,
-                            "code": "subscription_expired",
+                            "code": "subscription_pending_payment" if est_attente else "subscription_expired",
                             "status": abonnement.status if abonnement else "expire",
                             "planCode": abonnement.plan_code if abonnement else "",
                             "expiredAt": echeance,
                             "detail": (
-                                "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                                "Votre souscription est en attente de paiement. Finalisez le règlement "
+                                "pour débloquer votre espace de travail (toutes vos données sont conservées)."
+                                if est_attente
+                                else "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
                                 "pour rétablir l'accès à votre dossier (toutes vos données sont conservées)."
                             ),
                         }

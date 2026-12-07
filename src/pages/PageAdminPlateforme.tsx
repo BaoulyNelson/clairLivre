@@ -70,25 +70,26 @@ function formaterDateCourte(iso?: string | null): string {
 
 function EditeurPlanPlateforme({
   plan,
+  platformDefaultCurrency,
   onSave,
 }: {
   plan: PlanAbonnement;
+  platformDefaultCurrency: CodeDevise;
   onSave: (code: string, partiel: Partial<PlanAbonnement>) => Promise<{ ok: boolean; error?: string }>;
 }) {
-  const { dict, t } = utiliserTraduction();
+  const { langue, dict, t } = utiliserTraduction();
   const ap = dict.adminPlateformePage;
-  const stepInput =
-    obtenirDecimalesDevise(plan.currency) === 0
-      ? '1'
-      : obtenirDecimalesDevise(plan.currency) === 3
-        ? '0.001'
-        : '0.01';
+  const [currency, setCurrency] = useState<CodeDevise>(plan.currency);
+  const decimales = obtenirDecimalesDevise(currency);
+  const stepInput = decimales === 0 ? '1' : decimales === 3 ? '0.001' : '0.01';
   const [monthlyUnits, setMonthlyUnits] = useState(
     String(depuisCentimes(plan.monthlyPriceCents || 0, plan.currency))
   );
   const [annualUnits, setAnnualUnits] = useState(
     String(depuisCentimes(plan.annualPriceCents || 0, plan.currency))
   );
+  const [utiliserConversion, setUtiliserConversion] = useState(false);
+  const [tauxChange, setTauxChange] = useState('1');
   const [trialDays, setTrialDays] = useState(String(plan.trialDurationDays || 0));
   const [allowsMonthly, setAllowsMonthly] = useState(plan.allowsMonthly);
   const [allowsAnnual, setAllowsAnnual] = useState(plan.allowsAnnual);
@@ -97,6 +98,7 @@ function EditeurPlanPlateforme({
   const [enCours, setEnCours] = useState(false);
 
   useEffect(() => {
+    setCurrency(plan.currency);
     setMonthlyUnits(String(depuisCentimes(plan.monthlyPriceCents || 0, plan.currency)));
     setAnnualUnits(String(depuisCentimes(plan.annualPriceCents || 0, plan.currency)));
     setTrialDays(String(plan.trialDurationDays || 0));
@@ -104,14 +106,34 @@ function EditeurPlanPlateforme({
     setAllowsAnnual(plan.allowsAnnual);
     setTrialEligible(plan.trialEligible);
     setIsActive(plan.isActive);
+    setUtiliserConversion(false);
+    setTauxChange('1');
   }, [plan]);
+
+  const appliquerConversionMontants = (deviseCible: CodeDevise) => {
+    const rate = parseFloat(tauxChange);
+    if (!Number.isFinite(rate) || rate <= 0) return;
+    const dec = obtenirDecimalesDevise(deviseCible);
+    const m = Math.max(0, parseFloat(monthlyUnits) || 0) * rate;
+    const a = Math.max(0, parseFloat(annualUnits) || 0) * rate;
+    setMonthlyUnits(m.toFixed(dec));
+    setAnnualUnits(a.toFixed(dec));
+  };
+
+  const changerDevisePlan = (nouvelleDevise: CodeDevise) => {
+    if (utiliserConversion && nouvelleDevise !== currency) {
+      appliquerConversionMontants(nouvelleDevise);
+    }
+    setCurrency(nouvelleDevise);
+  };
 
   const soumettre = async (e: React.FormEvent) => {
     e.preventDefault();
     setEnCours(true);
     await onSave(plan.code, {
-      monthlyPriceCents: versCentimes(Math.max(0, parseFloat(monthlyUnits) || 0), plan.currency),
-      annualPriceCents: versCentimes(Math.max(0, parseFloat(annualUnits) || 0), plan.currency),
+      currency,
+      monthlyPriceCents: versCentimes(Math.max(0, parseFloat(monthlyUnits) || 0), currency),
+      annualPriceCents: versCentimes(Math.max(0, parseFloat(annualUnits) || 0), currency),
       trialDurationDays: Math.max(0, parseInt(trialDays, 10) || 0),
       allowsMonthly,
       allowsAnnual,
@@ -128,15 +150,72 @@ function EditeurPlanPlateforme({
       action={
         <div className="flex items-center gap-2">
           <BadgeStatut status={plan.isActive ? 'actif' : 'annule'} />
-          <span className="text-xs font-mono tabular-nums text-slate-500">{plan.currency}</span>
+          <span className="text-xs font-mono tabular-nums text-slate-500">{currency}</span>
         </div>
       }
     >
       <form onSubmit={soumettre} className="space-y-4 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              {ap.deviseForfaitLabel}
+            </label>
+            <div className="flex items-center gap-2">
+              <select
+                value={currency}
+                onChange={(e) => changerDevisePlan(e.target.value as CodeDevise)}
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              >
+                {listerDevises().map((d) => (
+                  <option key={d.code} value={d.code}>
+                    {libelleDeviseSelonLangue(d.code, langue)}
+                  </option>
+                ))}
+              </select>
+              {currency !== platformDefaultCurrency && (
+                <BoutonSecondaire onClick={() => changerDevisePlan(platformDefaultCurrency)}>
+                  {t(ap.alignerDevisePlateforme, { dev: platformDefaultCurrency })}
+                </BoutonSecondaire>
+              )}
+            </div>
+          </div>
+
+          {!plan.isFree && (
+            <div className="space-y-1.5">
+              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300 font-semibold">
+                <input
+                  type="checkbox"
+                  checked={utiliserConversion}
+                  onChange={(e) => setUtiliserConversion(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <span>{ap.convertirMontantsOption}</span>
+              </label>
+              {utiliserConversion && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min="0.0001"
+                    step="any"
+                    value={tauxChange}
+                    onChange={(e) => setTauxChange(e.target.value)}
+                    aria-label={t(ap.tauxConversionManuel, { src: plan.currency, dst: currency })}
+                    placeholder={t(ap.tauxConversionManuel, { src: plan.currency, dst: currency })}
+                    className="w-32 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums"
+                  />
+                  <BoutonSecondaire onClick={() => appliquerConversionMontants(currency)}>
+                    {ap.appliquerConversionBtn}
+                  </BoutonSecondaire>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {t(ap.tarifMensuel, { dev: plan.currency })}
+              {t(ap.tarifMensuel, { dev: currency })}
             </label>
             <input
               type="number"
@@ -149,14 +228,14 @@ function EditeurPlanPlateforme({
             />
             <span className="mt-1 block text-[11px] text-slate-400 font-mono tabular-nums">
               {formaterMontantAbonnement(
-                versCentimes(Math.max(0, parseFloat(monthlyUnits) || 0), plan.currency),
-                plan.currency
+                versCentimes(Math.max(0, parseFloat(monthlyUnits) || 0), currency),
+                currency
               )}
             </span>
           </div>
           <div>
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {t(ap.tarifAnnuel, { dev: plan.currency })}
+              {t(ap.tarifAnnuel, { dev: currency })}
             </label>
             <input
               type="number"
@@ -169,8 +248,8 @@ function EditeurPlanPlateforme({
             />
             <span className="mt-1 block text-[11px] text-slate-400 font-mono tabular-nums">
               {formaterMontantAbonnement(
-                versCentimes(Math.max(0, parseFloat(annualUnits) || 0), plan.currency),
-                plan.currency
+                versCentimes(Math.max(0, parseFloat(annualUnits) || 0), currency),
+                currency
               )}
             </span>
           </div>
@@ -727,14 +806,20 @@ export function PageAdminPlateforme() {
 
           {/* ONGLET 2 : FORFAITS & TARIFS */}
           {onglet === 'forfaits' && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-              {plans.map((plan) => (
-                <EditeurPlanPlateforme
-                  key={plan.code}
-                  plan={plan}
-                  onSave={mettreAJourTarifPlanAction}
-                />
-              ))}
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-4 py-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {ap.noteDeviseForfaits}
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+                {plans.map((plan) => (
+                  <EditeurPlanPlateforme
+                    key={plan.code}
+                    plan={plan}
+                    platformDefaultCurrency={plateforme.defaultCurrency}
+                    onSave={mettreAJourTarifPlanAction}
+                  />
+                ))}
+              </div>
             </div>
           )}
 
@@ -1257,6 +1342,7 @@ export function PageAdminPlateforme() {
                   <option value="essai">{ap.statutEssai}</option>
                   <option value="actif">{ap.statutActifPayant}</option>
                   <option value="gratuit">{ap.statutGratuit}</option>
+                  <option value="en_attente_paiement">{ap.statutAttentePaiement}</option>
                   <option value="expire">{ap.statutExpire}</option>
                   <option value="annule">{ap.statutAnnule}</option>
                 </select>

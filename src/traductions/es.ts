@@ -514,6 +514,7 @@ export const ES: DictionnaireTraduction = {
     acceptée: 'Aceptada',
     révoquée: 'Revocada',
     refusée: 'Rechazada',
+    expirée: 'Expirada',
     actif: 'Activo',
     clôturé: 'Cerrado',
     gratuit: 'Gratis',

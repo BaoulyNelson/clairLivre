@@ -6,6 +6,7 @@ const fr = {
   verrouillageAbonnement: {
     titreExpire: 'Abonnement arrivé à échéance',
     titreAnnule: 'Abonnement annulé',
+    titrePaiementAttente: 'Paiement en attente de finalisation',
     sousTitreDossier: "L'accès au dossier « {{entreprise}} » est temporairement suspendu.",
     donneesConservees:
       'Toutes vos données comptables, factures, stocks et écritures restent intactes et protégées. Le rétablissement est immédiat dès la validation du renouvellement.',
@@ -14,13 +15,19 @@ const fr = {
     echeanceLabel: "Date d'échéance",
     statutExpire: 'Expiré (blocage J+0)',
     statutAnnule: 'Annulé',
+    statutPaiementAttente: 'Paiement requis (accès suspendu)',
     boutonRenouveler: 'Renouveler mon abonnement',
+    boutonFinaliserPaiement: 'Finaliser le paiement',
     boutonVerifier: 'Vérifier mon renouvellement',
     verificationEnCours: 'Vérification…',
     debloqueSucces: 'Abonnement actif — accès rétabli immédiatement.',
     toujoursExpire: "L'abonnement est toujours expiré. Contactez le support ou finalisez votre paiement.",
+    toujoursAttentePaiement:
+      'Le paiement de votre forfait reste en attente. Complétez ou relancez votre paiement pour activer le dossier.',
     messageCollaborateur:
       "Votre rôle ({{role}}) ne permet pas de gérer la facturation. Veuillez contacter le propriétaire ou l'administrateur du dossier « {{entreprise}} » afin de renouveler l'abonnement.",
+    dernierPaiementRefuse: 'Dernière tentative refusée ({{ref}}) : {{motif}}',
+    reessayerPaiement: 'Réessayer le paiement',
     changerEntrepriseLabel: 'Ouvrir un autre dossier actif',
     ouvrirProfil: 'Mon profil',
     ouvrirAide: "Centre d'aide",
@@ -157,6 +164,7 @@ const en: typeof fr = {
   verrouillageAbonnement: {
     titreExpire: 'Subscription expired',
     titreAnnule: 'Subscription cancelled',
+    titrePaiementAttente: 'Payment required to unlock',
     sousTitreDossier: 'Access to "{{entreprise}}" is temporarily suspended.',
     donneesConservees:
       'All your accounting records, invoices, inventory, and journal entries remain safe and intact. Access is restored immediately upon renewal confirmation.',
@@ -165,13 +173,19 @@ const en: typeof fr = {
     echeanceLabel: 'Due date',
     statutExpire: 'Expired (Day-0 lock)',
     statutAnnule: 'Cancelled',
+    statutPaiementAttente: 'Pending payment (locked)',
     boutonRenouveler: 'Renew subscription',
+    boutonFinaliserPaiement: 'Complete payment',
     boutonVerifier: 'Check renewal status',
     verificationEnCours: 'Checking…',
     debloqueSucces: 'Subscription active — access restored immediately.',
     toujoursExpire: 'Subscription is still expired. Complete payment or contact support.',
+    toujoursAttentePaiement:
+      'Your plan payment is still pending. Complete or retry payment to unlock the workspace.',
     messageCollaborateur:
       'Your role ({{role}}) cannot manage billing. Please contact the owner or administrator of "{{entreprise}}" to renew the subscription.',
+    dernierPaiementRefuse: 'Last payment attempt declined ({{ref}}): {{motif}}',
+    reessayerPaiement: 'Retry payment',
     changerEntrepriseLabel: 'Switch to another active company',
     ouvrirProfil: 'My Profile',
     ouvrirAide: 'Help Center',
@@ -308,6 +322,7 @@ const ht: typeof fr = {
   verrouillageAbonnement: {
     titreExpire: 'Abònman an ekspire',
     titreAnnule: 'Abònman an anile',
+    titrePaiementAttente: 'Peman annatant pou debloke',
     sousTitreDossier: 'Aksè nan dosye « {{entreprise}} » sispann tanporèman.',
     donneesConservees:
       'Tout done kontab ou yo, fakti, stòk ak ekriti yo rete an sekirite epi san pèt. Aksè a ap retounen imedyatman kou renouvèlman an valide.',
@@ -316,13 +331,19 @@ const ht: typeof fr = {
     echeanceLabel: 'Dat echeyans',
     statutExpire: 'Ekspire (blokaj J+0)',
     statutAnnule: 'Anile',
+    statutPaiementAttente: 'Peman obligatwa (aksè bloke)',
     boutonRenouveler: 'Renouvle abònman mwen',
+    boutonFinaliserPaiement: 'Finalise peman an',
     boutonVerifier: 'Verifye renouvèlman mwen',
     verificationEnCours: 'Verifikasyon…',
     debloqueSucces: 'Abònman aktif — aksè a retounen imedyatman.',
     toujoursExpire: 'Abònman an toujou ekspire. Fini peman ou oswa kontakte sipò a.',
+    toujoursAttentePaiement:
+      'Peman fòfè w la toujou annatant. Fini oswa rekòmanse peman an pou debloke espas la.',
     messageCollaborateur:
       'Wòl ou ({{role}}) pa pèmèt ou jere faktirasyon. Tanpri kontakte pwopriyetè oswa administratè dosye « {{entreprise}} » pou renouvle abònman an.',
+    dernierPaiementRefuse: 'Dènye tantativ peman refize ({{ref}}) : {{motif}}',
+    reessayerPaiement: 'Eseye peman an ankò',
     changerEntrepriseLabel: 'Louvri yon lòt dosye aktif',
     ouvrirProfil: 'Pwofil mwen',
     ouvrirAide: 'Sant èd',
@@ -459,6 +480,7 @@ const es: typeof fr = {
   verrouillageAbonnement: {
     titreExpire: 'Suscripción vencida',
     titreAnnule: 'Suscripción cancelada',
+    titrePaiementAttente: 'Pago pendiente para desbloquear',
     sousTitreDossier: 'El acceso a «{{entreprise}}» está suspendido temporalmente.',
     donneesConservees:
       'Todos sus datos contables, facturas, inventario y asientos siguen intactos y protegidos. El acceso se restablece de inmediato al confirmar la renovación.',
@@ -467,13 +489,19 @@ const es: typeof fr = {
     echeanceLabel: 'Fecha de vencimiento',
     statutExpire: 'Vencido (bloqueo día 0)',
     statutAnnule: 'Cancelado',
+    statutPaiementAttente: 'Pago requerido (acceso bloqueado)',
     boutonRenouveler: 'Renovar suscripción',
+    boutonFinaliserPaiement: 'Finalizar pago',
     boutonVerifier: 'Verificar renovación',
     verificationEnCours: 'Verificando…',
     debloqueSucces: 'Suscripción activa — acceso restablecido de inmediato.',
     toujoursExpire: 'La suscripción sigue vencida. Complete el pago o contacte al soporte.',
+    toujoursAttentePaiement:
+      'El pago de su plan sigue pendiente. Complete o reintente el pago para activar el espacio.',
     messageCollaborateur:
       'Su rol ({{role}}) no permite gestionar la facturación. Contacte al propietario o administrador de «{{entreprise}}» para renovar la suscripción.',
+    dernierPaiementRefuse: 'Último intento rechazado ({{ref}}): {{motif}}',
+    reessayerPaiement: 'Reintentar pago',
     changerEntrepriseLabel: 'Abrir otra empresa activa',
     ouvrirProfil: 'Mi perfil',
     ouvrirAide: 'Centro de ayuda',

@@ -101,3 +101,19 @@ export {
   obtenirPackPays,
   resoudrePackPaysPourPays,
 } from '../configuration/packsPays';
+export {
+  estIpPubliqueRoutable,
+  validerUrlIntegrationExterne,
+} from '../utilitaires/securiteUrl';
+export {
+  analyserEtValiderLignesImportMassePaie,
+  revaliderLignesImportMassePaie,
+  type ContexteValidationImportMasse,
+  type DonneesEmployeImport,
+  type DonneesLigneImportMassePaie,
+  type DonneesNoteFraisImport,
+  type DonneesPrestataireImport,
+  type LigneImportMasseValidee,
+  type TypeImportMassePaie,
+} from '../utilitaires/importMassePaie';
+export { pourcentageDeCentimes, versCentimes } from '../utilitaires/monnaie';

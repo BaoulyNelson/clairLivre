@@ -515,6 +515,7 @@ export const FR = {
     acceptée: 'Acceptée',
     révoquée: 'Révoquée',
     refusée: 'Refusée',
+    expirée: 'Expirée',
     actif: 'Actif',
     clôturé: 'Clôturé',
     gratuit: 'Gratuit',

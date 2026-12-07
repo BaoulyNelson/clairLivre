@@ -211,6 +211,10 @@ export function PageAbonnement() {
     () => paiements.find((p) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'),
     [paiements]
   );
+  const dernierPaiementRefuse = useMemo(
+    () => (!paiementEnAttente ? paiements.find((p) => p.status === 'ECHOUE') : undefined),
+    [paiementEnAttente, paiements]
+  );
 
   const [selectedMethodCode, setSelectedMethodCode] = useState<CodeMoyenPaiement>('moncash');
   const [proofReference, setProofReference] = useState<string>('');
@@ -522,6 +526,53 @@ export function PageAbonnement() {
                 : ab.banSouscriptionAttente}
             </p>
           </div>
+        </div>
+      )}
+
+      {dernierPaiementRefuse && (
+        <div className="p-4 rounded-lg border border-rose-200 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/35 text-xs text-rose-900 dark:text-rose-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-sm">{ab.banPaiementRefuseTitre}</div>
+              <p className="mt-0.5">
+                {t('abonnementPage.banPaiementRefuseDesc', {
+                  ref: dernierPaiementRefuse.transactionReference,
+                  montant: formaterMontantAbonnement(
+                    dernierPaiementRefuse.amountCents,
+                    dernierPaiementRefuse.currency
+                  ),
+                  motif: dernierPaiementRefuse.failureReason
+                    ? ` (${dernierPaiementRefuse.failureReason})`
+                    : '',
+                })}
+              </p>
+            </div>
+          </div>
+          {estProprietaire && (
+            <BoutonPrincipal
+              onClick={() =>
+                void initierPaiementAbonnementAction({
+                  planCode:
+                    abonnement?.pendingUpgradePlanCode ||
+                    dernierPaiementRefuse.planCode ||
+                    abonnement?.planCode ||
+                    'pro',
+                  billingCycle:
+                    abonnement?.pendingUpgradeCycle ||
+                    (dernierPaiementRefuse.billingCycle &&
+                    dernierPaiementRefuse.billingCycle !== 'aucun'
+                      ? dernierPaiementRefuse.billingCycle
+                      : abonnement?.billingCycle && abonnement.billingCycle !== 'aucun'
+                        ? abonnement.billingCycle
+                        : 'mensuel'),
+                  paymentMethod: selectedMethodCode,
+                })
+              }
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> {ab.reessayerPaiement}
+            </BoutonPrincipal>
+          )}
         </div>
       )}
 
@@ -972,24 +1023,32 @@ export function PageAbonnement() {
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <p className="text-slate-600 dark:text-slate-300">
-                        {ab.aucuneTentativeActive}
+                        {dernierPaiementRefuse
+                          ? ab.aucuneTentativeActiveRefuse
+                          : ab.aucuneTentativeActive}
                       </p>
                       <BoutonPrincipal
                         onClick={() =>
                           void initierPaiementAbonnementAction({
                             planCode:
                               abonnement?.pendingUpgradePlanCode ||
+                              dernierPaiementRefuse?.planCode ||
                               abonnement?.planCode ||
                               'pro',
                             billingCycle:
                               abonnement?.pendingUpgradeCycle ||
-                              (abonnement?.billingCycle && abonnement.billingCycle !== 'aucun'
-                                ? abonnement.billingCycle
-                                : 'mensuel'),
+                              (dernierPaiementRefuse?.billingCycle &&
+                              dernierPaiementRefuse.billingCycle !== 'aucun'
+                                ? dernierPaiementRefuse.billingCycle
+                                : abonnement?.billingCycle && abonnement.billingCycle !== 'aucun'
+                                  ? abonnement.billingCycle
+                                  : 'mensuel'),
+                            paymentMethod: selectedMethodCode,
                           })
                         }
                       >
-                        <CreditCard className="w-3.5 h-3.5" /> {ab.initierPaiement}
+                        <CreditCard className="w-3.5 h-3.5" />{' '}
+                        {dernierPaiementRefuse ? ab.reessayerPaiement : ab.initierPaiement}
                       </BoutonPrincipal>
                     </div>
                     <RepertoireCoordonneesComplet

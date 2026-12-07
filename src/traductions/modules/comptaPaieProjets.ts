@@ -336,6 +336,45 @@ const fr = {
       annuler: 'Annuler',
       lancer: 'Lancer la paie',
     },
+    importMasse: {
+      boutonOuvrir: 'Import massif (.xlsx / .csv)',
+      titreEmployes: 'Import massif — Fiches employés',
+      titrePrestataires: 'Import massif — Prestataires indépendants',
+      titreNotesFrais: 'Import massif — Notes de frais employés',
+      sousTitreEmployes:
+        'Importez plusieurs collaborateurs depuis Excel ou CSV, corrigez les éventuelles anomalies et enregistrez en lot.',
+      sousTitrePrestataires:
+        'Importez plusieurs prestataires indépendants avec NIF et paramètre de retenue à la source.',
+      sousTitreNotesFrais:
+        'Soumettez un lot de notes de frais rattachées aux employés et comptes de charges de votre entreprise.',
+      modeleXlsx: 'Modèle Excel (.xlsx)',
+      modeleCsv: 'Modèle CSV',
+      choisirFichier: 'Importer un fichier (.xlsx, .xls, .csv)',
+      indiceColonnesEmployes:
+        'Colonnes attendues : code, first_name, last_name, email, phone, role_title, department, hire_date (AAAA-MM-JJ), contract_type (CDI/CDD/Consultant), base_salary, transport_allowance, payment_method.',
+      indiceColonnesPrestataires:
+        'Colonnes attendues : code, name, email, phone, address, city, nif, payment_terms_days, subject_to_withholding (oui/non), currency.',
+      indiceColonnesNotesFrais:
+        'Colonnes attendues : employee_ref (matricule, courriel ou nom complet), date (AAAA-MM-JJ), description, account_code, tax_rate, amount_ht, project_code.',
+      resumeCompteurs: '{{total}} ligne(s) analysée(s) · {{valides}} prête(s) · {{erreurs}} à corriger',
+      filtreErreursUniquement: 'Afficher uniquement les lignes en erreur',
+      colLigne: '#',
+      colStatut: 'Statut',
+      colActions: 'Action',
+      statutValide: 'Valide',
+      statutInvalide: 'À corriger',
+      supprimerLigneAria: 'Retirer la ligne',
+      ajouterLigne: 'Ajouter une ligne',
+      viderListe: 'Réinitialiser',
+      aucuneLigne: 'Téléchargez un modèle ou importez votre tableur pour prévisualiser les données.',
+      erreurLecture: 'Impossible de lire ce fichier tableur.',
+      fichierVide: 'Le fichier importé ne contient aucune ligne de données.',
+      boutonImporter: 'Importer {{n}} ligne(s) valide(s)',
+      importEnCours: 'Importation en cours…',
+      fermer: 'Fermer',
+      rapportSucces: '{{creees}} élément(s) créé(s) en base.',
+      rapportRejets: '{{rejets}} ligne(s) ignorée(s) ou rejetée(s) côté serveur :',
+    },
   },
   notesFraisEtPrestataires: {
     notes: {
@@ -785,6 +824,45 @@ const en: typeof fr = {
       annuler: 'Cancel',
       lancer: 'Run payroll',
     },
+    importMasse: {
+      boutonOuvrir: 'Bulk import (.xlsx / .csv)',
+      titreEmployes: 'Bulk Import — Employees',
+      titrePrestataires: 'Bulk Import — Independent Contractors',
+      titreNotesFrais: 'Bulk Import — Employee Expense Claims',
+      sousTitreEmployes:
+        'Upload multiple employees from Excel or CSV, fix any validation errors inline, and save as a batch.',
+      sousTitrePrestataires:
+        'Upload multiple independent contractors with tax ID and withholding configuration.',
+      sousTitreNotesFrais:
+        'Submit a batch of expense claims linked to existing employees and expense accounts.',
+      modeleXlsx: 'Excel template (.xlsx)',
+      modeleCsv: 'CSV template',
+      choisirFichier: 'Upload spreadsheet (.xlsx, .xls, .csv)',
+      indiceColonnesEmployes:
+        'Expected columns: code, first_name, last_name, email, phone, role_title, department, hire_date (YYYY-MM-DD), contract_type (CDI/CDD/Consultant), base_salary, transport_allowance, payment_method.',
+      indiceColonnesPrestataires:
+        'Expected columns: code, name, email, phone, address, city, nif, payment_terms_days, subject_to_withholding (yes/no), currency.',
+      indiceColonnesNotesFrais:
+        'Expected columns: employee_ref (staff ID, email, or full name), date (YYYY-MM-DD), description, account_code, tax_rate, amount_ht, project_code.',
+      resumeCompteurs: '{{total}} row(s) parsed · {{valides}} valid · {{erreurs}} need attention',
+      filtreErreursUniquement: 'Show rows with errors only',
+      colLigne: '#',
+      colStatut: 'Status',
+      colActions: 'Action',
+      statutValide: 'Valid',
+      statutInvalide: 'Fix needed',
+      supprimerLigneAria: 'Remove row',
+      ajouterLigne: 'Add row',
+      viderListe: 'Clear',
+      aucuneLigne: 'Download a template or upload a spreadsheet to preview rows here.',
+      erreurLecture: 'Unable to parse this spreadsheet file.',
+      fichierVide: 'The uploaded file contains no data rows.',
+      boutonImporter: 'Import {{n}} valid row(s)',
+      importEnCours: 'Importing…',
+      fermer: 'Close',
+      rapportSucces: '{{creees}} record(s) saved.',
+      rapportRejets: '{{rejets}} row(s) skipped or rejected by the server:',
+    },
   },
   notesFraisEtPrestataires: {
     notes: {
@@ -1229,6 +1307,45 @@ const ht: typeof fr = {
       decaisserLabel: 'Peye imedyatman depi {{banque}}',
       annuler: 'Anile',
       lancer: 'Lanse pewòl la',
+    },
+    importMasse: {
+      boutonOuvrir: 'Enpòtasyon an gwoup (.xlsx / .csv)',
+      titreEmployes: 'Enpòtasyon an gwoup — Anplwaye yo',
+      titrePrestataires: 'Enpòtasyon an gwoup — Prestataire endepandan',
+      titreNotesFrais: 'Enpòtasyon an gwoup — Nòt frè anplwaye',
+      sousTitreEmployes:
+        'Enpòte plizyè anplwaye depi Excel oswa CSV, korije erè yo dirèkteman epi anrejistre an gwoup.',
+      sousTitrePrestataires:
+        'Enpòte plizyè prestataire ak nimewo fiskal ak paramèt taks sous yo.',
+      sousTitreNotesFrais:
+        'Soumèt plizyè nòt frè ki lye ak anplwaye yo ak kont depans antrepriz la.',
+      modeleXlsx: 'Modèl Excel (.xlsx)',
+      modeleCsv: 'Modèl CSV',
+      choisirFichier: 'Chwazi yon fichye (.xlsx, .xls, .csv)',
+      indiceColonnesEmployes:
+        'Kolòn yo : code, first_name, last_name, email, phone, role_title, department, hire_date (AAAA-MM-JJ), contract_type (CDI/CDD/Consultant), base_salary, transport_allowance, payment_method.',
+      indiceColonnesPrestataires:
+        'Kolòn yo : code, name, email, phone, address, city, nif, payment_terms_days, subject_to_withholding (oui/non), currency.',
+      indiceColonnesNotesFrais:
+        'Kolòn yo : employee_ref (matrikil, imèl oswa non konplè), date (AAAA-MM-JJ), description, account_code, tax_rate, amount_ht, project_code.',
+      resumeCompteurs: '{{total}} liy analize · {{valides}} bon · {{erreurs}} pou korije',
+      filtreErreursUniquement: 'Montre sèlman liy ki gen erè yo',
+      colLigne: '#',
+      colStatut: 'Estati',
+      colActions: 'Aksyon',
+      statutValide: 'Bon',
+      statutInvalide: 'Pou korije',
+      supprimerLigneAria: 'Retire liy la',
+      ajouterLigne: 'Ajoute yon liy',
+      viderListe: 'Efase tout',
+      aucuneLigne: 'Telechaje yon modèl oswa chwazi fichye w la pou wè liy yo anvan ou anrejistre.',
+      erreurLecture: 'Nou pa kapab li fichye sa a.',
+      fichierVide: 'Fichye ou chwazi a pa gen okenn liy done.',
+      boutonImporter: 'Enpòte {{n}} liy ki bon',
+      importEnCours: 'Enpòtasyon ap fèt…',
+      fermer: 'Fèmen',
+      rapportSucces: '{{creees}} eleman anrejistre.',
+      rapportRejets: '{{rejets}} liy rejte pa sèvè a :',
     },
   },
   notesFraisEtPrestataires: {
@@ -1676,6 +1793,45 @@ const es: typeof fr = {
       decaisserLabel: 'Pagar de inmediato desde {{banque}}',
       annuler: 'Cancelar',
       lancer: 'Ejecutar nómina',
+    },
+    importMasse: {
+      boutonOuvrir: 'Importación masiva (.xlsx / .csv)',
+      titreEmployes: 'Importación masiva — Empleados',
+      titrePrestataires: 'Importación masiva — Contratistas independientes',
+      titreNotesFrais: 'Importación masiva — Reembolsos de gastos',
+      sousTitreEmployes:
+        'Importe varios empleados desde Excel o CSV, corrija errores en línea y guarde en lote.',
+      sousTitrePrestataires:
+        'Importe varios contratistas independientes con su identificación fiscal y retención.',
+      sousTitreNotesFrais:
+        'Envíe un lote de gastos vinculados a empleados y cuentas de gasto de su empresa.',
+      modeleXlsx: 'Plantilla Excel (.xlsx)',
+      modeleCsv: 'Plantilla CSV',
+      choisirFichier: 'Subir archivo (.xlsx, .xls, .csv)',
+      indiceColonnesEmployes:
+        'Columnas esperadas: code, first_name, last_name, email, phone, role_title, department, hire_date (AAAA-MM-DD), contract_type (CDI/CDD/Consultant), base_salary, transport_allowance, payment_method.',
+      indiceColonnesPrestataires:
+        'Columnas esperadas: code, name, email, phone, address, city, nif, payment_terms_days, subject_to_withholding (sí/no), currency.',
+      indiceColonnesNotesFrais:
+        'Columnas esperadas: employee_ref (legajo, correo o nombre completo), date (AAAA-MM-DD), description, account_code, tax_rate, amount_ht, project_code.',
+      resumeCompteurs: '{{total}} fila(s) analizada(s) · {{valides}} válida(s) · {{erreurs}} por corregir',
+      filtreErreursUniquement: 'Mostrar solo filas con errores',
+      colLigne: '#',
+      colStatut: 'Estado',
+      colActions: 'Acción',
+      statutValide: 'Válida',
+      statutInvalide: 'Corregir',
+      supprimerLigneAria: 'Quitar fila',
+      ajouterLigne: 'Agregar fila',
+      viderListe: 'Limpiar',
+      aucuneLigne: 'Descargue una plantilla o suba su archivo para previsualizar las filas.',
+      erreurLecture: 'No se pudo leer el archivo seleccionado.',
+      fichierVide: 'El archivo importado no contiene filas de datos.',
+      boutonImporter: 'Importar {{n}} fila(s) válida(s)',
+      importEnCours: 'Importando…',
+      fermer: 'Cerrar',
+      rapportSucces: '{{creees}} registro(s) guardado(s).',
+      rapportRejets: '{{rejets}} fila(s) omitida(s) o rechazada(s) por el servidor:',
     },
   },
   notesFraisEtPrestataires: {

@@ -52,6 +52,7 @@ export function BadgeStatut({ status }: { status: string }) {
       case 'révoquée':
       case 'refusée':
       case 'expire':
+      case 'expirée':
       case 'perdue':
       case 'resilie':
       case 'haute':

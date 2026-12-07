@@ -10,6 +10,7 @@ import {
   Play,
   Plus,
   Printer,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -27,6 +28,7 @@ import {
   OngletNotesFrais,
   OngletPrestataires,
 } from '../composants/paie/SectionNotesFraisEtPrestataires';
+import { ModaleImportMassePaie } from '../composants/paie/ModaleImportMassePaie';
 import { obtenirPackPays } from '../configuration/packsPays';
 import {
   AVERTISSEMENT_FISCAL_GLOBAL,
@@ -64,6 +66,7 @@ export function PagePaie() {
 
   const [tab, setTab] = useState('cycles');
   const [newEmpOpen, setNewEmpOpen] = useState(false);
+  const [importEmpOpen, setImportEmpOpen] = useState(false);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
@@ -418,39 +421,49 @@ export function PagePaie() {
       )}
 
       {tab === 'employes' && (
-        <TableauDonnees
-          data={company.employees}
-          columns={[
-            { key: 'code', header: pDict.employes.colMatricule, render: (e) => <span className="font-mono text-xs">{e.code}</span> },
-            {
-              key: 'name',
-              header: pDict.employes.colNomPoste,
-              render: (e) => (
-                <div>
-                  <div className="text-xs font-semibold">
-                    {e.firstName} {e.lastName}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <BoutonSecondaire onClick={() => setImportEmpOpen(true)}>
+              <Upload className="w-3.5 h-3.5" /> {pDict.importMasse.boutonOuvrir}
+            </BoutonSecondaire>
+            <BoutonPrincipal onClick={() => setNewEmpOpen(true)}>
+              <Plus className="w-3.5 h-3.5" /> {pDict.nouvelEmployeBtn}
+            </BoutonPrincipal>
+          </div>
+          <TableauDonnees
+            data={company.employees}
+            columns={[
+              { key: 'code', header: pDict.employes.colMatricule, render: (e) => <span className="font-mono text-xs">{e.code}</span> },
+              {
+                key: 'name',
+                header: pDict.employes.colNomPoste,
+                render: (e) => (
+                  <div>
+                    <div className="text-xs font-semibold">
+                      {e.firstName} {e.lastName}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {e.roleTitle} · {e.department}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    {e.roleTitle} · {e.department}
-                  </div>
-                </div>
-              ),
-            },
-            { key: 'contract', header: pDict.employes.colContrat, render: (e) => <span className="text-xs">{e.contractType}</span> },
-            {
-              key: 'sal',
-              header: pDict.employes.colSalaireBase,
-              align: 'right',
-              render: (e) => <span className="text-xs font-semibold">{formaterMontant(e.baseSalaryCents, baseCurrency)}</span>,
-            },
-            {
-              key: 'lv',
-              header: pDict.employes.colSoldeConges,
-              align: 'right',
-              render: (e) => <span className="font-mono text-xs">{t('paie.employes.joursSuffixe', '', { n: e.leaveBalanceDays })}</span>,
-            },
-          ]}
-        />
+                ),
+              },
+              { key: 'contract', header: pDict.employes.colContrat, render: (e) => <span className="text-xs">{e.contractType}</span> },
+              {
+                key: 'sal',
+                header: pDict.employes.colSalaireBase,
+                align: 'right',
+                render: (e) => <span className="text-xs font-semibold">{formaterMontant(e.baseSalaryCents, baseCurrency)}</span>,
+              },
+              {
+                key: 'lv',
+                header: pDict.employes.colSoldeConges,
+                align: 'right',
+                render: (e) => <span className="font-mono text-xs">{t('paie.employes.joursSuffixe', '', { n: e.leaveBalanceDays })}</span>,
+              },
+            ]}
+          />
+        </div>
       )}
 
       {tab === 'conges' && (
@@ -636,6 +649,12 @@ export function PagePaie() {
           </div>
         </form>
       </Modale>
+
+      <ModaleImportMassePaie
+        open={importEmpOpen}
+        type="employes"
+        onClose={() => setImportEmpOpen(false)}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ from .views import (
     CyclePaieViewSet,
     DemandeCongeViewSet,
     EmployeViewSet,
+    ImportMassePaieView,
     ProjetViewSet,
     SaisieTempsViewSet,
     TacheInterneViewSet,
@@ -18,4 +19,7 @@ router.register("projets", ProjetViewSet, basename="projets")
 router.register("saisies-temps", SaisieTempsViewSet, basename="saisies-temps")
 router.register("taches-internes", TacheInterneViewSet, basename="taches-internes")
 
-urlpatterns = [path("", include(router.urls))]
+urlpatterns = [
+    path("import-masse/", ImportMassePaieView.as_view(), name="paie-import-masse"),
+    path("", include(router.urls)),
+]

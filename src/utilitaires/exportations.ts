@@ -13,10 +13,15 @@ import { obtenirDictionnaire, traduire } from '../traductions';
 import type {
   BulletinPaie,
   Client,
+  CodeDevise,
   DocumentVente,
   EncaissementClient,
   ParametresEntreprise,
 } from '../types/comptabilite';
+import {
+  genererLignesModeleImportMassePaie,
+  type TypeImportMassePaie,
+} from './importMassePaie';
 import { formaterDateFr, formaterMontant } from './monnaie';
 
 function normaliserTexteExport(texte: unknown): string {
@@ -97,6 +102,32 @@ export async function analyserTableurImporte(fichier: File): Promise<{
     return propre;
   });
   return { headers, rows };
+}
+
+/** Génère et télécharge un modèle Excel (.xlsx) ou CSV pour l'import massif Paie / Prestataires / Notes de frais. */
+export function telechargerModeleImportMassePaie(
+  type: TypeImportMassePaie,
+  format: 'xlsx' | 'csv',
+  currency: CodeDevise,
+  options?: { sampleEmployeeRef?: string; sampleAccountCode?: string; todayIso?: string }
+): void {
+  const lignes = genererLignesModeleImportMassePaie(type, currency, options);
+  const nomsFichier: Record<TypeImportMassePaie, string> = {
+    employes: 'modele_import_employes',
+    prestataires: 'modele_import_prestataires',
+    notes_frais: 'modele_import_notes_frais',
+  };
+  const feuilles: Record<TypeImportMassePaie, string> = {
+    employes: 'Employes',
+    prestataires: 'Prestataires',
+    notes_frais: 'NotesFrais',
+  };
+  const base = nomsFichier[type];
+  if (format === 'csv') {
+    exporterVersCsv(`${base}.csv`, lignes);
+  } else {
+    exporterVersExcel(`${base}.xlsx`, feuilles[type], lignes);
+  }
 }
 
 export function telechargerBlob(blob: Blob, nomFichier: string): void {

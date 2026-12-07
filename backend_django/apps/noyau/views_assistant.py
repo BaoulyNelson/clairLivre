@@ -258,14 +258,17 @@ class AssistantComptableView(APIView):
         if membre_cible is not None:
             from .services_abonnement import est_abonnement_entreprise_verrouille
 
-            verrouille, _ = est_abonnement_entreprise_verrouille(membre_cible.entreprise)
+            verrouille, abo_assist = est_abonnement_entreprise_verrouille(membre_cible.entreprise)
             if verrouille:
+                est_attente = bool(abo_assist and abo_assist.status == "en_attente_paiement")
                 return Response(
                     {
                         "ok": False,
-                        "code": "subscription_expired",
+                        "code": "subscription_pending_payment" if est_attente else "subscription_expired",
                         "error": (
-                            "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
+                            "Finalisez le paiement de votre abonnement pour utiliser l'assistant comptable sur ce dossier."
+                            if est_attente
+                            else "Votre abonnement est arrivé à échéance. Renouvelez votre forfait "
                             "pour utiliser l'assistant comptable sur ce dossier."
                         ),
                     },

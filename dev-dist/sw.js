@@ -78,16 +78,16 @@ define(['./workbox-43e44e5a'], (function (workbox) { 'use strict';
    */
   workbox.precacheAndRoute([{
     "url": "/index.html",
-    "revision": "0.rbjqgn0trg8"
+    "revision": "0.4858hspg9f"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
     allowlist: [/^\/$/],
-    denylist: [/^\/api\//, /^\/admin\//, /^\/static\//, /^\/media\//]
+    denylist: [/^\/api\//, /^\/clairLivre(?:\/|$)/, /^\/static\//, /^\/media\//]
   }));
   workbox.registerRoute(({
     url
-  }) => url.pathname.startsWith("/api/") || url.pathname.startsWith("/admin/"), new workbox.NetworkOnly(), 'GET');
+  }) => url.pathname.startsWith("/api/") || url.pathname === "/clairLivre" || url.pathname.startsWith("/clairLivre/"), new workbox.NetworkOnly(), 'GET');
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-stylesheets",
     plugins: [new workbox.ExpirationPlugin({

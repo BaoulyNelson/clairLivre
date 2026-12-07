@@ -508,7 +508,11 @@ export function PageCaissePOS() {
             succes += 1;
           } else if (res.offline || res.status === 0) {
             break;
-          } else if (res.status === 402 || res.code === 'subscription_expired') {
+          } else if (
+            res.status === 402 ||
+            res.code === 'subscription_expired' ||
+            res.code === 'subscription_pending_payment'
+          ) {
             expire = true;
             void rafraichirMonAbonnement();
             break;
@@ -701,7 +705,11 @@ export function PageCaissePOS() {
         return;
       }
 
-      if (res.status === 402 || res.code === 'subscription_expired') {
+      if (
+        res.status === 402 ||
+        res.code === 'subscription_expired' ||
+        res.code === 'subscription_pending_payment'
+      ) {
         void rafraichirMonAbonnement();
       }
       afficherNotification({

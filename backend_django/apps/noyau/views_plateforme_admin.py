@@ -43,6 +43,7 @@ logger = logging.getLogger("clairlivre.auth")
 STATUTS_ADMIN_AUTORISES = {
     AbonnementEntreprise.Statut.GRATUIT,
     AbonnementEntreprise.Statut.ESSAI,
+    AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT,
     AbonnementEntreprise.Statut.ACTIF,
     AbonnementEntreprise.Statut.EXPIRE,
     AbonnementEntreprise.Statut.ANNULE,

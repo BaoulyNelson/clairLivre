@@ -604,14 +604,18 @@ export function estAbonnementVerrouille(
 ): boolean {
   if (!subscription) return false;
   if (
+    subscription.status === 'en_attente_paiement' ||
+    subscription.status === 'expire' ||
+    subscription.status === 'annule'
+  ) {
+    return true;
+  }
+  if (
     subscription.status === 'gratuit' ||
     subscription.planCode === 'gratuit_limite' ||
     subscription.modality === 'gratuit'
   ) {
     return false;
-  }
-  if (subscription.status === 'expire' || subscription.status === 'annule') {
-    return true;
   }
   const nowMs = Date.parse(nowIso);
   if (Number.isNaN(nowMs)) return false;
@@ -699,7 +703,7 @@ export function verifierAccesFonctionnalite(
       reason: obtenirDictionnaire().serviceAbonnement.gateExpire,
     };
   }
-  if (sub.status === 'en_attente_paiement' && !sub.pendingUpgradePlanCode) {
+  if (sub.status === 'en_attente_paiement') {
     return {
       allowed: false,
       reason: obtenirDictionnaire().serviceAbonnement.gateAttentePaiement,

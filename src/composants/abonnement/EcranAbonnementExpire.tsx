@@ -5,15 +5,17 @@
 
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   CircleHelp,
   CreditCard,
   Lock,
   LogOut,
   RefreshCw,
+  Settings,
   Shield,
   ShieldCheck,
-  User,
+  UserCheck,
 } from 'lucide-react';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import {
@@ -45,7 +47,10 @@ export function EcranAbonnementExpire() {
 
   const entreprise = workspace.companies[workspace.activeCompanyId];
   const abonnement = subscriptionSummary?.subscription || entreprise?.subscription;
+  const paiements = subscriptionSummary?.payments || entreprise?.payments || [];
   const estAnnule = abonnement?.status === 'annule';
+  const estEnAttentePaiement = abonnement?.status === 'en_attente_paiement';
+  const dernierPaiementRefuse = paiements.find((p) => p.status === 'ECHOUE');
   const peutGererFacturation =
     currentUserRole === 'Propriétaire' || currentUserRole === 'Administrateur' || isSuperuser;
 
@@ -90,7 +95,7 @@ export function EcranAbonnementExpire() {
         });
       } else {
         afficherNotification({
-          title: v.toujoursExpire,
+          title: subMaj?.status === 'en_attente_paiement' ? v.toujoursAttentePaiement : v.toujoursExpire,
           variant: 'info',
         });
       }
@@ -108,7 +113,11 @@ export function EcranAbonnementExpire() {
           </div>
           <div className="min-w-0 space-y-1">
             <h1 className="text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight">
-              {estAnnule ? v.titreAnnule : v.titreExpire}
+              {estEnAttentePaiement
+                ? v.titrePaiementAttente
+                : estAnnule
+                  ? v.titreAnnule
+                  : v.titreExpire}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               {t('verrouillageAbonnement.sousTitreDossier', undefined, {
@@ -127,8 +136,18 @@ export function EcranAbonnementExpire() {
           </div>
           <div className="py-2 sm:py-0 sm:px-4">
             <dt className="text-xs text-slate-500 dark:text-slate-400">{v.statutLabel}</dt>
-            <dd className="mt-0.5 font-semibold text-rose-600 dark:text-rose-400">
-              {estAnnule ? v.statutAnnule : v.statutExpire}
+            <dd
+              className={`mt-0.5 font-semibold ${
+                estEnAttentePaiement
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {estEnAttentePaiement
+                ? v.statutPaiementAttente
+                : estAnnule
+                  ? v.statutAnnule
+                  : v.statutExpire}
             </dd>
           </div>
           <div className="py-2 sm:py-0 sm:pl-4">
@@ -138,6 +157,18 @@ export function EcranAbonnementExpire() {
             </dd>
           </div>
         </dl>
+
+        {dernierPaiementRefuse && (
+          <div className="rounded-lg border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3 text-xs sm:text-sm text-rose-900 dark:text-rose-200 flex items-start gap-2.5 leading-relaxed">
+            <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <span>
+              {t('verrouillageAbonnement.dernierPaiementRefuse', undefined, {
+                ref: dernierPaiementRefuse.transactionReference,
+                motif: dernierPaiementRefuse.failureReason || '—',
+              })}
+            </span>
+          </div>
+        )}
 
         <div className="flex items-start gap-2.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
           <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
@@ -157,7 +188,11 @@ export function EcranAbonnementExpire() {
           {peutGererFacturation && (
             <BoutonPrincipal onClick={() => definirRoute('abonnement')}>
               <CreditCard className="w-4 h-4" />
-              {v.boutonRenouveler}
+              {dernierPaiementRefuse
+                ? v.reessayerPaiement
+                : estEnAttentePaiement
+                  ? v.boutonFinaliserPaiement
+                  : v.boutonRenouveler}
             </BoutonPrincipal>
           )}
           <BoutonSecondaire onClick={() => void gererVerification()} disabled={verifEnCours}>
@@ -204,7 +239,10 @@ export function EcranAbonnementExpire() {
               onClick={() => definirRoute('profil')}
               className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
             >
-              <User className="w-3.5 h-3.5" />
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <UserCheck className="w-3.5 h-3.5" />
+                <Settings className="w-3 h-3 opacity-80" />
+              </span>
               {v.ouvrirProfil}
             </button>
             <button

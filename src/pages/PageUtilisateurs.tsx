@@ -10,14 +10,18 @@ import {
   Download,
   FileUp,
   KeyRound,
+  Link2,
   Lock,
   MailPlus,
+  RefreshCw,
   Send,
+  Settings,
   Shield,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Upload,
+  UserCheck,
   UserPlus,
   XCircle,
 } from 'lucide-react';
@@ -46,13 +50,21 @@ import {
   VERSION_SCHEMA_ACTUELLE,
 } from '../services/serviceDonnees';
 import { utiliserTraduction } from '../traductions';
-import type { CompteUtilisateur, TypeRole } from '../types/comptabilite';
+import type { CompteUtilisateur, InvitationUtilisateur, TypeRole } from '../types/comptabilite';
 import {
   analyserTableurImporte,
   exporterVersCsv,
   exporterVersExcel,
   telechargerBlob,
 } from '../utilitaires/exportations';
+import {
+  construireLienActivationInvitation,
+  extraireDestinatairesDepuisTableur,
+  MODULES_PERMISSIONS_CUSTOM,
+  parserDestinatairesInvitations,
+  statutEffectifInvitation,
+  validerDestinatairesInvitations,
+} from '../utilitaires/invitationsMasse';
 import { dateDuJourDansFuseau, formaterDateFr, formaterMontant } from '../utilitaires/monnaie';
 import {
   evaluerRobustesseMotDePasse,
@@ -86,7 +98,10 @@ export function PageUtilisateurs() {
     creerMembreDirectServeur,
     reinitialiserMotDePasseMembre,
     creerInvitationUtilisateur,
+    creerInvitationsLot,
+    renvoyerInvitationUtilisateur,
     revoquerInvitationUtilisateur,
+    activeSubTab,
     enregistrerClient,
     restaurerSauvegardeEspace,
     marquerSauvegardeTelechargee,
@@ -106,6 +121,29 @@ export function PageUtilisateurs() {
   }, [initialiserDepuisApi]);
 
   const [tab, setTab] = useState('audit');
+  useEffect(() => {
+    if (
+      activeSubTab &&
+      ['audit', 'integrite', 'utilisateurs', 'invitations', 'matrice', 'sauvegarde'].includes(activeSubTab)
+    ) {
+      setTab(activeSubTab);
+    }
+  }, [activeSubTab]);
+
+  // État onglet Invitations massives
+  const [invMasseTexte, setInvMasseTexte] = useState('');
+  const [invMasseRole, setInvMasseRole] = useState<TypeRole>('Employé');
+  const [invMassePerms, setInvMassePerms] = useState<string[]>([]);
+  const [invMasseEnCours, setInvMasseEnCours] = useState(false);
+  const [invMasseResultat, setInvMasseResultat] = useState<{
+    created: InvitationUtilisateur[];
+    rejected: { email: string; reason: string }[];
+  } | null>(null);
+  const [invFiltreStatut, setInvFiltreStatut] = useState<
+    'toutes' | 'en_attente' | 'acceptée' | 'expirée' | 'révoquée'
+  >('toutes');
+  const [invRenvoiIdEnCours, setInvRenvoiIdEnCours] = useState<string | null>(null);
+  const [lienCopieId, setLienCopieId] = useState<string | null>(null);
   const [modeAjout, setModeAjout] = useState<'inviter' | 'direct'>('inviter');
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -276,6 +314,7 @@ export function PageUtilisateurs() {
           { id: 'audit', label: up.tabAudit, count: company.auditLogs.length },
           { id: 'integrite', label: up.tabIntegrite },
           { id: 'utilisateurs', label: up.tabUtilisateurs, count: company.users.length },
+          { id: 'invitations', label: up.tabInvitations, count: (company.invitations || []).length },
           { id: 'matrice', label: up.tabMatrice },
           { id: 'sauvegarde', label: up.tabSauvegarde },
         ]}
@@ -884,9 +923,11 @@ export function PageUtilisateurs() {
                             setErreurReinitMembre(null);
                             setConfirmationMdpTempMembre(null);
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                          aria-label={up.motDePasseBtn}
+                          title={up.motDePasseBtn}
+                          className="inline-flex items-center justify-center p-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
                         >
-                          <Lock className="w-3 h-3" /> {up.motDePasseBtn}
+                          <Lock className="w-3.5 h-3.5" />
                         </button>
                       )}
                       <button
@@ -895,9 +936,11 @@ export function PageUtilisateurs() {
                           changerUtilisateurConnecte(u.id);
                           definirRoute('profil');
                         }}
-                        className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        {u.id === currentUserId ? up.monProfilBtn : up.ouvrirProfilBtn}
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                        <span>{u.id === currentUserId ? up.monProfilBtn : up.ouvrirProfilBtn}</span>
+                        <Settings className="w-3 h-3 opacity-75" />
                       </button>
                     </div>
                   ),
@@ -908,109 +951,424 @@ export function PageUtilisateurs() {
             <Carte
               title={up.invitationsTitre}
               subtitle={up.invitationsSousTitre}
+              action={
+                <BoutonSecondaire onClick={() => setTab('invitations')}>
+                  <MailPlus className="w-3.5 h-3.5" /> {up.tabInvitations} ({(company.invitations || []).length})
+                </BoutonSecondaire>
+              }
             >
-              {(company.invitations || []).length === 0 ? (
-                <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                  {up.aucuneInvitation}
-                </div>
-              ) : (
-                <TableauDonnees
-                  data={company.invitations || []}
-                  pageSize={6}
-                  searchPlaceholder={up.filtrerInvitations}
-                  searchFilter={(inv, q) =>
-                    inv.recipientName.toLowerCase().includes(q) ||
-                    inv.email.toLowerCase().includes(q) ||
-                    inv.code.toLowerCase().includes(q)
-                  }
-                  columns={[
-                    {
-                      key: 'dest',
-                      header: up.colDestinataire,
-                      render: (inv) => (
-                        <div>
-                          <div className="text-xs font-semibold">{inv.recipientName}</div>
-                          <div className="text-[11px] text-slate-400">{inv.email}</div>
-                        </div>
-                      ),
-                    },
-                    {
-                      key: 'role',
-                      header: up.colRole,
-                      render: (inv) => <span className="text-xs font-medium">{roles[inv.role] || inv.role}</span>,
-                    },
-                    {
-                      key: 'code',
-                      header: up.colCode,
-                      render: (inv) => (
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-semibold">{inv.code}</span>
-                          {inv.status === 'en_attente' && (
-                            <button
-                              type="button"
-                              title={up.copierCodeTitle}
-                              onClick={() => {
-                                navigator.clipboard?.writeText(inv.code);
-                                setCodeCopieId(inv.id);
-                                setTimeout(() => setCodeCopieId(null), 1800);
-                              }}
-                              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
-                            >
-                              {codeCopieId === inv.id ? (
-                                <Check className="w-3 h-3 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      ),
-                    },
-                    {
-                      key: 'exp',
-                      header: up.colExpireLe,
-                      render: (inv) => (
-                        <span className="font-mono tabular-nums text-xs text-slate-500">
-                          {formaterDateFr(inv.expiresAt)}
-                        </span>
-                      ),
-                    },
-                    {
-                      key: 'statut',
-                      header: up.colStatut,
-                      render: (inv) =>
-                        inv.status === 'acceptée' && inv.hasActiveMembership === false ? (
-                          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
-                            Acceptée — aucun accès actif
-                          </span>
-                        ) : (
-                          <BadgeStatut status={inv.status} />
-                        ),
-                    },
-                    {
-                      key: 'act',
-                      header: up.colActionSimple,
-                      align: 'right',
-                      render: (inv) =>
-                        inv.status === 'en_attente' ? (
-                          <button
-                            type="button"
-                            onClick={() => void revoquerInvitationUtilisateur(inv.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 dark:border-red-900/70 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap cursor-pointer"
-                          >
-                            <XCircle className="w-3 h-3" /> {up.revoquerBtn}
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">—</span>
-                        ),
-                    },
-                  ]}
-                />
-              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>
+                  {(company.invitations || []).length === 0
+                    ? up.aucuneInvitation
+                    : `${(company.invitations || []).filter((inv) => statutEffectifInvitation(inv) === 'en_attente').length} ${up.filtreStatutAttente.toLowerCase()} · ${(company.invitations || []).filter((inv) => inv.status === 'acceptée').length} ${up.filtreStatutAcceptee.toLowerCase()} · ${(company.invitations || []).filter((inv) => statutEffectifInvitation(inv) === 'expirée').length} ${up.filtreStatutExpiree.toLowerCase()}`}
+                </span>
+              </div>
             </Carte>
           </div>
         </div>
       )}
+
+      {tab === 'invitations' && (() => {
+        const destBruts = parserDestinatairesInvitations(invMasseTexte);
+        const validationLot = validerDestinatairesInvitations(
+          destBruts,
+          company.users,
+          company.invitations || []
+        );
+        const motifLabels: Record<string, string> = {
+          invalid_email: up.motifEmailInvalide,
+          duplicate_input: up.motifDoublonSaisie,
+          already_member: up.motifDejaMembre,
+          already_invited: up.motifDejaInvite,
+        };
+        const invitationsAvecStatut = (company.invitations || []).map((inv) => ({
+          ...inv,
+          effectiveStatus: statutEffectifInvitation(inv),
+        }));
+        const invitationsFiltrees =
+          invFiltreStatut === 'toutes'
+            ? invitationsAvecStatut
+            : invitationsAvecStatut.filter((inv) => inv.effectiveStatus === invFiltreStatut);
+
+        const importerDestinatairesFichier = async (file: File) => {
+          try {
+            const { rows } = await analyserTableurImporte(file);
+            const extraits = extraireDestinatairesDepuisTableur(rows);
+            if (extraits.length === 0) {
+              afficherNotification({
+                title: up.importEchoue,
+                description: 'Aucune adresse e-mail détectée dans ce fichier.',
+                variant: 'erreur',
+              });
+              return;
+            }
+            const lignes = extraits.map((d) =>
+              d.recipientName ? `${d.recipientName} <${d.email}>` : d.email
+            );
+            setInvMasseTexte((prev) => (prev.trim() ? `${prev.trim()}\n${lignes.join('\n')}` : lignes.join('\n')));
+          } catch (err) {
+            afficherNotification({
+              title: up.importEchoue,
+              description: err instanceof Error ? err.message : up.erreurGenerique,
+              variant: 'erreur',
+            });
+          }
+        };
+
+        const envoyerLotInvitations = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (validationLot.valides.length === 0) return;
+          setInvMasseEnCours(true);
+          setInvMasseResultat(null);
+          try {
+            const res = await creerInvitationsLot({
+              items: validationLot.valides,
+              defaultRole: invMasseRole,
+              defaultCustomPermissions: invMassePerms.length > 0 ? invMassePerms : undefined,
+            });
+            setInvMasseResultat({ created: res.created, rejected: res.rejected });
+            if (res.ok && res.created.length > 0) {
+              setInvMasseTexte('');
+            }
+          } finally {
+            setInvMasseEnCours(false);
+          }
+        };
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            <Carte
+              className="lg:col-span-5"
+              title={up.invMasseTitre}
+              subtitle={up.invMasseSousTitre}
+            >
+              <form onSubmit={envoyerLotInvitations} className="space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="font-semibold">{up.emailsMultiplesLabel}</label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exporterVersCsv('modele_invitations_clairlivre.csv', [
+                          { Nom: 'Alice Dupont', Email: 'alice@entreprise.com' },
+                          { Nom: 'Bob Martin', Email: 'bob@entreprise.com' },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" /> {up.modeleCsvDestBtn}
+                    </button>
+                    <label className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-medium cursor-pointer">
+                      <input
+                        type="file"
+                        accept=".csv,.xlsx,.xls"
+                        className="hidden"
+                        onChange={(ev) => {
+                          const f = ev.target.files?.[0];
+                          if (f) void importerDestinatairesFichier(f);
+                          ev.target.value = '';
+                        }}
+                      />
+                      <FileUp className="w-3 h-3" /> {up.importerFichierDestBtn}
+                    </label>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={invMasseTexte}
+                  onChange={(e) => setInvMasseTexte(e.target.value)}
+                  placeholder={up.emailsMultiplesPlaceholder}
+                  className="w-full px-3 py-2 font-mono text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+
+                <div>
+                  <label className="block font-semibold mb-1">{up.roleAttribue}</label>
+                  <select
+                    value={invMasseRole}
+                    onChange={(e) => setInvMasseRole(e.target.value as TypeRole)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    {LISTE_ROLES.map((r) => (
+                      <option key={r} value={r}>
+                        {roles[r] || r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <div className="font-semibold mb-1.5">{up.permissionsOptionnellesLabel}</div>
+                  <div className="grid grid-cols-2 gap-1.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50">
+                    {MODULES_PERMISSIONS_CUSTOM.map((perm) => {
+                      const checked = invMassePerms.includes(perm.id);
+                      return (
+                        <label
+                          key={perm.id}
+                          className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              setInvMassePerms((prev) =>
+                                e.target.checked ? [...prev, perm.id] : prev.filter((p) => p !== perm.id)
+                              );
+                            }}
+                            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                          />
+                          <span className="truncate">{perm.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {destBruts.length > 0 && (
+                  <div className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 space-y-1.5">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      {t(up.apercuLotTitre, {
+                        valides: validationLot.valides.length,
+                        rejetes: validationLot.rejetes.length,
+                      })}
+                    </div>
+                    {validationLot.rejetes.length > 0 && (
+                      <ul className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-amber-700 dark:text-amber-300">
+                        {validationLot.rejetes.map((rej, idx) => (
+                          <li key={`${rej.email}-${idx}`} className="flex justify-between gap-2">
+                            <span className="font-mono truncate">{rej.email}</span>
+                            <span className="shrink-0 font-medium">{motifLabels[rej.reasonCode] || rej.reasonCode}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {invMasseResultat && (
+                  <div className="p-2.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-1.5">
+                    <div className="font-semibold text-emerald-900 dark:text-emerald-100">
+                      {t(up.resultatLotResume, {
+                        created: invMasseResultat.created.length,
+                        rejected: invMasseResultat.rejected.length,
+                      })}
+                    </div>
+                    {invMasseResultat.rejected.length > 0 && (
+                      <ul className="space-y-0.5 text-[11px] text-amber-800 dark:text-amber-200">
+                        {invMasseResultat.rejected.map((r, i) => (
+                          <li key={`${r.email}-${i}`}>
+                            <span className="font-mono">{r.email}</span> : {r.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                <BoutonPrincipal
+                  type="submit"
+                  disabled={invMasseEnCours || validationLot.valides.length === 0}
+                  className="w-full"
+                >
+                  <MailPlus className="w-3.5 h-3.5" />
+                  {invMasseEnCours
+                    ? up.envoiLotEnCours
+                    : t(up.envoyerLotBtn, { count: validationLot.valides.length })}
+                </BoutonPrincipal>
+              </form>
+            </Carte>
+
+            <div className="lg:col-span-7 space-y-4">
+              <Carte
+                title={up.invitationsTitre}
+                subtitle={up.invitationsSousTitre}
+                action={
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'toutes', label: up.filtreStatutTous },
+                        { id: 'en_attente', label: up.filtreStatutAttente },
+                        { id: 'acceptée', label: up.filtreStatutAcceptee },
+                        { id: 'expirée', label: up.filtreStatutExpiree },
+                        { id: 'révoquée', label: up.filtreStatutRevoquee },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setInvFiltreStatut(f.id)}
+                        className={`px-2 py-1 rounded text-[11px] font-medium border cursor-pointer transition-colors ${
+                          invFiltreStatut === f.id
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                }
+              >
+                {invitationsFiltrees.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {up.aucuneInvitation}
+                  </div>
+                ) : (
+                  <TableauDonnees
+                    data={invitationsFiltrees}
+                    pageSize={8}
+                    searchPlaceholder={up.filtrerInvitations}
+                    searchFilter={(inv, q) =>
+                      inv.recipientName.toLowerCase().includes(q) ||
+                      inv.email.toLowerCase().includes(q) ||
+                      inv.code.toLowerCase().includes(q)
+                    }
+                    columns={[
+                      {
+                        key: 'dest',
+                        header: up.colDestinataire,
+                        render: (inv) => (
+                          <div>
+                            <div className="text-xs font-semibold">{inv.recipientName}</div>
+                            <div className="text-[11px] text-slate-400">{inv.email}</div>
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'role',
+                        header: up.colRole,
+                        render: (inv) => (
+                          <div>
+                            <div className="text-xs font-medium">{roles[inv.role] || inv.role}</div>
+                            {Array.isArray(inv.customPermissions) && inv.customPermissions.length > 0 && (
+                              <div className="text-[10px] text-slate-400">
+                                +{inv.customPermissions.length} perm.
+                              </div>
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'code',
+                        header: up.colCode,
+                        render: (inv) => (
+                          <div className="flex items-center gap-1">
+                            <span className="font-mono text-[11px] font-semibold">{inv.code}</span>
+                            {inv.effectiveStatus === 'en_attente' && (
+                              <>
+                                <button
+                                  type="button"
+                                  title={up.copierCodeTitle}
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(inv.code);
+                                    setCodeCopieId(inv.id);
+                                    setTimeout(() => setCodeCopieId(null), 1800);
+                                  }}
+                                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
+                                >
+                                  {codeCopieId === inv.id ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  title={up.copierLienBtn}
+                                  onClick={() => {
+                                    const url = construireLienActivationInvitation(
+                                      inv.code,
+                                      typeof window !== 'undefined' ? window.location.origin : ''
+                                    );
+                                    navigator.clipboard?.writeText(url);
+                                    setLienCopieId(inv.id);
+                                    setTimeout(() => setLienCopieId(null), 1800);
+                                  }}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-300 cursor-pointer"
+                                >
+                                  {lienCopieId === inv.id ? (
+                                    <>
+                                      <Check className="w-2.5 h-2.5 text-emerald-600" /> {up.lienCopie}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="w-2.5 h-2.5" /> {up.copierLienBtn}
+                                    </>
+                                  )}
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        key: 'exp',
+                        header: up.colExpireLe,
+                        render: (inv) => (
+                          <span className="font-mono tabular-nums text-xs text-slate-500">
+                            {formaterDateFr(inv.expiresAt)}
+                          </span>
+                        ),
+                      },
+                      {
+                        key: 'statut',
+                        header: up.colStatut,
+                        render: (inv) =>
+                          inv.effectiveStatus === 'acceptée' && inv.hasActiveMembership === false ? (
+                            <span className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                              Acceptée — aucun accès actif
+                            </span>
+                          ) : (
+                            <BadgeStatut status={inv.effectiveStatus} />
+                          ),
+                      },
+                      {
+                        key: 'act',
+                        header: up.colActionSimple,
+                        align: 'right',
+                        render: (inv) => (
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {(inv.effectiveStatus === 'en_attente' || inv.effectiveStatus === 'expirée') && (
+                              <button
+                                type="button"
+                                disabled={invRenvoiIdEnCours === inv.id}
+                                onClick={async () => {
+                                  setInvRenvoiIdEnCours(inv.id);
+                                  try {
+                                    await renvoyerInvitationUtilisateur(inv.id);
+                                  } finally {
+                                    setInvRenvoiIdEnCours(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw className="w-3 h-3" /> {up.renvoyerBtn}
+                              </button>
+                            )}
+                            {inv.effectiveStatus === 'en_attente' && (
+                              <button
+                                type="button"
+                                onClick={() => void revoquerInvitationUtilisateur(inv.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 dark:border-red-900/70 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap cursor-pointer"
+                              >
+                                <XCircle className="w-3 h-3" /> {up.revoquerBtn}
+                              </button>
+                            )}
+                            {inv.effectiveStatus !== 'en_attente' && inv.effectiveStatus !== 'expirée' && (
+                              <span className="text-[11px] text-slate-400">—</span>
+                            )}
+                          </div>
+                        ),
+                      },
+                    ]}
+                  />
+                )}
+              </Carte>
+            </div>
+          </div>
+        );
+      })()}
 
       {tab === 'matrice' && (
         <Carte title={up.matriceTitre}>

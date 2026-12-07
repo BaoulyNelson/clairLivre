@@ -3,7 +3,7 @@
 // ============================================================================
 
 import React, { useEffect, useState } from 'react';
-import { Building2, LogOut, Plus, User } from 'lucide-react';
+import { Building2, LogOut, Plus, Settings, UserCheck } from 'lucide-react';
 import {
   PageVerificationEmail,
   extraireJetonVerificationDepuisHash,
@@ -171,6 +171,30 @@ export default function Application() {
     }
   }, [estSuperuserSansDossier, activeRoute, definirRoute]);
 
+  useEffect(() => {
+    const peutGererFacturation =
+      currentUserRole === 'Propriétaire' || currentUserRole === 'Administrateur' || isSuperuser;
+    if (
+      isAuthenticated &&
+      !estSuperuserSansDossier &&
+      entrepriseActive &&
+      abonnementCourant?.status === 'en_attente_paiement' &&
+      peutGererFacturation &&
+      !estRouteAutoriseeSiAbonnementExpire(activeRoute, currentUserRole, isSuperuser)
+    ) {
+      definirRoute('abonnement');
+    }
+  }, [
+    abonnementCourant?.status,
+    activeRoute,
+    currentUserRole,
+    definirRoute,
+    entrepriseActive,
+    estSuperuserSansDossier,
+    isAuthenticated,
+    isSuperuser,
+  ]);
+
   const afficherPage = () => {
     if (estSuperuserSansDossier) {
       if (activeRoute === 'aide') return <PageAide />;
@@ -198,7 +222,11 @@ export default function Application() {
               <Plus className="w-4 h-4" /> Créer mon entreprise
             </BoutonPrincipal>
             <BoutonSecondaire onClick={() => definirRoute('profil')}>
-              <User className="w-4 h-4" /> Mon profil
+              <span className="inline-flex items-center gap-1" aria-hidden="true">
+                <UserCheck className="w-4 h-4" />
+                <Settings className="w-3.5 h-3.5 opacity-80" />
+              </span>
+              Mon profil
             </BoutonSecondaire>
             <BoutonSecondaire onClick={() => definirModaleDeconnexionOuverte(true)}>
               <LogOut className="w-4 h-4" /> Se déconnecter

@@ -510,9 +510,12 @@ def est_abonnement_entreprise_verrouille(entreprise: Entreprise | None) -> tuple
     if abonnement is None:
         return False, None
     abonnement = synchroniser_expiration_abonnement(abonnement)
+    if abonnement.status == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
+        return True, abonnement
     if _est_forfait_gratuit(abonnement):
         return False, abonnement
     verrouille = abonnement.status in {
+        AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT,
         AbonnementEntreprise.Statut.EXPIRE,
         AbonnementEntreprise.Statut.ANNULE,
     }

@@ -514,6 +514,7 @@ export const HT: DictionnaireTraduction = {
     acceptée: 'Aksepte',
     révoquée: 'Revoke',
     refusée: 'Refize',
+    expirée: 'Ekspire',
     actif: 'Aktif',
     clôturé: 'Fèmen',
     gratuit: 'Gratis',

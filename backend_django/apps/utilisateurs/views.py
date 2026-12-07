@@ -3125,3 +3125,170 @@ class InvitationViewSet(viewsets.ModelViewSet):
         out["ok"] = True
         out["invitation"] = formater_invitation_sql(inv)
         return Response(out)
+
+    @action(detail=False, methods=["post"], url_path="lot")
+    def lot(self, request):
+        entreprise = request.membre_entreprise.entreprise
+        body = request.data if isinstance(request.data, dict) else {}
+        items = body.get("items") or []
+        if not isinstance(items, list) or len(items) == 0:
+            raise DrfValidationError({"items": "Aucun destinataire fourni."})
+        if len(items) > 200:
+            raise DrfValidationError({"items": "Maximum 200 invitations par lot."})
+
+        default_role = str(body.get("defaultRole") or body.get("default_role") or MembreEntreprise.Role.EMPLOYE).strip()
+        roles_valides = {c[0] for c in MembreEntreprise.Role.choices}
+        if default_role not in roles_valides:
+            raise DrfValidationError({"defaultRole": "Rôle par défaut invalide."})
+
+        try:
+            jours = max(1, min(90, int(body.get("expiresInDays") or 30)))
+        except (TypeError, ValueError):
+            jours = 30
+
+        actifs_count = entreprise.membres.filter(is_active=True).count()
+        max_users = None
+        sub = getattr(entreprise, "abonnement", None)
+        if sub and getattr(sub, "plan", None) and isinstance(sub.plan.limits, dict):
+            max_users = sub.plan.limits.get("maxUsers")
+
+        membres_emails = {
+            (m.utilisateur.email or "").strip().lower()
+            for m in entreprise.membres.filter(is_active=True).select_related("utilisateur")
+        }
+        attente_emails = {
+            (i.email or "").strip().lower()
+            for i in InvitationUtilisateur.objects.filter(
+                entreprise=entreprise, status=InvitationUtilisateur.Statut.EN_ATTENTE
+            )
+            if not i.est_expiree()
+        }
+
+        created_invs = []
+        rejected = []
+        vus = set()
+        now = timezone.now()
+        expires_at = now + timedelta(days=jours)
+        langue = resoudre_langue_requete(request, entreprise=entreprise)
+
+        with transaction.atomic():
+            for raw in items:
+                if not isinstance(raw, dict):
+                    continue
+                email_norm = str(raw.get("email") or "").strip().lower()
+                if not email_norm or "@" not in email_norm or "." not in email_norm.split("@")[-1]:
+                    rejected.append({"email": email_norm or "—", "reason": "Adresse e-mail invalide."})
+                    continue
+                if email_norm in vus:
+                    rejected.append({"email": email_norm, "reason": "Doublon dans la liste."})
+                    continue
+                vus.add(email_norm)
+                if email_norm in membres_emails:
+                    rejected.append({"email": email_norm, "reason": "Déjà membre actif de cette entreprise."})
+                    continue
+                if email_norm in attente_emails:
+                    rejected.append({"email": email_norm, "reason": "Une invitation en attente existe déjà."})
+                    continue
+                if max_users is not None and actifs_count + len(created_invs) >= max_users:
+                    rejected.append(
+                        {"email": email_norm, "reason": f"Quota utilisateurs atteint ({max_users} max)."}
+                    )
+                    continue
+                role = str(raw.get("role") or default_role).strip()
+                if role not in roles_valides:
+                    rejected.append({"email": email_norm, "reason": f"Rôle invalide ({role})."})
+                    continue
+
+                nom_dest = (
+                    str(raw.get("recipientName") or raw.get("recipient_name") or "").strip()
+                    or construire_nom_defaut_invitation(None, email_norm)
+                )
+                code = InvitationUtilisateur.generer_code()
+                while InvitationUtilisateur.objects.filter(code__iexact=code).exists():
+                    code = InvitationUtilisateur.generer_code()
+
+                inv = InvitationUtilisateur.objects.create(
+                    entreprise=entreprise,
+                    code=code,
+                    email=email_norm,
+                    recipient_name=nom_dest,
+                    role=role,
+                    invited_by_name=request.user.full_name or request.user.email,
+                    expires_at=expires_at,
+                    status=InvitationUtilisateur.Statut.EN_ATTENTE,
+                )
+                synchroniser_invitation_vers_snapshot(inv)
+                envoyer_email_invitation(inv, language=langue)
+                created_invs.append(inv)
+                attente_emails.add(email_norm)
+
+            if created_invs:
+                JournalAudit.enregistrer_scelle(
+                    entreprise=entreprise,
+                    user_id=str(request.user.id),
+                    user_name=request.user.full_name or request.user.email,
+                    user_role=request.membre_entreprise.role,
+                    action=JournalAudit.Action.CREATION,
+                    entity_type="Invitation collaborateur (lot)",
+                    entity_id=str(created_invs[0].id),
+                    entity_label=f"{len(created_invs)} invitation(s)",
+                    after_summary=f"{len(created_invs)} invitation(s) émise(s) · Rôle : {default_role}",
+                )
+
+        created_data = [
+            {
+                **formater_invitation_sql(i),
+                "activationUrl": f"/?invitation={i.code}#acces-espace",
+            }
+            for i in created_invs
+        ]
+        status_code = status.HTTP_201_CREATED if created_invs else status.HTTP_400_BAD_REQUEST
+        return Response(
+            {
+                "ok": bool(created_invs),
+                "created": created_data,
+                "rejected": rejected,
+                "summary": {
+                    "total": len(items),
+                    "createdCount": len(created_invs),
+                    "rejectedCount": len(rejected),
+                },
+                **({} if created_invs else {"error": (rejected[0]["reason"] if rejected else "Aucune invitation créée.")}),
+            },
+            status=status_code,
+        )
+
+    @action(detail=True, methods=["post"], url_path="renvoyer")
+    def renvoyer(self, request, pk=None):
+        inv = self.get_object()
+        if inv.status != InvitationUtilisateur.Statut.EN_ATTENTE:
+            return Response(
+                {"ok": False, "detail": "Seules les invitations en attente ou expirées peuvent être renvoyées."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        inv.expires_at = timezone.now() + timedelta(days=30)
+        inv.save(update_fields=["expires_at"])
+        JournalAudit.enregistrer_scelle(
+            entreprise=inv.entreprise,
+            user_id=str(request.user.id),
+            user_name=request.user.full_name or request.user.email,
+            user_role=request.membre_entreprise.role,
+            action=JournalAudit.Action.MODIFICATION,
+            entity_type="Invitation collaborateur",
+            entity_id=str(inv.id),
+            entity_label=inv.code,
+            after_summary=f"Invitation renvoyée à {inv.email}",
+        )
+        synchroniser_invitation_vers_snapshot(inv)
+        langue = resoudre_langue_requete(request, entreprise=inv.entreprise)
+        email_envoye = envoyer_email_invitation(inv, language=langue)
+        payload_inv = formater_invitation_sql(inv)
+        payload_inv["activationUrl"] = f"/?invitation={inv.code}#acces-espace"
+        return Response(
+            {
+                "ok": True,
+                "invitation": payload_inv,
+                "activationUrl": payload_inv["activationUrl"],
+                "emailSent": email_envoye,
+            }
+        )
