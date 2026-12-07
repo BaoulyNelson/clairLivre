@@ -272,6 +272,29 @@ export function creerActionsAutomatisationEtEspace(
     },
 
     mettreAJourProfilUtilisateur: (utilisateurId, modifs) => {
+      void clientApi.majProfilUtilisateur({
+        name: modifs.name,
+        username: modifs.username,
+        jobTitle: modifs.jobTitle,
+        avatarDataUrl: modifs.avatarDataUrl,
+        phone: modifs.phone,
+        phoneE164: modifs.phoneE164,
+        preferredLanguage: modifs.preferredLanguage,
+        authProvider: modifs.authProvider,
+        googleEmail: modifs.googleEmail,
+      }).then((res) => {
+        if (!res.ok) {
+          ctx.lireEtat().afficherNotification({
+            title: 'Profil non enregistré',
+            description: res.error,
+            variant: 'erreur',
+          });
+          return;
+        }
+        if (res.workspace) {
+          ctx.ecrireEtat({ workspace: res.workspace });
+        }
+      });
       let nomMisAJour = '';
       ctx.modifierEntrepriseActive((c) => {
         const cible = c.users.find((u) => u.id === utilisateurId);

@@ -271,7 +271,15 @@ def construire_dossier_snapshot_depuis_sql(
     if sub_obj is None:
         sub_obj = AbonnementEntreprise.objects.filter(entreprise=entreprise).first()
     sub_data = AbonnementEntrepriseSerializer(sub_obj).data if sub_obj is not None else None
-    payments_data = [PaiementAbonnementSerializer(paiement).data] if paiement is not None else []
+    peut_gerer_facturation = bool(
+        getattr(utilisateur, "is_superuser", False)
+        or role in {"Propriétaire", "Administrateur"}
+    )
+    payments_data = (
+        [PaiementAbonnementSerializer(paiement).data]
+        if paiement is not None and peut_gerer_facturation
+        else []
+    )
 
     secondaires = list(entreprise.secondary_currencies or [])
     if not secondaires:
@@ -333,7 +341,12 @@ def construire_dossier_snapshot_depuis_sql(
         "accounts": [],
         "journalEntries": [],
         "fiscalPeriods": periodes_list,
-        "invitations": construire_invitations_snapshot_depuis_sql(entreprise),
+        "invitations": (
+            construire_invitations_snapshot_depuis_sql(entreprise)
+            if role in {"Propriétaire", "Administrateur"}
+            or getattr(utilisateur, "is_superuser", False)
+            else []
+        ),
         "taxRates": [],
         "taxDeclarations": [],
         "customers": [],

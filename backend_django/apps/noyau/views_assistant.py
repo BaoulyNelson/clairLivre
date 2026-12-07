@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 import urllib.error
 import urllib.request
 from typing import Any
+from pathlib import Path
+
+from dotenv import load_dotenv
 
 from django.conf import settings
 from django.utils import timezone
@@ -32,6 +36,26 @@ _AI_RATE_LIMIT_IP_15M = 40
 _AI_RATE_LIMIT_USER_15M = 30
 _MAX_QUESTION_CHARS = 4000
 _MAX_HISTORY_ITEMS = 12
+
+
+def obtenir_clef_gemini_runtime() -> str:
+    """Charge la clé au moment de la requête pour les déploiements WSGI qui ne rechargent pas .env au démarrage."""
+    candidats = [
+        Path(settings.BASE_DIR).parent / ".env",
+        Path(settings.BASE_DIR) / ".env",
+        Path("/home/baoulynelson/clairLivre/.env"),
+        Path("/home/baoulynelson/clairLivre/backend_django/.env"),
+    ]
+    for chemin in candidats:
+        if chemin.is_file():
+            load_dotenv(chemin, override=False)
+    cle = (
+        os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or getattr(settings, "GEMINI_API_KEY", "")
+        or ""
+    ).strip()
+    return cle
 
 
 def _formater_centimes(centimes: int, devise: str) -> str:
@@ -289,7 +313,7 @@ class AssistantComptableView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        api_key = (getattr(settings, "GEMINI_API_KEY", "") or "").strip()
+        api_key = obtenir_clef_gemini_runtime()
         if not api_key or api_key == "MY_GEMINI_API_KEY":
             return Response(
                 {

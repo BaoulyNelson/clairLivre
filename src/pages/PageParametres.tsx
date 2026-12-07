@@ -37,6 +37,9 @@ import type {
   ParametresEntreprise,
 } from '../types/comptabilite';
 import { estimerTailleDataUrlKo, preparerLogoDataUrl } from '../utilitaires/imageProfil';
+import { ChampTelephoneInternational } from '../composants/interface/ChampTelephoneInternational';
+import { extraireChiffresTelephone, normaliserTelephoneE164 } from '../utilitaires/telephone';
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 
 const FUSEAUX_HORAIRES_COURANTS = [
   'UTC',
@@ -128,7 +131,9 @@ export function PageParametres() {
   const [country, setCountry] = useState(company.settings.country);
   const [city, setCity] = useState(company.settings.city);
   const [address, setAddress] = useState(company.settings.address);
-  const [phone, setPhone] = useState(company.settings.phone);
+  const initialPhone = parsePhoneNumberFromString(company.settings.phone || '', 'HT');
+  const [phone, setPhone] = useState(initialPhone?.nationalNumber ? extraireChiffresTelephone(initialPhone.nationalNumber) : extraireChiffresTelephone(company.settings.phone));
+  const [phoneCountry, setPhoneCountry] = useState<CountryCode>(initialPhone?.country || 'HT');
   const [email, setEmail] = useState(company.settings.email);
   const [nif, setNif] = useState(company.settings.nif);
   const [taxIdLabel, setTaxIdLabel] = useState(company.settings.taxIdLabel || p.defautIdFiscal);
@@ -176,7 +181,9 @@ export function PageParametres() {
     setCountry(company.settings.country);
     setCity(company.settings.city);
     setAddress(company.settings.address);
-    setPhone(company.settings.phone);
+    const resetPhone = parsePhoneNumberFromString(company.settings.phone || '', 'HT');
+    setPhone(resetPhone?.nationalNumber ? extraireChiffresTelephone(resetPhone.nationalNumber) : extraireChiffresTelephone(company.settings.phone));
+    setPhoneCountry(resetPhone?.country || 'HT');
     setEmail(company.settings.email);
     setNif(company.settings.nif);
     setTaxIdLabel(company.settings.taxIdLabel || p.defautIdFiscal);
@@ -278,6 +285,10 @@ export function PageParametres() {
 
   const sauvegarderEntreprise = (e: React.FormEvent) => {
     e.preventDefault();
+    const telephone = phone.trim()
+      ? normaliserTelephoneE164(phone, phoneCountry)
+      : { ok: true as const, e164: '' };
+    if (!telephone.ok) return;
     const facteur = Math.pow(10, obtenirDecimalesDevise(primaryCurrency));
     mettreAJourParametresEntreprise({
       name: name.trim(),
@@ -287,7 +298,7 @@ export function PageParametres() {
       country: country.trim(),
       city: city.trim(),
       address: address.trim(),
-      phone: phone.trim(),
+      phone: telephone.e164,
       email: email.trim(),
       nif: nif.trim(),
       taxIdLabel: taxIdLabel.trim() || p.defautIdFiscal,
@@ -828,11 +839,13 @@ export function PageParametres() {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold mb-1">{p.telephoneLabel}</label>
-                  <input
+                  <ChampTelephoneInternational
+                    id="parametres-telephone-entreprise"
+                    label={p.telephoneLabel}
+                    countryCode={phoneCountry}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                    onChangeCountry={setPhoneCountry}
+                    onChangeValue={setPhone}
                   />
                 </div>
                 <div>

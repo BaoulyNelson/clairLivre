@@ -245,10 +245,54 @@ class PieceJointeSerializer(serializers.ModelSerializer):
 
 
 class IntegrationExterneSerializer(serializers.ModelSerializer):
+    endpointUrl = serializers.CharField(source="endpoint_url", allow_blank=True, required=False)
+    apiKeyHint = serializers.CharField(source="api_key_hint", read_only=True)
+    hasSecret = serializers.SerializerMethodField()
+    syncFrequency = serializers.CharField(source="sync_frequency", required=False)
+    sandboxMode = serializers.BooleanField(source="sandbox_mode", required=False)
+    lastSyncAt = serializers.DateTimeField(source="last_sync_at", read_only=True)
+    lastTestAt = serializers.DateTimeField(source="last_test_at", read_only=True)
+    lastTestStatus = serializers.CharField(source="last_test_status", read_only=True)
+    lastTestMessage = serializers.CharField(source="last_test_message", read_only=True)
+
+    def get_hasSecret(self, obj):
+        return bool(obj.encrypted_api_key)
+
     class Meta:
         model = IntegrationExterne
-        fields = "__all__"
-        read_only_fields = ["entreprise"]
+        fields = [
+            "id",
+            "name",
+            "category",
+            "description",
+            "status",
+            "mode",
+            "endpointUrl",
+            "apiKeyHint",
+            "hasSecret",
+            "syncFrequency",
+            "sandboxMode",
+            "lastSyncAt",
+            "lastTestAt",
+            "lastTestStatus",
+            "lastTestMessage",
+            "sync_logs",
+        ]
+        read_only_fields = [
+            "id",
+            "name",
+            "category",
+            "description",
+            "status",
+            "mode",
+            "sync_logs",
+            "apiKeyHint",
+            "hasSecret",
+            "lastSyncAt",
+            "lastTestAt",
+            "lastTestStatus",
+            "lastTestMessage",
+        ]
 
 
 class RegleAutomatisationSerializer(serializers.ModelSerializer):
@@ -348,6 +392,23 @@ class AbonnementEntrepriseSerializer(serializers.ModelSerializer):
             "pendingUpgradePlanCode",
             "pendingUpgradeCycle",
             "updatedAt",
+        ]
+
+
+class AbonnementEntrepriseReduitSerializer(serializers.ModelSerializer):
+    planCode = serializers.CharField(source="plan_code", read_only=True)
+    planName = serializers.CharField(source="plan_name_snapshot", read_only=True)
+    currentPeriodEnd = serializers.DateTimeField(source="current_period_end", read_only=True)
+    trialEndAt = serializers.DateTimeField(source="trial_end_at", read_only=True)
+
+    class Meta:
+        model = AbonnementEntreprise
+        fields = [
+            "planCode",
+            "planName",
+            "status",
+            "currentPeriodEnd",
+            "trialEndAt",
         ]
 
 

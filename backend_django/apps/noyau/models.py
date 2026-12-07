@@ -381,7 +381,16 @@ class IntegrationExterne(ModeleEntreprise):
     category = models.CharField(max_length=32)
     description = models.TextField(blank=True, default="")
     status = models.CharField(max_length=24, default="déconnectée")
+    mode = models.CharField(max_length=16, default="simulation")
+    endpoint_url = models.TextField(blank=True, default="")
+    encrypted_api_key = models.TextField(blank=True, default="")
+    api_key_hint = models.CharField(max_length=16, blank=True, default="")
+    sync_frequency = models.CharField(max_length=24, default="manuel")
+    sandbox_mode = models.BooleanField(default=True)
     last_sync_at = models.DateTimeField(null=True, blank=True)
+    last_test_at = models.DateTimeField(null=True, blank=True)
+    last_test_status = models.CharField(max_length=16, blank=True, default="")
+    last_test_message = models.TextField(blank=True, default="")
     sync_logs = models.JSONField(default=list, blank=True)
 
 

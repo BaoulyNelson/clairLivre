@@ -403,7 +403,7 @@ export function creerActionsComptabiliteEtPaie(
       });
     },
 
-    importerMassePaie: async ({ type, rows }) => {
+    importerMassePaie: async ({ type, rows, confirmDuplicateExpenses }) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       if (type === 'employes') {
@@ -428,6 +428,7 @@ export function creerActionsComptabiliteEtPaie(
         companyId: entreprise.settings.id,
         type,
         rows,
+        confirmDuplicateExpenses,
       });
 
       if (!res.ok) {

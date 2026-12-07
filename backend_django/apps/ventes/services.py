@@ -40,42 +40,61 @@ def calculer_montant_temps_decimal(hours, hourly_rate_cents: int) -> int:
 
 
 def generer_prochain_numero_document_vente(entreprise, prefixe: str | None = None, annee: int | None = None) -> str:
-    """Locks only the invoice sequence row and generates the next contiguous number."""
+    """Alloue un numéro strictement croissant sous verrou transactionnel."""
     from django.utils import timezone
-    from django.db import transaction
+    from django.db import IntegrityError, transaction
     from apps.ventes.models import DocumentVente, SequenceDocument
 
     pref = (prefixe or entreprise.invoice_prefix or "FAC").strip() or "FAC"
     an = annee or timezone.localdate().year
     motif_prefixe = f"{pref}-{an}-"
-    sequence = SequenceDocument.objects.filter(
-        entreprise=entreprise,
-        prefix=pref,
-        year=an,
-    ).first()
-    if sequence is None:
-        try:
-            SequenceDocument.objects.create(
-                entreprise=entreprise,
-                prefix=pref,
-                year=an,
-                last_sequence=0,
-            )
-        except Exception:
-            pass
-        sequence = SequenceDocument.objects.select_for_update().get(
-            entreprise=entreprise,
-            prefix=pref,
-            year=an,
+    with transaction.atomic():
+        sequence = (
+            SequenceDocument.objects.select_for_update()
+            .filter(entreprise=entreprise, prefix=pref, year=an)
+            .first()
         )
-    else:
-        sequence = SequenceDocument.objects.select_for_update().get(pk=sequence.pk)
-    sequence.last_sequence += 1
-    while DocumentVente.objects.filter(
-        entreprise=entreprise,
-        number__startswith=motif_prefixe,
-    ).filter(number=f"{pref}-{an}-{sequence.last_sequence:04d}").exists():
+        if sequence is None:
+            try:
+                sequence = SequenceDocument.objects.create(
+                    entreprise=entreprise,
+                    prefix=pref,
+                    year=an,
+                    last_sequence=0,
+                )
+                sequence = SequenceDocument.objects.select_for_update().get(pk=sequence.pk)
+            except IntegrityError:
+                sequence = (
+                    SequenceDocument.objects.select_for_update()
+                    .filter(entreprise=entreprise, prefix=pref, year=an)
+                    .get()
+                )
+
+            if sequence.last_sequence == 0:
+                numeros = (
+                    DocumentVente.objects.filter(
+                        entreprise=entreprise,
+                        number__startswith=motif_prefixe,
+                    )
+                    .values_list("number", flat=True)
+                )
+                maximum = 0
+                for numero in numeros:
+                    suffixe = str(numero).removeprefix(motif_prefixe)
+                    try:
+                        maximum = max(maximum, int(suffixe))
+                    except (TypeError, ValueError):
+                        continue
+                sequence.last_sequence = maximum
+                sequence.save(update_fields=["last_sequence"])
+
         sequence.last_sequence += 1
-    number = f"{pref}-{an}-{sequence.last_sequence:04d}"
-    sequence.save(update_fields=["last_sequence"])
-    return number
+        number = f"{pref}-{an}-{sequence.last_sequence:04d}"
+        while DocumentVente.objects.filter(
+            entreprise=entreprise,
+            number=number,
+        ).exists():
+            sequence.last_sequence += 1
+            number = f"{pref}-{an}-{sequence.last_sequence:04d}"
+        sequence.save(update_fields=["last_sequence"])
+        return number

@@ -5,9 +5,14 @@ import decimal
 import json
 import uuid
 import logging
+import ipaddress
+import socket
+from urllib.parse import urlparse
 from django.forms.models import model_to_dict
 from django.conf import settings
 from django.core.mail import send_mail
+from django.core.validators import URLValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
@@ -83,6 +88,7 @@ from .serializers import (
     TauxChangeSerializer,
     TauxTaxeSerializer,
 )
+from .secrets_integrations import chiffrer_secret, dechiffrer_secret
 
 
 def _resoudre_acces_entreprise_snapshot(user, cid: str, comp_val: dict | None, appartenances: list):
@@ -1098,6 +1104,203 @@ class IntegrationExterneViewSet(BaseEntrepriseViewSet):
     queryset = IntegrationExterne.objects.all()
     serializer_class = IntegrationExterneSerializer
     roles_autorises = ROLES_ADMINISTRATION
+
+    def _refuser_autre_entreprise(self, request, entreprise_id):
+        membre = getattr(request, "membre_entreprise", None)
+        if not membre or not entreprise_id:
+            return Response({"detail": "Entreprise introuvable."}, status=status.HTTP_404_NOT_FOUND)
+        if str(membre.entreprise_id) != str(entreprise_id):
+            return Response({"detail": "Accès refusé à cette entreprise."}, status=status.HTTP_403_FORBIDDEN)
+        if membre.role not in ROLES_ADMINISTRATION:
+            return Response(
+                {"detail": "Seuls les propriétaires et administrateurs peuvent gérer une intégration."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return None
+
+    def _valider_url_externe(self, endpoint_url):
+        try:
+            URLValidator(schemes=["http", "https"])(endpoint_url)
+        except DjangoValidationError:
+            return "L’adresse de l’intégration doit être une URL HTTP ou HTTPS valide."
+        parsed = urlparse(endpoint_url)
+        if parsed.username or parsed.password:
+            return "Les identifiants ne sont pas autorisés dans l’adresse de l’intégration."
+        try:
+            adresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, parsed.port or None)}
+        except (socket.gaierror, OSError):
+            return "Impossible de résoudre le nom d’hôte de l’intégration."
+        for adresse in adresses:
+            try:
+                ip = ipaddress.ip_address(adresse)
+            except ValueError:
+                continue
+            if not ip.is_global:
+                return "Résolution DNS bloquée : cible vers une adresse privée ou non routable."
+        return None
+
+    @action(detail=False, methods=["post"], url_path="configurer")
+    def configurer(self, request):
+        entreprise_id = str(
+            request.data.get("companyId")
+            or request.headers.get("X-Company-Id")
+            or ""
+        ).strip()
+        refus = self._refuser_autre_entreprise(request, entreprise_id)
+        if refus:
+            return refus
+
+        integration_id = str(request.data.get("integrationId") or "").strip()
+        integration = IntegrationExterne.objects.filter(
+            entreprise=request.membre_entreprise.entreprise,
+            id=integration_id,
+        ).first()
+        if not integration:
+            return Response({"detail": "Intégration introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        mode = str(request.data.get("mode") or integration.mode or "simulation").strip()
+        if mode not in {"simulation", "api", "webhook"}:
+            mode = "simulation"
+        endpoint_url = str(request.data.get("endpointUrl") or "").strip()
+        if mode in {"api", "webhook"}:
+            endpoint_url = endpoint_url.strip()
+            erreur_url = self._valider_url_externe(endpoint_url)
+            if erreur_url:
+                return Response(
+                    {"detail": erreur_url},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        clear_secret = bool(request.data.get("clearSecret"))
+        api_key = str(request.data.get("apiKey") or "").strip()
+        if clear_secret:
+            integration.encrypted_api_key = ""
+            integration.api_key_hint = ""
+        elif api_key:
+            integration.encrypted_api_key = chiffrer_secret(api_key)
+            integration.api_key_hint = f"••••{api_key[-4:]}"
+
+        integration.mode = mode
+        integration.endpoint_url = "" if mode == "simulation" else endpoint_url
+        integration.sync_frequency = str(request.data.get("syncFrequency") or integration.sync_frequency).strip()
+        integration.sandbox_mode = bool(request.data.get("sandboxMode", integration.sandbox_mode))
+        integration.status = (
+            "déconnectée" if mode == "simulation" else "connectée"
+        )
+        maintenant = timezone.now()
+        integration.sync_logs = [
+            {
+                "date": maintenant.isoformat(),
+                "message": (
+                    "Configuration enregistrée en mode simulation locale."
+                    if mode == "simulation"
+                    else f"Configuration {mode.upper()} enregistrée."
+                ),
+                "status": "info",
+            },
+            *(
+                log
+                for log in (integration.sync_logs if isinstance(integration.sync_logs, list) else [])
+                if isinstance(log, dict)
+            )
+        ][:25]
+        integration.save()
+        return Response(
+            {"ok": True, "integration": IntegrationExterneSerializer(integration).data},
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=False, methods=["post"], url_path="tester")
+    def tester(self, request):
+        entreprise_id = str(
+            request.data.get("companyId")
+            or request.headers.get("X-Company-Id")
+            or ""
+        ).strip()
+        refus = self._refuser_autre_entreprise(request, entreprise_id)
+        if refus:
+            return refus
+
+        integration_id = str(request.data.get("integrationId") or "").strip()
+        integration = IntegrationExterne.objects.filter(
+            entreprise=request.membre_entreprise.entreprise,
+            id=integration_id,
+        ).first()
+        if not integration:
+            return Response({"detail": "Intégration introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        maintenant = timezone.now()
+        if integration.mode == "simulation":
+            message = "Test simulé localement : aucun flux externe réel n’a été contacté."
+            integration.last_sync_at = maintenant
+            integration.last_test_at = maintenant
+            integration.last_test_status = "simule"
+            integration.last_test_message = message
+            integration.sync_logs = [
+                {"date": maintenant.isoformat(), "message": message, "status": "succès"},
+                *(integration.sync_logs if isinstance(integration.sync_logs, list) else [])
+            ][:25]
+            integration.save()
+            return Response(
+                {
+                    "ok": True,
+                    "simulated": True,
+                    "message": message,
+                    "integration": IntegrationExterneSerializer(integration).data,
+                }
+            )
+
+        if not integration.endpoint_url:
+            return Response(
+                {"detail": "Aucune adresse d’intégration n’est configurée."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        erreur_url = self._valider_url_externe(integration.endpoint_url)
+        if erreur_url:
+            return Response({"detail": erreur_url}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            import requests
+
+            headers = {"User-Agent": "ClairLivre-Integration-Check/1.0"}
+            secret = dechiffrer_secret(integration.encrypted_api_key)
+            if secret:
+                headers["Authorization"] = f"Bearer {secret}"
+            reponse = requests.get(
+                integration.endpoint_url,
+                headers=headers,
+                timeout=4.5,
+                allow_redirects=False,
+            )
+            test_ok = reponse.status_code in {200, 201, 202, 204, 401, 405}
+            message = (
+                f"Endpoint joignable (HTTP {reponse.status_code})."
+                if test_ok
+                else f"Réponse distante HTTP {reponse.status_code}."
+            )
+        except requests.RequestException:
+            test_ok = False
+            message = "Échec de connexion réseau : l’intégration est indisponible ou l’adresse est inaccessible."
+
+        integration.last_test_at = maintenant
+        integration.last_test_status = "ok" if test_ok else "erreur"
+        integration.last_test_message = message
+        integration.status = "connectée" if test_ok else integration.status
+        integration.last_sync_at = maintenant if test_ok else integration.last_sync_at
+        integration.sync_logs = [
+            {"date": maintenant.isoformat(), "message": message, "status": "succès" if test_ok else "erreur"},
+            *(integration.sync_logs if isinstance(integration.sync_logs, list) else [])
+        ][:25]
+        integration.save()
+        response_status = status.HTTP_200_OK if test_ok else status.HTTP_502_BAD_GATEWAY
+        return Response(
+            {
+                "ok": test_ok,
+                "simulated": False,
+                "message": message,
+                "integration": IntegrationExterneSerializer(integration).data,
+                **({} if test_ok else {"error": message}),
+            },
+            status=response_status,
+        )
 
 
 class RegleAutomatisationViewSet(BaseEntrepriseViewSet):

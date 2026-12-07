@@ -88,9 +88,21 @@ export async function analyserTableurImporte(fichier: File): Promise<{
   rows: Record<string, string>[];
 }> {
   const tampon = await fichier.arrayBuffer();
-  const classeur = XLSX.read(tampon, { type: 'array' });
-  const premiereFeuille = classeur.SheetNames[0];
-  if (!premiereFeuille) throw new Error(obtenirDictionnaire().exportsPdf.erreurAucuneFeuille);
+  const nom = fichier.name.toLowerCase();
+  if (/\.(xlsx|xls)$/.test(nom)) {
+    const bytes = new Uint8Array(tampon);
+    if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+      throw new Error('Format invalide : le fichier portant l’extension Excel n’est pas un classeur XLSX/XLS valide.');
+    }
+  }
+  let classeur;
+  try {
+    classeur = XLSX.read(tampon, { type: 'array' });
+  } catch {
+    throw new Error('Format invalide : impossible de lire ce fichier comme un tableur Excel ou CSV.');
+  }
+  const premiereFeuille = classeur.SheetNames?.[0];
+  if (!premiereFeuille) throw new Error('Format invalide : aucune feuille tableur n’a été trouvée.');
   const feuille = classeur.Sheets[premiereFeuille];
   const lignesBrutes = XLSX.utils.sheet_to_json<Record<string, unknown>>(feuille, { defval: '' });
   const headers = lignesBrutes.length > 0 ? Object.keys(lignesBrutes[0]) : [];

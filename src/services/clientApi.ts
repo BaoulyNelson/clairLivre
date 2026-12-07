@@ -2248,6 +2248,48 @@ export const clientApi = {
     };
   },
 
+  async majProfilUtilisateur(payload: {
+    name?: string;
+    username?: string;
+    jobTitle?: string;
+    avatarDataUrl?: string | null;
+    phone?: string | null;
+    phoneE164?: string | null;
+    preferredLanguage?: string;
+    authProvider?: string;
+    googleEmail?: string;
+  }): Promise<{ ok: boolean; user?: any; workspace?: InstantaneEspace; error?: string }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      id?: string;
+      avatar_data_url?: string;
+      avatarDataUrl?: string;
+      detail?: string;
+      error?: string;
+      workspace?: InstantaneEspace;
+    }>('/api/v1/auth/profil/', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: res.data.detail || res.data.error || 'Impossible d’enregistrer le profil utilisateur.',
+      };
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'avatarDataUrl')) {
+      const attendu = payload.avatarDataUrl || '';
+      const confirme = res.data.avatarDataUrl || res.data.avatar_data_url || '';
+      if (confirme !== attendu) {
+        return {
+          ok: false,
+          error: 'Le serveur n’a pas confirmé la mise à jour de la photo de profil.',
+        };
+      }
+    }
+    return { ok: true, user: res.data, workspace: res.data.workspace };
+  },
+
   async majProfilSuperuserPlateforme(payload: {
     name?: string;
     jobTitle?: string;
@@ -2562,6 +2604,7 @@ export const clientApi = {
     companyId?: string;
     type: 'employes' | 'prestataires' | 'notes_frais';
     rows: Record<string, unknown>[];
+    confirmDuplicateExpenses?: boolean;
   }): Promise<{
     ok: boolean;
     createdCount: number;
@@ -2580,7 +2623,7 @@ export const clientApi = {
       workspace?: InstantaneEspace;
       error?: string;
       detail?: string;
-    }>('/api/v1/paie/import-masse/', {
+    }>('/api/v1/paie-projets/import-masse/', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

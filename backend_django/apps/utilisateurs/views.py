@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -31,6 +32,7 @@ from apps.noyau.services_snapshot import (
     construire_workspace_minimal_superuser,
     enregistrer_entreprise_dans_snapshot,
 )
+from apps.noyau.services_snapshot import valider_avatar_data_url
 from apps.noyau.utils_timezone import (
     calculer_periode_fiscale_initiale,
     normaliser_langue,
@@ -2719,10 +2721,37 @@ class ProfilUtilisateurView(APIView):
         return Response(UtilisateurSerializer(request.user).data)
 
     def patch(self, request):
-        serializer = UtilisateurSerializer(request.user, data=request.data, partial=True)
+        data = dict(request.data)
+        alias_map = {
+            "name": "full_name",
+            "jobTitle": "job_title",
+            "avatarDataUrl": "avatar_data_url",
+            "phoneE164": "phone_e164",
+            "preferredLanguage": "preferred_language",
+            "authProvider": "auth_provider",
+            "googleEmail": "google_email",
+        }
+        for camel, snake in alias_map.items():
+            if camel in data and snake not in data:
+                data[snake] = data.pop(camel)
+        if "avatar_data_url" in data:
+            ok_avatar, avatar_valide, err_avatar = valider_avatar_data_url(data.get("avatar_data_url"))
+            if not ok_avatar:
+                return Response({"detail": err_avatar}, status=status.HTTP_400_BAD_REQUEST)
+            data["avatar_data_url"] = avatar_valide
+        serializer = UtilisateurSerializer(request.user, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data)
+        utilisateur = serializer.save()
+        appartenances = list(
+            utilisateur.appartenances.select_related("entreprise").filter(is_active=True)
+        )
+        workspace = assurer_entreprises_utilisateur_dans_snapshot(utilisateur, appartenances)
+        payload = dict(serializer.data)
+        payload["avatarDataUrl"] = utilisateur.avatar_data_url
+        payload["ok"] = True
+        if workspace:
+            payload["workspace"] = workspace
+        return Response(payload)
 
 
 def _verifier_limite_utilisateurs_entreprise(entreprise: Entreprise) -> None:
@@ -3176,7 +3205,9 @@ class InvitationViewSet(viewsets.ModelViewSet):
                 if not isinstance(raw, dict):
                     continue
                 email_norm = str(raw.get("email") or "").strip().lower()
-                if not email_norm or "@" not in email_norm or "." not in email_norm.split("@")[-1]:
+                try:
+                    validate_email(email_norm)
+                except (DjangoValidationError, TypeError):
                     rejected.append({"email": email_norm or "—", "reason": "Adresse e-mail invalide."})
                     continue
                 if email_norm in vus:

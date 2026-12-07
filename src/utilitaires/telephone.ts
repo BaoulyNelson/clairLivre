@@ -98,6 +98,8 @@ export function construireCataloguePaysTelephone(langue = 'fr'): PaysTelephone[]
 export const PAYS_TELEPHONE: PaysTelephone[] = construireCataloguePaysTelephone('fr');
 
 export function detecterPaysParDefautNavigateur(): CountryCode {
+  // ClairLivre est conçu en priorité pour Haïti; Haïti reste le choix initial.
+  if (isSupportedCountry('HT')) return 'HT';
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (tz && FUSEAU_VERS_PAYS[tz] && isSupportedCountry(FUSEAU_VERS_PAYS[tz])) {

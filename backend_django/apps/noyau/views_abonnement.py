@@ -23,10 +23,12 @@ from .passerelles_paiement import obtenir_passerelle_paiement
 from .permissions import EstSuperutilisateurPlateforme
 from .serializers import (
     AbonnementEntrepriseSerializer,
+    AbonnementEntrepriseReduitSerializer,
     HistoriqueAbonnementSerializer,
     PaiementAbonnementSerializer,
     PlanAbonnementSerializer,
 )
+from .permissions import EstMembreEntreprise
 from .services_abonnement import (
     appliquer_transition_paiement,
     assurer_forfaits_par_defaut,
@@ -164,7 +166,7 @@ class DevisSouscriptionView(APIView):
 class MonAbonnementView(APIView):
     """Lecture complète de l'abonnement actif, alerte pré-expiration, paiements et historique."""
 
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [EstMembreEntreprise]
 
     def get(self, request):
         entreprise, membre = _resoudre_entreprise_et_membre(request)
@@ -184,37 +186,55 @@ class MonAbonnementView(APIView):
             and getattr(settings, "ALLOW_DEV_PAYMENT_SIMULATION", False)
         )
 
-        return Response(
-            {
-                "ok": True,
-                "canManage": membre.role == MembreEntreprise.Role.PROPRIETAIRE,
-                "canManagePricing": bool(
-                    getattr(request.user, "is_superuser", False)
-                    and getattr(request.user, "is_active", False)
-                ),
-                "subscription": AbonnementEntrepriseSerializer(sub).data,
-                "plan": PlanAbonnementSerializer(plan_actuel).data,
-                "plans": PlanAbonnementSerializer([p for p in plans if p.is_active], many=True).data,
-                "trialAlert": obtenir_alerte_pre_expiration(sub),
-                "userLimit": {
-                    "allowed": max_users is None or actifs_count < max_users,
-                    "currentActiveUsers": actifs_count,
-                    "maxUsers": max_users,
-                },
-                "payments": PaiementAbonnementSerializer(
-                    entreprise.paiements_abonnement.all()[:30], many=True
-                ).data,
-                "history": HistoriqueAbonnementSerializer(
-                    entreprise.historiques_abonnement.all()[:40], many=True
-                ).data,
-                "paymentMethods": MOYENS_PAIEMENT,
-                "gateway": {
-                    "code": passerelle.code,
-                    "configured": passerelle.est_configuree,
-                    "devSimulationAllowed": dev_sim,
-                },
+        peut_gerer_facturation = bool(
+            getattr(request.user, "is_superuser", False)
+            or membre.role in {
+                MembreEntreprise.Role.PROPRIETAIRE,
+                MembreEntreprise.Role.ADMINISTRATEUR,
             }
         )
+
+        payload = {
+            "ok": True,
+            "canManage": membre.role == MembreEntreprise.Role.PROPRIETAIRE,
+            "canManagePricing": bool(
+                getattr(request.user, "is_superuser", False)
+                and getattr(request.user, "is_active", False)
+            ),
+            "subscription": (
+                AbonnementEntrepriseSerializer(sub).data
+                if peut_gerer_facturation
+                else AbonnementEntrepriseReduitSerializer(sub).data
+            ),
+            "plan": PlanAbonnementSerializer(plan_actuel).data,
+        }
+
+        if peut_gerer_facturation:
+            payload.update(
+                {
+                    "plans": PlanAbonnementSerializer([p for p in plans if p.is_active], many=True).data,
+                    "trialAlert": obtenir_alerte_pre_expiration(sub),
+                    "userLimit": {
+                        "allowed": max_users is None or actifs_count < max_users,
+                        "currentActiveUsers": actifs_count,
+                        "maxUsers": max_users,
+                    },
+                    "payments": PaiementAbonnementSerializer(
+                        entreprise.paiements_abonnement.all()[:30], many=True
+                    ).data,
+                    "history": HistoriqueAbonnementSerializer(
+                        entreprise.historiques_abonnement.all()[:40], many=True
+                    ).data,
+                    "paymentMethods": MOYENS_PAIEMENT,
+                    "gateway": {
+                        "code": passerelle.code,
+                        "configured": passerelle.est_configuree,
+                        "devSimulationAllowed": dev_sim,
+                    },
+                }
+            )
+
+        return Response(payload)
 
 
 class ChangerAbonnementView(APIView):

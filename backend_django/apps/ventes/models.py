@@ -101,7 +101,12 @@ class SequenceDocument(ModeleEntreprise):
     last_sequence = models.PositiveIntegerField(default=0)
 
     class Meta:
-        unique_together = [("entreprise", "prefix", "year")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["entreprise", "prefix", "year"],
+                name="ventes_sequence_entreprise_prefix_year",
+            )
+        ]
 
 
 class DocumentVente(ModeleEntreprise):

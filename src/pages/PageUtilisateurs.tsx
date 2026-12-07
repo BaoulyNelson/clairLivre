@@ -936,11 +936,11 @@ export function PageUtilisateurs() {
                           changerUtilisateurConnecte(u.id);
                           definirRoute('profil');
                         }}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                        title={u.id === currentUserId ? up.monProfilBtn : up.ouvrirProfilBtn}
+                        aria-label={u.id === currentUserId ? up.monProfilBtn : up.ouvrirProfilBtn}
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
                       >
-                        <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                        <span>{u.id === currentUserId ? up.monProfilBtn : up.ouvrirProfilBtn}</span>
-                        <Settings className="w-3 h-3 opacity-75" />
+                        <Settings className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ),

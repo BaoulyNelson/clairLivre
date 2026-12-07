@@ -1,0 +1,24 @@
+import base64
+import hashlib
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+
+
+def _fernet() -> Fernet:
+    digest = hashlib.sha256(str(getattr(settings, "DJANGO_SECRET_KEY", settings.SECRET_KEY)).encode("utf-8")).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def chiffrer_secret(secret: str) -> str:
+    secret = (secret or "").strip()
+    return _fernet().encrypt(secret.encode("utf-8")).decode("ascii") if secret else ""
+
+
+def dechiffrer_secret(value: str) -> str:
+    if not value:
+        return ""
+    try:
+        return _fernet().decrypt(value.encode("ascii")).decode("utf-8")
+    except (InvalidToken, ValueError, UnicodeDecodeError):
+        return ""

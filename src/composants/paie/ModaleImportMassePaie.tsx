@@ -50,6 +50,7 @@ export function ModaleImportMassePaie({ open, type, onClose }: ModaleImportMasse
   const [filtreErreurs, setFiltreErreurs] = useState(false);
   const [erreurLecture, setErreurLecture] = useState<string | null>(null);
   const [enCours, setEnCours] = useState(false);
+  const [confirmationDoublons, setConfirmationDoublons] = useState(false);
   const [rapport, setRapport] = useState<{
     createdCount: number;
     rejected: { rowIndex: number; label?: string; reason: string }[];
@@ -120,9 +121,20 @@ export function ModaleImportMassePaie({ open, type, onClose }: ModaleImportMasse
     setErreurLecture(null);
     setRapport(null);
     try {
-      const { rows } = await analyserTableurImporte(fichier);
+      const { headers, rows } = await analyserTableurImporte(fichier);
       if (rows.length === 0) {
         setErreurLecture(imDict.fichierVide);
+        return;
+      }
+      const colonnes = new Set(headers.map((h) => h.trim().toLowerCase()));
+      const colonnesRequises =
+        type === 'employes'
+          ? ['first_name', 'firstname', 'prenom', 'firstName', 'last_name', 'lastname', 'nom']
+          : type === 'prestataires'
+            ? ['name', 'nom', 'prestataire', 'fournisseur']
+            : ['employee_ref', 'employe', 'employee', 'matricule', 'date', 'description', 'amount_ht', 'montant'];
+      if (!colonnesRequises.some((c) => colonnes.has(c.toLowerCase()))) {
+        setErreurLecture('Colonnes manquantes : le fichier ne contient pas les colonnes attendues pour cet import.');
         return;
       }
       const analyse = analyserEtValiderLignesImportMassePaie(type, rows, ctxValidation);
@@ -199,7 +211,11 @@ export function ModaleImportMassePaie({ open, type, onClose }: ModaleImportMasse
     setErreurLecture(null);
     try {
       const lignesAEnvoyer = lignesValidees.filter((l) => l.isValid).map((l) => l.data as unknown as Record<string, unknown>);
-      const res = await importerMassePaie({ type, rows: lignesAEnvoyer });
+      const res = await importerMassePaie({
+        type,
+        rows: lignesAEnvoyer,
+        confirmDuplicateExpenses: confirmationDoublons,
+      });
       if (!res.ok) {
         setErreurLecture(res.error || imDict.erreurLecture);
         return;
@@ -215,6 +231,7 @@ export function ModaleImportMassePaie({ open, type, onClose }: ModaleImportMasse
   const fermerEtReinitialiser = () => {
     setErreurLecture(null);
     setRapport(null);
+    setConfirmationDoublons(false);
     onClose();
   };
 
@@ -333,6 +350,16 @@ export function ModaleImportMassePaie({ open, type, onClose }: ModaleImportMasse
                   onChange={(e) => setFiltreErreurs(e.target.checked)}
                 />
                 <span>{imDict.filtreErreursUniquement}</span>
+              </label>
+            )}
+            {type === 'notes_frais' && (
+              <label className="inline-flex items-center gap-1.5 cursor-pointer select-none text-amber-700 dark:text-amber-300">
+                <input
+                  type="checkbox"
+                  checked={confirmationDoublons}
+                  onChange={(e) => setConfirmationDoublons(e.target.checked)}
+                />
+                <span>Confirmer explicitement les doublons possibles</span>
               </label>
             )}
           </div>

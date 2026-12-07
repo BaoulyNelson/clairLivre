@@ -301,11 +301,28 @@ class ImportMassePaieView(APIView):
         payload = request.data if isinstance(request.data, dict) else {}
         type_import = str(payload.get("type") or "").strip()
         rows = payload.get("rows")
+        confirm_duplicate_expenses = bool(payload.get("confirmDuplicateExpenses"))
         if type_import not in {"employes", "prestataires", "notes_frais"}:
             return Response({"detail": "Type d'import massif invalide."}, status=status.HTTP_400_BAD_REQUEST)
         if not isinstance(rows, list) or not rows or len(rows) > 500:
             return Response(
                 {"detail": "Veuillez fournir entre 1 et 500 lignes valides."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        cle_requises = {
+            "employes": {"firstName", "first_name", "prenom", "lastName", "last_name", "nom"},
+            "prestataires": {"name", "nom", "prestataire", "fournisseur"},
+            "notes_frais": {"employeeRef", "employee_ref", "employe", "matricule", "date", "description", "amountHt", "amount_ht", "montant"},
+        }[type_import]
+        if not any(
+            isinstance(row, dict) and cle_requises.intersection(row.keys())
+            for row in rows
+        ):
+            return Response(
+                {
+                    "code": "missing_columns",
+                    "detail": "Colonnes manquantes : le fichier ne contient pas les colonnes attendues pour cet import.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -422,6 +439,7 @@ class ImportMassePaieView(APIView):
             default_acc = next((a for a in accounts if a.code == "6150"), accounts[0] if accounts else None)
             taxes = list(TauxTaxe.objects.filter(entreprise=entreprise, is_withholding=False))
             seq = NoteFraisEmploye.objects.filter(entreprise=entreprise).count() + 16
+            cle_vues: set[tuple] = set()
             for idx, r in enumerate(rows, start=1):
                 if not isinstance(r, dict):
                     rejected.append({"rowIndex": idx, "reason": "Ligne invalide"})
@@ -461,6 +479,31 @@ class ImportMassePaieView(APIView):
                     dt_val = dt_date.fromisoformat(str(r.get("date") or timezone.localdate().isoformat())[:10])
                 except ValueError:
                     rejected.append({"rowIndex": idx, "reason": "Date invalide"})
+                    continue
+                cle = (
+                    dt_val.isoformat(),
+                    str(emp.id),
+                    str(acc.id),
+                    sub_cents,
+                    desc.lower(),
+                )
+                doublon_fichier = cle in cle_vues
+                cle_vues.add(cle)
+                doublon_base = NoteFraisEmploye.objects.filter(
+                    entreprise=entreprise,
+                    date=dt_val,
+                    employee_id=emp.id,
+                    category_account_id=acc.id,
+                    subtotal_cents=sub_cents,
+                    description__iexact=desc,
+                ).exists()
+                if (doublon_fichier or doublon_base) and not confirm_duplicate_expenses:
+                    rejected.append(
+                        {
+                            "rowIndex": idx,
+                            "reason": "Doublon possible : confirmez explicitement cette ligne avant l’import.",
+                        }
+                    )
                     continue
                 note = NoteFraisEmploye.objects.create(
                     entreprise=entreprise,

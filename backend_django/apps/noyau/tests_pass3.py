@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from django.core.management import call_command
-from django.test import override_settings
+from django.test import override_settings, TransactionTestCase
 from io import StringIO
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
@@ -319,7 +319,7 @@ class SecuriteEtIntegritePasse3Tests(APITestCase):
         from django.conf import settings
         from django.db import close_old_connections, transaction
         if settings.DATABASES["default"]["ENGINE"] != "django.db.backends.mysql":
-            self.skipTest("MariaDB concurrency test is only run on settings_qa_mysql.")
+            self.skipTest("MariaDB concurrency test is only run on a MySQL QA/test database.")
 
         customer = Client.objects.create(
             entreprise=self.ent_a,
@@ -380,5 +380,53 @@ class SecuriteEtIntegritePasse3Tests(APITestCase):
             )
             numbers.append(number)
         self.assertEqual(len(numbers), len(set(numbers)))
+
+
+class ConcurrentInvoiceSequenceTransactionTests(TransactionTestCase):
+    reset_sequences = True
+
+    def test_50_concurrent_allocations_without_duplicates_or_lock_timeout(self):
+        from django.conf import settings
+        from django.db import close_old_connections, transaction
+        if settings.DATABASES["default"]["ENGINE"] != "django.db.backends.mysql":
+            self.skipTest("Concurrent lock test requires MySQL/MariaDB.")
+
+        entreprise = Entreprise.objects.create(name="Concurrency Invoice", primary_currency="USD")
+        customer = Client.objects.create(
+            entreprise=entreprise,
+            code="CLI-CONCURRENT",
+            name="Concurrent Customer",
+        )
+        from apps.ventes.models import SequenceDocument
+        SequenceDocument.objects.create(
+            entreprise=entreprise,
+            prefix="FAC",
+            year=2026,
+            last_sequence=0,
+        )
+
+        def create_one(index):
+            close_old_connections()
+            with transaction.atomic():
+                from apps.ventes.services import generer_prochain_numero_document_vente
+                number = generer_prochain_numero_document_vente(
+                    entreprise,
+                    prefixe="FAC",
+                    annee=2026,
+                )
+                DocumentVente.objects.create(
+                    entreprise=entreprise,
+                    type=DocumentVente.TypeDocument.DEVIS,
+                    number=number,
+                    customer=customer,
+                    status=DocumentVente.Statut.BROUILLON,
+                )
+                return number
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            numbers = list(pool.map(create_one, range(50)))
+        self.assertEqual(len(numbers), len(set(numbers)))
+        sequences = sorted(int(number.rsplit("-", 1)[1]) for number in numbers)
+        self.assertEqual(sequences, list(range(1, 51)))
 from datetime import date
 from concurrent.futures import ThreadPoolExecutor

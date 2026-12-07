@@ -671,6 +671,7 @@ export interface EtatMagasinApplication {
   importerMassePaie: (parametres: {
     type: 'employes' | 'prestataires' | 'notes_frais';
     rows: Record<string, unknown>[];
+    confirmDuplicateExpenses?: boolean;
   }) => Promise<{
     ok: boolean;
     createdCount: number;

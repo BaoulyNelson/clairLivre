@@ -363,7 +363,11 @@ PAYMENT_CHECKOUT_BASE_URL = os.environ.get("PAYMENT_CHECKOUT_BASE_URL", "").stri
 ALLOW_DEV_PAYMENT_SIMULATION = _env_bool("ALLOW_DEV_PAYMENT_SIMULATION", default=DEBUG) and DEBUG
 
 # Assistant IA comptable Gemini (clé strictement côté serveur)
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_API_KEY = (
+    os.environ.get("GEMINI_API_KEY")
+    or os.environ.get("GOOGLE_API_KEY")
+    or ""
+).strip()
 GEMINI_MODEL_ASSISTANT = (os.environ.get("GEMINI_MODEL_ASSISTANT") or "gemini-2.5-flash").strip()
 
 # Connexion démo rapide (/api/v1/auth/connexion-rapide/) — strictement opt-in et désactivée hors DEBUG

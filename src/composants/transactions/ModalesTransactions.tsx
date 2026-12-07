@@ -42,6 +42,9 @@ import {
   versCentimes,
 } from '../../utilitaires/monnaie';
 import { BoutonPrincipal, BoutonSecondaire, Modale } from '../interface/ComposantsCommuns';
+import { ChampTelephoneInternational } from '../interface/ChampTelephoneInternational';
+import { normaliserTelephoneE164 } from '../../utilitaires/telephone';
+import type { CountryCode } from 'libphonenumber-js';
 
 function ajouterJoursIso(dateIso: string, jours: number): string {
   const [y, m, d] = dateIso.split('-').map(Number);
@@ -1468,6 +1471,7 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
   const [nom, setNom] = useState('');
   const [courriel, setCourriel] = useState('');
   const [telephone, setTelephone] = useState('');
+  const [paysTelephone, setPaysTelephone] = useState<CountryCode>('HT');
   const [ville, setVille] = useState(entreprise.settings.city || '');
   const [devise, setDevise] = useState<CodeDevise>(baseCurrency);
   const [nif, setNif] = useState('');
@@ -1475,12 +1479,16 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!nom.trim()) return;
+    const tel = telephone.trim()
+      ? normaliserTelephoneE164(telephone, paysTelephone)
+      : { ok: true as const, e164: '' };
+    if (!tel.ok) return;
     const resultat = await enregistrerClient({
       id: identifiantSuivantMoteur('cust'),
       code: `CLI-${String(entreprise.customers.length + 1).padStart(3, '0')}`,
       name: nom.trim(),
       email: courriel.trim(),
-      phone: telephone.trim(),
+      phone: tel.e164,
       address: ville.trim(),
       city: ville.trim(),
       nif: nif.trim(),
@@ -1507,8 +1515,14 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
             <input type="email" value={courriel} onChange={(e) => setCourriel(e.target.value)} placeholder={dict.modalesTx.client.courrielPlaceholder} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">{dict.modalesTx.client.telephone}</label>
-            <input type="tel" value={telephone} onChange={(e) => setTelephone(e.target.value)} placeholder="+..." className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+            <ChampTelephoneInternational
+              id="nouveau-client-telephone"
+              label={dict.modalesTx.client.telephone}
+              countryCode={paysTelephone}
+              value={telephone}
+              onChangeCountry={setPaysTelephone}
+              onChangeValue={setTelephone}
+            />
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
