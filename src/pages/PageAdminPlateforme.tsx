@@ -741,6 +741,7 @@ export function PageAdminPlateforme() {
                       <thead>
                         <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                           <th className="py-2.5 pr-4">{ap.colEntreprise}</th>
+                          <th className="py-2.5 px-3">{ap.colProprietaire}</th>
                           <th className="py-2.5 px-3 text-right">{ap.colMembres}</th>
                           <th className="py-2.5 px-3">{ap.colForfait}</th>
                           <th className="py-2.5 px-3">{ap.colStatut}</th>
@@ -767,6 +768,22 @@ export function PageAdminPlateforme() {
                                   {comp.country || '—'} · {comp.primaryCurrency}
                                   {comp.nif ? t(ap.idFiscalInline, { nif: comp.nif }) : ''}
                                 </div>
+                              </td>
+                              <td className="py-3 px-3">
+                                {comp.ownerName ? (
+                                  <div>
+                                    <div className="font-medium text-slate-800 dark:text-slate-200">
+                                      {comp.ownerName}
+                                    </div>
+                                    {comp.ownerEmail && (
+                                      <div className="mt-0.5 text-[11px] text-slate-500">
+                                        {comp.ownerEmail}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
                               </td>
                               <td className="py-3 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                                 {comp.membersCount}

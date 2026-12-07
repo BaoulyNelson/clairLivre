@@ -1303,6 +1303,9 @@ export interface EntrepriseResumePlateforme {
   nif: string;
   createdAt: string | null;
   membersCount: number;
+  ownerId: string | null;
+  ownerName: string | null;
+  ownerEmail: string | null;
   subscription: AbonnementEntreprise | null;
 }
 

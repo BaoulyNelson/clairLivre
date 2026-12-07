@@ -57,6 +57,13 @@ def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_cou
         sub_data = AbonnementEntrepriseSerializer(abonnement).data
     else:
         sub_data = None
+    owner_membership = (
+        entreprise.membres.select_related("utilisateur")
+        .filter(role=MembreEntreprise.Role.PROPRIETAIRE, is_active=True)
+        .order_by("joined_at", "id")
+        .first()
+    )
+    owner = owner_membership.utilisateur if owner_membership else None
     return {
         "id": str(entreprise.id),
         "name": entreprise.name,
@@ -72,6 +79,9 @@ def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_cou
         "nif": entreprise.nif,
         "createdAt": entreprise.created_at.isoformat() if entreprise.created_at else None,
         "membersCount": int(membres_actifs_count),
+        "ownerId": str(owner.id) if owner else None,
+        "ownerName": owner.full_name or owner.email if owner else None,
+        "ownerEmail": owner.email if owner else None,
         "subscription": sub_data,
     }
 
