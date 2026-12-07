@@ -1202,24 +1202,24 @@ export function PageAccueilPublique({
   return (
     <div
       id="haut"
-      className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col"
+      className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col"
     >
       {/* Barre supérieure publique : contrat strict à 3 zones sur une seule ligne */}
-      <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800">
-        <div className="max-w-[1320px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <header className="w-full sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800">
+        <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8 min-w-0">
           <a
             href="#haut"
-            className="flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="min-w-0 flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100"
           >
             {plateforme.logoDataUrl && (
               <img
                 src={plateforme.logoDataUrl}
                 alt={plateforme.platformName}
                 referrerPolicy="no-referrer"
-                className="h-7 w-auto max-w-[120px] object-contain"
+                className="h-7 w-auto max-w-[36px] sm:max-w-[120px] object-contain shrink-0"
               />
             )}
-            <span>{plateforme.platformName}</span>
+            <span className="truncate">{plateforme.platformName}</span>
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
@@ -1249,12 +1249,24 @@ export function PageAccueilPublique({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <select
               aria-label={tr.nav.langueLabel}
               value={langue}
               onChange={(e) => definirLangueInterface(e.target.value as CodeLangue)}
-              className="px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="sm:hidden px-1.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+            >
+              {LANGUES_SUPPORTEES.map((l) => (
+                <option key={l.code} value={l.code}>
+                  {l.shortLabel}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={tr.nav.langueLabel}
+              value={langue}
+              onChange={(e) => definirLangueInterface(e.target.value as CodeLangue)}
+              className="hidden sm:block px-2 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
             >
               {LANGUES_SUPPORTEES.map((l) => (
                 <option key={l.code} value={l.code}>
@@ -1263,10 +1275,16 @@ export function PageAccueilPublique({
               ))}
             </select>
             <BoutonInstallerPwa variante="public" />
-            <BoutonPrincipal onClick={gererConnexionSession}>
-              {isAuthenticated ? tr.nav.reprendreSession : tr.nav.seConnecter}
-              <ArrowRight className="w-4 h-4" />
-            </BoutonPrincipal>
+            <button
+              type="button"
+              onClick={gererConnexionSession}
+              className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer max-w-[132px] sm:max-w-none"
+            >
+              <span className="truncate">
+                {isAuthenticated ? tr.nav.reprendreSession : tr.nav.seConnecter}
+              </span>
+              <ArrowRight className="hidden sm:inline w-4 h-4 shrink-0" />
+            </button>
           </div>
         </div>
       </header>
@@ -1353,33 +1371,33 @@ export function PageAccueilPublique({
           </div>
 
           {/* Bandeau de faits chiffrés pleine largeur */}
-          <div className="mt-12 pt-8 pb-8 border-y border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-4 gap-6">
-            <div>
-              <div className="font-display text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+          <div className="mt-12 pt-8 pb-8 border-y border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="min-w-0">
+              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
                 {tr.faits.m1Titre}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {tr.faits.m1Desc}
               </div>
             </div>
-            <div>
-              <div className="font-display text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            <div className="min-w-0">
+              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
                 {tr.faits.m2Titre}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {tr.faits.m2Desc}
               </div>
             </div>
-            <div>
-              <div className="font-display text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            <div className="min-w-0">
+              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
                 {tr.faits.m3Titre}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {tr.faits.m3Desc}
               </div>
             </div>
-            <div>
-              <div className="font-display text-xl sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            <div className="min-w-0">
+              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
                 {tr.faits.m4Titre}
               </div>
               <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
