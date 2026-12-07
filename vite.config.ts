@@ -23,12 +23,17 @@ export default defineConfig(() => {
     : undefined;
 
   return {
+    define: {
+      'import.meta.env.VITE_APP_BUILD_ID': JSON.stringify(
+        process.env.VITE_APP_BUILD_ID || String(Date.now())
+      ),
+    },
     plugins: [
       react(),
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        injectRegister: false,
+        injectRegister: 'inline',
         filename: 'sw.js',
         manifestFilename: 'manifest.webmanifest',
         includeAssets: [
