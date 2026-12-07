@@ -447,8 +447,41 @@ export function PageProfil() {
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setSurvolDepot(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              setSurvolDepot(true);
+            }}
+            onDragLeave={(e) => {
+              const cible = e.relatedTarget as Node | null;
+              if (!cible || !e.currentTarget.contains(cible)) setSurvolDepot(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setSurvolDepot(false);
+              const fichier = Array.from(e.dataTransfer.files).find((item) =>
+                item.type.startsWith('image/')
+              );
+              if (fichier) {
+                void traiterPhotoSuperuser(fichier);
+              } else {
+                afficherNotification({
+                  title: pr.errPhotoTitre,
+                  description: pr.errPhotoDesc,
+                  variant: 'erreur',
+                });
+              }
+            }}
+            className={`lg:col-span-4 rounded-lg transition-colors ${
+              survolDepot ? 'ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-950' : ''
+            }`}
+          >
           <Carte
-            className="lg:col-span-4"
             title={pr.photoProfilTitre}
             subtitle={pr.photoProfilSuSousTitre}
           >
@@ -550,6 +583,7 @@ export function PageProfil() {
               )}
             </div>
           </Carte>
+          </div>
 
           <div className="lg:col-span-8 space-y-6">
             <Carte
@@ -852,8 +886,41 @@ export function PageProfil() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Colonne gauche : Photo de profil & résumé identité */}
+        <div
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setSurvolDepot(true);
+          }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            setSurvolDepot(true);
+          }}
+          onDragLeave={(e) => {
+            const cible = e.relatedTarget as Node | null;
+            if (!cible || !e.currentTarget.contains(cible)) setSurvolDepot(false);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            setSurvolDepot(false);
+            const fichier = Array.from(e.dataTransfer.files).find((item) =>
+              item.type.startsWith('image/')
+            );
+            if (fichier) {
+              void traiterFichierPhoto(fichier);
+            } else {
+              afficherNotification({
+                title: pr.errPhotoTitre,
+                description: pr.errPhotoDesc,
+                variant: 'erreur',
+              });
+            }
+          }}
+          className={`lg:col-span-4 rounded-lg transition-colors ${
+            survolDepot ? 'ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-950' : ''
+          }`}
+        >
         <Carte
-          className="lg:col-span-4"
           title={pr.photoProfilTitre}
           subtitle={pr.photoProfilSousTitre}
         >
@@ -1010,6 +1077,7 @@ export function PageProfil() {
             </div>
           </div>
         </Carte>
+        </div>
 
         {/* Colonne droite : Informations éditables & activité récente */}
         <div className="lg:col-span-8 space-y-6">
