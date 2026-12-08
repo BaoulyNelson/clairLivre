@@ -689,7 +689,7 @@ export interface EtatMagasinApplication {
     datePaiement: string,
     payerImmediatement: boolean,
     compteBancaireId?: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   mettreAJourStatutConge: (congeId: string, statut: DemandeConge['status']) => void;
   soumettreNoteFrais: (note: Omit<NoteFraisEmploye, 'id' | 'number' | 'status'>) => void;
   approuverNoteFrais: (noteId: string) => { ok: boolean; error?: string };

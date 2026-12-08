@@ -53,10 +53,15 @@ class FournisseurTwilio(FournisseurSMS):
                 if resp.status < 200 or resp.status >= 300:
                     raise ErreurFournisseurSMS(f"Twilio a répondu avec le statut HTTP {resp.status}.")
         except urllib.error.HTTPError as exc:
-            logger.warning("Échec Twilio HTTP %s pour %s", exc.code, destinataire_e164[-4:])
+            try:
+                body = json.loads(exc.read().decode("utf-8"))
+                provider_code = body.get("code") if isinstance(body, dict) else None
+            except (UnicodeDecodeError, ValueError):
+                provider_code = None
+            logger.warning("Échec Twilio HTTP %s, code fournisseur %s", exc.code, provider_code or "inconnu")
             raise ErreurFournisseurSMS("Échec de l'envoi SMS auprès du fournisseur Twilio.") from exc
         except urllib.error.URLError as exc:
-            logger.warning("Erreur réseau Twilio : %s", exc.reason)
+            logger.warning("Erreur réseau Twilio (%s)", type(exc.reason).__name__)
             raise ErreurFournisseurSMS("Impossible de joindre le service SMS Twilio.") from exc
 
 

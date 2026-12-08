@@ -11,7 +11,9 @@ import type {
   CodeDevise,
   CodeLangue,
   ConfigPlateforme,
+  CyclePaie,
   DevisSouscription,
+  EcritureComptable,
   EntrepriseResumePlateforme,
   FormatDatePreference,
   FrequenceFacturation,
@@ -2694,6 +2696,39 @@ export const clientApi = {
       created: Array.isArray(res.data.created) ? res.data.created : [],
       rejected: Array.isArray(res.data.rejected) ? res.data.rejected : [],
       workspace: res.data.workspace,
+    };
+  },
+
+  async executerCyclePaieSnapshot(payload: {
+    periodLabel: string;
+    payDate: string;
+    payImmediately: boolean;
+    bankAccountId?: string;
+  }): Promise<{
+    ok: boolean;
+    payRun?: CyclePaie;
+    journalEntry?: EcritureComptable;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      payRun?: CyclePaie;
+      journalEntry?: EcritureComptable;
+      detail?: string;
+    }>('/api/v1/paie-projets/cycles-paie/executer-snapshot/', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || !res.data.payRun || !res.data.journalEntry) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, "Impossible d'enregistrer le cycle de paie sur le serveur."),
+      };
+    }
+    return {
+      ok: true,
+      payRun: res.data.payRun,
+      journalEntry: res.data.journalEntry,
     };
   },
 

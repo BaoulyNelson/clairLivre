@@ -9,18 +9,14 @@ import {
 import {
   ajouterEcritureScellee,
   ajouterJournalAuditScelle,
-  calculerMontantsBulletinPaie,
   comptabiliserAmortissement,
   comptabiliserCessionImmobilisation,
-  comptabiliserCyclePaie,
   comptabiliserDocumentVente,
   construireEcritureValidee,
   creerEcritureExtourne,
   identifiantSuivantMoteur,
 } from '../../moteur/moteurComptable';
 import type {
-  BulletinPaie,
-  CyclePaie,
   DocumentVente,
   NoteFraisEmploye,
   SaisieTemps,
@@ -468,7 +464,7 @@ export function creerActionsComptabiliteEtPaie(
       };
     },
 
-    executerPaieMensuelle: (libellePeriode, datePaiement, payerImmediatement, compteBancaireId) => {
+    executerPaieMensuelle: async (libellePeriode, datePaiement, payerImmediatement, compteBancaireId) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const acces = verifierAccesFonctionnalite(entreprise, etat.workspace.plans, 'payroll');
@@ -484,72 +480,46 @@ export function creerActionsComptabiliteEtPaie(
       if (employesActifs.length === 0) {
         return { ok: false, error: obtenirDictionnaire().notifications.aucunEmployeActif };
       }
-      const cycleId = identifiantSuivantMoteur('pr');
-
-      const bulletins: BulletinPaie[] = employesActifs.map((emp) =>
-        calculerMontantsBulletinPaie({
-          payRunId: cycleId,
-          employeeId: emp.id,
-          employeeName: `${emp.firstName} ${emp.lastName}`,
-          periodLabel: libellePeriode,
-          baseSalaryCents: emp.baseSalaryCents,
-          allowanceCents: emp.transportAllowanceCents,
-          status: payerImmediatement ? 'payé' : 'calculé',
-          countryPackCode: entreprise.settings.countryPackCode,
-          baseCurrency: entreprise.settings.primaryCurrency,
-        })
-      );
-
-      const pr: CyclePaie = {
-        id: cycleId,
+      const res = await clientApi.executerCyclePaieSnapshot({
         periodLabel: libellePeriode,
         payDate: datePaiement,
-        startDate: datePaiement.slice(0, 7) + '-01',
-        endDate: datePaiement,
-        payslips: bulletins,
-        totalGrossCents: bulletins.reduce((s, p) => s + p.grossSalaryCents, 0),
-        totalNetCents: bulletins.reduce((s, p) => s + p.netPayableCents, 0),
-        totalEmployerCostCents: bulletins.reduce((s, p) => s + p.totalEmployerCostCents, 0),
-        status: payerImmediatement ? 'payé' : 'validé',
+        payImmediately: payerImmediatement,
         bankAccountId: compteBancaireId,
-      };
-
-      const compteBanque = compteBancaireId
-        ? entreprise.bankAccounts.find((b) => b.id === compteBancaireId)
-        : undefined;
-      try {
-        const je = comptabiliserCyclePaie({
-          payRun: pr,
-          bankAccount: payerImmediatement ? compteBanque : undefined,
-          accounts: entreprise.accounts,
-          periods: entreprise.fiscalPeriods,
-          entryNumber: `PA-${datePaiement.slice(0, 4)}-${String(entreprise.journalEntries.length + 1).padStart(4, '0')}`,
-          createdBy: etat.currentUserName,
-          countryPackCode: entreprise.settings.countryPackCode,
-        });
-        pr.journalEntryId = je.id;
-        ctx.modifierEntrepriseActive((comp) => ({
-          ...comp,
-          payRuns: [pr, ...comp.payRuns],
-          journalEntries: ajouterEcritureScellee(comp.journalEntries, je),
-          auditLogs: ajouterJournalAuditScelle(
-            comp.auditLogs,
-            ctx.creerAudit('validation', 'Cycle de paie', pr.id, libellePeriode, `${bulletins.length} bulletins comptabilisés`)
-          ),
-        }), true);
+      });
+      const payRun = res.payRun;
+      const journalEntry = res.journalEntry;
+      if (!res.ok || !payRun || !journalEntry) {
+        const error = res.error || obtenirDictionnaire().notifications.erreurGenerique;
         etat.afficherNotification({
-          title: traduire('notifications.paieComptabilisee', { periode: libellePeriode }),
-          variant: 'succes',
-          canUndo: true,
+          title: error,
+          variant: 'erreur',
         });
-        return { ok: true };
-      } catch (err) {
-        return {
-          ok: false,
-          error:
-            err instanceof Error ? err.message : obtenirDictionnaire().notifications.erreurGenerique,
-        };
+        return { ok: false, error };
       }
+
+      const companyId = entreprise.settings.id;
+      ctx.ecrireEtat((current) => {
+        const company = current.workspace.companies[companyId];
+        if (!company) return {};
+        return {
+          workspace: {
+            ...current.workspace,
+            companies: {
+              ...current.workspace.companies,
+              [companyId]: {
+                ...company,
+                payRuns: [payRun, ...company.payRuns],
+                journalEntries: [journalEntry, ...company.journalEntries],
+              },
+            },
+          },
+        };
+      });
+      etat.afficherNotification({
+        title: traduire('notifications.paieComptabilisee', { periode: libellePeriode }),
+        variant: 'succes',
+      });
+      return { ok: true };
     },
 
     mettreAJourStatutConge: (congeId, statut) => {

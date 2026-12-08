@@ -74,6 +74,7 @@ export function PagePaie() {
   const [baseSalary, setBaseSalary] = useState('1500');
 
   const [runModalOpen, setRunModalOpen] = useState(false);
+  const [savingCycle, setSavingCycle] = useState(false);
   const [periodLabel, setPeriodLabel] = useState(() => {
     const d = new Date(`${todayIso}T12:00:00Z`);
     const loc = langue === 'en' ? 'en-US' : langue === 'es' ? 'es-ES' : company.settings.locale || 'fr-FR';
@@ -610,10 +611,21 @@ export function PagePaie() {
         maxWidthClass="max-w-md"
       >
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
-            const res = executerPaieMensuelle(periodLabel, payDate, payImmediate, company.bankAccounts[0]?.id);
-            if (res.ok) setRunModalOpen(false);
+            if (savingCycle) return;
+            setSavingCycle(true);
+            try {
+              const res = await executerPaieMensuelle(
+                periodLabel,
+                payDate,
+                payImmediate,
+                company.bankAccounts[0]?.id
+              );
+              if (res.ok) setRunModalOpen(false);
+            } finally {
+              setSavingCycle(false);
+            }
           }}
           className="space-y-3 text-xs"
         >
@@ -645,7 +657,9 @@ export function PagePaie() {
           </label>
           <div className="flex justify-end gap-2 pt-2">
             <BoutonSecondaire onClick={() => setRunModalOpen(false)}>{pDict.modaleCycle.annuler}</BoutonSecondaire>
-            <BoutonPrincipal type="submit">{pDict.modaleCycle.lancer}</BoutonPrincipal>
+            <BoutonPrincipal type="submit" disabled={savingCycle}>
+              {pDict.modaleCycle.lancer}
+            </BoutonPrincipal>
           </div>
         </form>
       </Modale>

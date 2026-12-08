@@ -1,5 +1,9 @@
 """Vues DRF paie & projets : employés, cycles de paie validés, congés et facturation d'heures."""
+import hashlib
+import json
 import uuid
+from copy import deepcopy
+from datetime import date
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
@@ -8,7 +12,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.banque.models import CompteBancaire
-from apps.noyau.models import Entreprise, JournalAudit
+from apps.noyau.models import EspaceSnapshot, Entreprise, JournalAudit
 from apps.noyau.permissions import ROLES_PAIE_RH, ROLES_VENTES
 from apps.noyau.views import BaseEntrepriseViewSet
 from apps.ventes.models import Client, DocumentVente, LigneDocumentVente
@@ -32,6 +36,7 @@ class EmployeViewSet(BaseEntrepriseViewSet):
     queryset = Employe.objects.all()
     serializer_class = EmployeSerializer
     permission_classes = [PeutGererPaieRH]
+    roles_autorises = ROLES_PAIE_RH
     search_fields = ["code", "first_name", "last_name", "department"]
 
 
@@ -39,7 +44,272 @@ class CyclePaieViewSet(BaseEntrepriseViewSet):
     queryset = CyclePaie.objects.prefetch_related("payslips")
     serializer_class = CyclePaieSerializer
     permission_classes = [PeutGererPaieRH]
+    roles_autorises = ROLES_PAIE_RH
     filterset_fields = ["status", "period_label"]
+
+    @action(detail=False, methods=["post"], url_path="executer-snapshot")
+    @transaction.atomic
+    def executer_snapshot(self, request):
+        """Calcule puis comptabilise un cycle depuis les fiches de paie du snapshot tenant."""
+        entreprise = request.membre_entreprise.entreprise
+        snapshot = EspaceSnapshot.objects.select_for_update().filter(pk=1).first()
+        cid = str(entreprise.id)
+        payload = deepcopy(snapshot.payload) if snapshot and isinstance(snapshot.payload, dict) else {}
+        companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+        company = companies.get(cid)
+        if not isinstance(company, dict):
+            return Response({"detail": "Espace de l'entreprise introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        period_label = str(request.data.get("periodLabel") or "").strip()
+        pay_date_raw = str(request.data.get("payDate") or "").strip()
+        if not period_label:
+            return Response({"detail": "La période de paie est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            pay_date = date.fromisoformat(pay_date_raw)
+        except ValueError:
+            return Response({"detail": "La date de paiement doit être au format AAAA-MM-JJ."}, status=status.HTTP_400_BAD_REQUEST)
+        immediate_value = request.data.get("payImmediately", False)
+        if not isinstance(immediate_value, bool):
+            return Response({"detail": "payImmediately doit être un booléen."}, status=status.HTTP_400_BAD_REQUEST)
+        immediate = immediate_value
+
+        pay_runs = company.get("payRuns") if isinstance(company.get("payRuns"), list) else []
+        if any(
+            isinstance(run, dict)
+            and str(run.get("periodLabel") or "").strip().casefold() == period_label.casefold()
+            and str(run.get("payDate") or "")[:10] == pay_date.isoformat()
+            for run in pay_runs
+        ):
+            return Response({"detail": "Un cycle existe déjà pour cette période et cette date."}, status=status.HTTP_409_CONFLICT)
+
+        periods = company.get("fiscalPeriods") if isinstance(company.get("fiscalPeriods"), list) else []
+        fiscal_period = next(
+            (
+                period for period in periods
+                if isinstance(period, dict)
+                and str(period.get("startDate") or "")[:10] <= pay_date.isoformat()
+                and str(period.get("endDate") or "")[:10] >= pay_date.isoformat()
+            ),
+            None,
+        )
+        if fiscal_period is None:
+            return Response({"detail": "Aucune période fiscale ne couvre la date de paiement."}, status=status.HTTP_400_BAD_REQUEST)
+        if fiscal_period.get("isLocked"):
+            return Response({"detail": "La période fiscale est verrouillée."}, status=status.HTTP_400_BAD_REQUEST)
+
+        employees = company.get("employees") if isinstance(company.get("employees"), list) else []
+        employees = [
+            employee for employee in employees
+            if isinstance(employee, dict) and employee.get("isActive", True)
+        ]
+        if not employees:
+            return Response({"detail": "Aucune fiche active dans « Paie et employés »."}, status=status.HTTP_400_BAD_REQUEST)
+
+        from .services_paie import calculer_montants_bulletin_paie
+
+        cycle_id = str(uuid.uuid4())
+        bulletins = []
+        try:
+            for employee in employees:
+                base_salary = int(employee.get("baseSalaryCents") or 0)
+                allowance = int(employee.get("transportAllowanceCents") or 0)
+                calcul = calculer_montants_bulletin_paie(
+                    base_salary_cents=base_salary,
+                    allowance_cents=allowance,
+                    country_pack_code=entreprise.country_pack_code or "HT_PCGH",
+                    base_currency=entreprise.primary_currency or "HTG",
+                )
+                bulletins.append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "payRunId": cycle_id,
+                        "employeeId": str(employee.get("id") or ""),
+                        "employeeName": f"{employee.get('firstName', '')} {employee.get('lastName', '')}".strip(),
+                        "periodLabel": period_label,
+                        "baseSalaryCents": base_salary,
+                        "overtimeCents": 0,
+                        "bonusCents": 0,
+                        "allowanceCents": allowance,
+                        "grossSalaryCents": calcul["gross_salary_cents"],
+                        "onaEmployeeCents": calcul["ona_employee_cents"],
+                        "iriTaxCents": calcul["iri_tax_cents"],
+                        "otherDeductionsCents": 0,
+                        "netPayableCents": calcul["net_payable_cents"],
+                        "onaEmployerCents": calcul["ona_employer_cents"],
+                        "ofatmaEmployerCents": calcul["ofatma_employer_cents"],
+                        "totalEmployerCostCents": calcul["total_employer_cost_cents"],
+                        "status": "payé" if immediate else "calculé",
+                    }
+                )
+        except (TypeError, ValueError) as exc:
+            return Response({"detail": f"Fiche employé invalide : {exc}"}, status=status.HTTP_400_BAD_REQUEST)
+
+        total_gross = sum(item["grossSalaryCents"] for item in bulletins)
+        total_net = sum(item["netPayableCents"] for item in bulletins)
+        total_employer_cost = sum(item["totalEmployerCostCents"] for item in bulletins)
+        if total_net < 0:
+            return Response({"detail": "Le net à payer ne peut pas être négatif."}, status=status.HTTP_400_BAD_REQUEST)
+
+        bank_account_id = str(request.data.get("bankAccountId") or "").strip()
+        bank_accounts = company.get("bankAccounts") if isinstance(company.get("bankAccounts"), list) else []
+        bank_account = next(
+            (account for account in bank_accounts if isinstance(account, dict) and str(account.get("id")) == bank_account_id),
+            None,
+        )
+        if immediate and (not bank_account_id or bank_account is None):
+            return Response({"detail": "Un compte bancaire de l'entreprise est requis pour le décaissement immédiat."}, status=status.HTTP_400_BAD_REQUEST)
+
+        accounts = company.get("accounts") if isinstance(company.get("accounts"), list) else []
+
+        def find_account(primary, fallback):
+            for candidate in (primary, fallback):
+                account = next(
+                    (
+                        item for item in accounts
+                        if isinstance(item, dict)
+                        and candidate
+                        and (str(item.get("id")) == str(candidate) or str(item.get("code")) == str(candidate))
+                    ),
+                    None,
+                )
+                if account:
+                    return account
+            return None
+
+        bank_gl_id = bank_account.get("glAccountId") if bank_account else None
+        payroll_accounts = [
+            find_account("6410", "6400"),
+            find_account("6420", "6400"),
+            find_account(bank_gl_id, "1110") if immediate else find_account("2310", "2300"),
+            find_account("2430", "2410"),
+            find_account("2440", "2410"),
+        ]
+        if any(account is None for account in payroll_accounts):
+            return Response({"detail": "Le plan comptable ne contient pas les comptes nécessaires à la paie."}, status=status.HTTP_400_BAD_REQUEST)
+
+        gross = sum(item["grossSalaryCents"] for item in bulletins)
+        employer_charges = sum(item["onaEmployerCents"] + item["ofatmaEmployerCents"] for item in bulletins)
+        net = sum(item["netPayableCents"] for item in bulletins)
+        income_tax = sum(item["iriTaxCents"] for item in bulletins)
+        social_charges = sum(
+            item["onaEmployeeCents"] + item["onaEmployerCents"] + item["ofatmaEmployerCents"]
+            + item["otherDeductionsCents"]
+            for item in bulletins
+        )
+        currency = str(entreprise.primary_currency or "HTG")
+        labels = [
+            f"Salaires bruts — {period_label}",
+            f"Cotisations patronales — {period_label}",
+            f"{'Paiement salaires nets' if immediate else 'Salaires nets à payer'} — {period_label}",
+            f"Impôt sur le revenu — {period_label}",
+            f"Cotisations sociales à verser — {period_label}",
+        ]
+        amounts = [(gross, 0), (employer_charges, 0), (0, net), (0, income_tax), (0, social_charges)]
+        lines = [
+            {
+                "id": str(uuid.uuid4()),
+                "accountId": str(account.get("id") or ""),
+                "accountCode": str(account.get("code") or ""),
+                "accountName": str(account.get("name") or ""),
+                "description": label,
+                "debitCents": debit,
+                "creditCents": credit,
+                "currency": currency,
+            }
+            for account, label, (debit, credit) in zip(payroll_accounts, labels, amounts)
+        ]
+        entry_id = str(uuid.uuid4())
+        cycle = {
+            "id": cycle_id,
+            "periodLabel": period_label,
+            "payDate": pay_date.isoformat(),
+            "startDate": pay_date.replace(day=1).isoformat(),
+            "endDate": pay_date.isoformat(),
+            "payslips": bulletins,
+            "totalGrossCents": total_gross,
+            "totalNetCents": total_net,
+            "totalEmployerCostCents": total_employer_cost,
+            "status": "payé" if immediate else "validé",
+            "bankAccountId": bank_account_id or None,
+            "journalEntryId": entry_id,
+        }
+        existing_entries = company.get("journalEntries") if isinstance(company.get("journalEntries"), list) else []
+        entry_number = f"PA-{pay_date.year}-{len(existing_entries) + 1:04d}"
+        ordered_entries = sorted(
+            (item for item in existing_entries if isinstance(item, dict)),
+            key=lambda item: item.get("chainIndex") if isinstance(item.get("chainIndex"), int) else 2**53,
+        )
+        previous_entry = ordered_entries[-1] if ordered_entries else None
+        chain_index = (
+            previous_entry["chainIndex"] + 1
+            if previous_entry and isinstance(previous_entry.get("chainIndex"), int)
+            else len(ordered_entries)
+        )
+        previous_hash = (previous_entry or {}).get("hash") or (
+            "0" * 64
+        )
+        created_at = timezone.now().isoformat()
+        entry = {
+            "id": entry_id,
+            "chainIndex": chain_index,
+            "previousHash": previous_hash,
+            "entryNumber": entry_number,
+            "date": pay_date.isoformat(),
+            "journal": "PA",
+            "reference": f"PAIE-{cycle_id[-6:].upper()}",
+            "memo": f"Comptabilisation paie — {period_label}",
+            "lines": lines,
+            "status": "validée",
+            "sourceType": "paie",
+            "sourceId": cycle_id,
+            "createdBy": request.user.full_name or request.user.email,
+            "createdAt": created_at,
+        }
+        charge = {
+            "id": entry["id"],
+            "chainIndex": chain_index,
+            "previousHash": previous_hash,
+            "entryNumber": entry["entryNumber"],
+            "date": entry["date"],
+            "journal": entry["journal"],
+            "reference": entry["reference"],
+            "memo": entry["memo"],
+            "lines": [
+                {
+                    key: line[key]
+                    for key in (
+                        "id", "accountId", "accountCode", "accountName", "description",
+                        "debitCents", "creditCents", "currency",
+                    )
+                }
+                for line in lines
+            ],
+            "sourceType": entry["sourceType"],
+            "sourceId": entry["sourceId"],
+            "createdBy": entry["createdBy"],
+            "createdAt": entry["createdAt"],
+        }
+        canonical = json.dumps(charge, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        entry["hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+        company["payRuns"] = [cycle, *pay_runs]
+        company["journalEntries"] = [entry, *existing_entries]
+        companies[cid] = company
+        payload["companies"] = companies
+        snapshot.payload = payload
+        snapshot.save(update_fields=["payload", "updated_at"])
+        JournalAudit.enregistrer_scelle(
+            entreprise=entreprise,
+            user_id=str(request.user.id),
+            user_name=request.user.full_name or request.user.email,
+            user_role=request.membre_entreprise.role,
+            action=JournalAudit.Action.VALIDATION,
+            entity_type="Cycle de paie",
+            entity_id=cycle_id,
+            entity_label=period_label,
+            after_summary=f"{len(bulletins)} bulletin(s), {total_net} centimes nets comptabilisés",
+        )
+        return Response({"ok": True, "payRun": cycle, "journalEntry": entry}, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
         if instance.status in {CyclePaie.Statut.VALIDE, CyclePaie.Statut.PAYE}:

@@ -11,7 +11,7 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.noyau.models import AbonnementEntreprise, Entreprise, PlanAbonnement
+from apps.noyau.models import AbonnementEntreprise, EspaceSnapshot, Entreprise, PlanAbonnement
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 from apps.ventes.models import CodeBarreProduit, CompteurCodeBarre, Produit
 from apps.ventes.services_codes_barres import (
@@ -438,6 +438,56 @@ class CodesBarresAPITests(APITestCase):
         p_vide.refresh_from_db()
         self.assertTrue(p_vide.barcode.startswith("20"))
         self.assertTrue(est_ean13_valide(p_vide.barcode))
+
+    def test_generer_codes_manquants_persiste_aussi_les_produits_du_snapshot(self):
+        id_produit_a = "prod_snapshot_a"
+        id_produit_b = "prod_snapshot_b"
+        snapshot = EspaceSnapshot.objects.create(
+            payload={
+                "activeCompanyId": str(self.entreprise_a.id),
+                "companies": {
+                    str(self.entreprise_a.id): {
+                        "products": [
+                            {"id": id_produit_a, "sku": "SNAP-A", "name": "Article A", "barcodes": []},
+                            {"id": id_produit_b, "sku": "SNAP-B", "name": "Article B", "barcodes": []},
+                        ]
+                    },
+                    str(self.entreprise_b.id): {
+                        "products": [{"id": "prod_beta", "sku": "BETA-1", "name": "Produit Beta", "barcodes": []}]
+                    },
+                },
+            }
+        )
+
+        simulation = self.client.post(
+            "/api/v1/ventes/produits/generer-codes-manquants/",
+            {"simulation": True},
+            format="json",
+        )
+        self.assertEqual(simulation.status_code, 200, simulation.data)
+        self.assertEqual(simulation.data["count"], 2)
+        self.assertEqual(CompteurCodeBarre.objects.filter(entreprise=self.entreprise_a).count(), 0)
+        snapshot.refresh_from_db()
+        self.assertFalse(snapshot.payload["companies"][str(self.entreprise_a.id)]["products"][0].get("barcode"))
+
+        response = self.client.post(
+            "/api/v1/ventes/produits/generer-codes-manquants/",
+            {},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["count"], 2)
+        codes = {produit["code"] for produit in response.data["produits"]}
+        self.assertEqual(len(codes), 2)
+        self.assertTrue(all(est_ean13_valide(code) and code.startswith("20") for code in codes))
+
+        snapshot.refresh_from_db()
+        produits = snapshot.payload["companies"][str(self.entreprise_a.id)]["products"]
+        self.assertEqual({produit["barcode"] for produit in produits}, codes)
+        self.assertTrue(all(produit["barcodes"][0]["principal"] for produit in produits))
+        produits_beta = snapshot.payload["companies"][str(self.entreprise_b.id)]["products"]
+        self.assertFalse(produits_beta[0].get("barcode"))
+        self.assertEqual(CompteurCodeBarre.objects.get(entreprise=self.entreprise_a).dernier_numero, 2)
 
 
 class CodesBarresConcurrenceTests(TransactionTestCase):

@@ -32,7 +32,6 @@ __pycache__/
 .eslintcache
 *.tsbuildinfo
 build/
-dist/
 dist-server/
 backend_django/staticfiles/
 backend_django/media/

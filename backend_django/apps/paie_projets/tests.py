@@ -6,7 +6,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.banque.models import CompteBancaire
 from apps.comptabilite.models import CompteComptable
-from apps.noyau.models import Entreprise
+from apps.noyau.models import EspaceSnapshot, Entreprise, JournalAudit
 from apps.paie_projets.models import BulletinPaie, CyclePaie, DemandeConge, Employe, Projet, SaisieTemps, TacheProjet
 from apps.paie_projets.services_paie import calculer_montants_bulletin_paie
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
@@ -107,6 +107,94 @@ class PaieProjetsIntegriteAPITests(APITestCase):
     def _auth(self, user=None):
         self.client.force_authenticate(user=user or self.comptable)
         self.client.credentials(HTTP_X_COMPANY_ID=str(self.ent_a.id))
+
+    def _creer_snapshot_paie(self):
+        EspaceSnapshot.objects.create(
+            id=1,
+            payload={
+                "companies": {
+                    str(self.ent_a.id): {
+                        "employees": [
+                            {
+                                "id": "emp-snapshot-1",
+                                "firstName": "Marie",
+                                "lastName": "Jean",
+                                "baseSalaryCents": 3_000_000,
+                                "transportAllowanceCents": 500_000,
+                                "isActive": True,
+                            }
+                        ],
+                        "accounts": [
+                            {"id": "a6410", "code": "6410", "name": "Salaires", "currency": "HTG"},
+                            {"id": "a6420", "code": "6420", "name": "Charges patronales", "currency": "HTG"},
+                            {"id": "a2310", "code": "2310", "name": "Salaires à payer", "currency": "HTG"},
+                            {"id": "a2430", "code": "2430", "name": "Impôt à payer", "currency": "HTG"},
+                            {"id": "a2440", "code": "2440", "name": "Cotisations à payer", "currency": "HTG"},
+                        ],
+                        "bankAccounts": [],
+                        "fiscalPeriods": [
+                            {"startDate": "2026-01-01", "endDate": "2026-12-31", "isLocked": False}
+                        ],
+                        "payRuns": [],
+                        "journalEntries": [],
+                    }
+                }
+            },
+        )
+
+    def test_executer_cycle_snapshot_calcule_et_persiste_l_ecriture_equilibree(self):
+        self._creer_snapshot_paie()
+        self._auth()
+
+        response = self.client.post(
+            "/api/v1/paie-projets/cycles-paie/executer-snapshot/",
+            {
+                "periodLabel": "Novembre 2026",
+                "payDate": "2026-11-30",
+                "payImmediately": False,
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        pay_run = response.data["payRun"]
+        entry = response.data["journalEntry"]
+        self.assertEqual(pay_run["status"], "validé")
+        self.assertEqual(len(pay_run["payslips"]), 1)
+        self.assertEqual(entry["sourceId"], pay_run["id"])
+        self.assertEqual(
+            sum(line["debitCents"] for line in entry["lines"]),
+            sum(line["creditCents"] for line in entry["lines"]),
+        )
+        self.assertEqual(entry["chainIndex"], 0)
+        snapshot = EspaceSnapshot.objects.get(pk=1)
+        company = snapshot.payload["companies"][str(self.ent_a.id)]
+        self.assertEqual(company["payRuns"][0]["id"], pay_run["id"])
+        self.assertEqual(company["journalEntries"][0]["id"], entry["id"])
+        self.assertTrue(
+            JournalAudit.objects.filter(
+                entreprise=self.ent_a,
+                entity_type="Cycle de paie",
+                entity_id=pay_run["id"],
+            ).exists()
+        )
+
+    def test_executer_cycle_snapshot_refuse_anonyme_et_employe(self):
+        self._creer_snapshot_paie()
+        url = "/api/v1/paie-projets/cycles-paie/executer-snapshot/"
+        payload = {
+            "periodLabel": "Novembre 2026",
+            "payDate": "2026-11-30",
+            "payImmediately": False,
+        }
+
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, status.HTTP_401_UNAUTHORIZED)
+        self._auth(self.employe_user)
+        response = self.client.post(url, payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        company = EspaceSnapshot.objects.get(pk=1).payload["companies"][str(self.ent_a.id)]
+        self.assertEqual(company["payRuns"], [])
+        self.assertEqual(company["journalEntries"], [])
 
     def test_import_masse_employes_utilise_entreprise_active(self):
         self._auth()

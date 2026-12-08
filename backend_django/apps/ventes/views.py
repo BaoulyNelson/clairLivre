@@ -18,6 +18,7 @@ from .models import (
     AvisClient,
     Client,
     CodeBarreProduit,
+    CompteurCodeBarre,
     ContratClient,
     DocumentVente,
     EncaissementClient,
@@ -37,6 +38,7 @@ from .services_codes_barres import (
     ErreurCodeBarre,
     PREFIXE_EAN13_INTERNE,
     construire_index_codes_existants,
+    extraire_numero_compteur_interne,
     generer_code_barre_interne,
     generer_codes_barres_manquants,
     lire_tableur_produits_texte,
@@ -240,7 +242,123 @@ class ProduitViewSet(BaseEntrepriseViewSet):
         """Attribue un code-barres EAN-13 interne (préfixe 20) à tous les produits sans code."""
         entreprise = request.membre_entreprise.entreprise
         dry_run = _parse_bool_param(request.data.get("dry_run") or request.data.get("simulation"), False)
-        generes = generer_codes_barres_manquants(entreprise, dry_run=dry_run)
+        generes: list[dict[str, str]] = []
+        with transaction.atomic():
+            snapshot = (
+                EspaceSnapshot.objects.select_for_update()
+                .filter(pk=1)
+                .first()
+            )
+            payload = deepcopy(snapshot.payload) if snapshot and isinstance(snapshot.payload, dict) else {}
+            companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+            cid = str(entreprise.id)
+            company_snapshot = companies.get(cid)
+            produits_snapshot = (
+                company_snapshot.get("products")
+                if isinstance(company_snapshot, dict) and isinstance(company_snapshot.get("products"), list)
+                else []
+            )
+            produits_snapshot_sans_code = [
+                produit
+                for produit in produits_snapshot
+                if isinstance(produit, dict)
+                and not str(produit.get("barcode") or "").strip()
+                and not any(
+                    isinstance(item, dict) and str(item.get("code") or "").strip()
+                    for item in (produit.get("barcodes") or [])
+                )
+            ]
+
+            if not dry_run and snapshot and company_snapshot is not None:
+                codes_existants_snapshot = [
+                    str(item.get("code") or "")
+                    for produit in produits_snapshot
+                    if isinstance(produit, dict)
+                    for item in (produit.get("barcodes") or [])
+                    if isinstance(item, dict)
+                ]
+                codes_existants_snapshot.extend(
+                    str(produit.get("barcode") or "")
+                    for produit in produits_snapshot
+                    if isinstance(produit, dict)
+                )
+                maximum_snapshot = max(
+                    (
+                        numero
+                        for code in codes_existants_snapshot
+                        if (numero := extraire_numero_compteur_interne(code))
+                    ),
+                    default=0,
+                )
+                compteur, _ = CompteurCodeBarre.objects.get_or_create(entreprise=entreprise)
+                compteur = CompteurCodeBarre.objects.select_for_update().get(pk=compteur.pk)
+                if compteur.dernier_numero < maximum_snapshot:
+                    compteur.dernier_numero = maximum_snapshot
+                    compteur.save(update_fields=["dernier_numero", "updated_at"])
+
+            generes_sql = generer_codes_barres_manquants(entreprise, dry_run=dry_run)
+            generes.extend(generes_sql)
+            if produits_snapshot_sans_code:
+                par_sku = {
+                    str(item.get("sku") or "").strip().casefold(): item
+                    for item in generes_sql
+                    if item.get("sku")
+                }
+                produits_modifies = False
+                for produit in produits_snapshot_sans_code:
+                    sku = str(produit.get("sku") or "").strip()
+                    genere_sql = par_sku.get(sku.casefold())
+                    if genere_sql:
+                        code = genere_sql["code"]
+                    else:
+                        existant_sql = Produit.objects.filter(entreprise=entreprise, sku=sku).first() if sku else None
+                        if existant_sql and existant_sql.barcode:
+                            code = existant_sql.barcode
+                        elif dry_run:
+                            code = "(simulation)"
+                            generes.append(
+                                {
+                                    "id": str(produit.get("id") or ""),
+                                    "sku": sku,
+                                    "name": str(produit.get("name") or ""),
+                                    "code": code,
+                                }
+                            )
+                        else:
+                            code = str(generer_code_barre_interne(entreprise)["code"])
+                            generes.append(
+                                {
+                                    "id": str(produit.get("id") or ""),
+                                    "sku": sku,
+                                    "name": str(produit.get("name") or ""),
+                                    "code": code,
+                                }
+                            )
+                    if not dry_run:
+                        produit["barcode"] = code
+                        produit["barcodeType"] = "EAN13"
+                        produit["barcodeSource"] = "GENERE"
+                        produit["barcodes"] = [
+                            *[
+                                item
+                                for item in (produit.get("barcodes") or [])
+                                if isinstance(item, dict) and str(item.get("code") or "").strip()
+                            ],
+                            {
+                                "id": str(uuid.uuid4()),
+                                "code": code,
+                                "type": "EAN13",
+                                "source": "GENERE",
+                                "principal": True,
+                                "createdAt": timezone.now().isoformat(),
+                            },
+                        ]
+                        produits_modifies = True
+                if produits_modifies:
+                    companies[cid] = company_snapshot
+                    payload["companies"] = companies
+                    snapshot.payload = payload
+                    snapshot.save(update_fields=["payload", "updated_at"])
         if not dry_run and generes:
             JournalAudit.enregistrer_scelle(
                 entreprise=entreprise,

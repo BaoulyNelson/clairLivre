@@ -195,7 +195,8 @@ Les variables à définir dépendent des fonctionnalités activées :
 - **Validation stricte des sauvegardes de snapshot (`apps/noyau/validations_dates.py`)** : contrôle serveur des périodes fiscales (dates valides et non verrouillées), ordre chronologique devis → facture → paiement, équilibre strict `débit == crédit` en centimes entiers positifs, unicité des numéros de documents, immutabilité des pièces/écritures validées (seule la contre-passation est autorisée), seuils d'approbation d'achats vérifiés selon le rôle serveur SQL, et blocage des transactions bancaires simulées hors mode debug.
 - **Isolation multi-entreprises & RBAC** : en-tête `X-Company-Id`, 9 rôles métier, et protection des champs d'abonnement/facturation sur `PUT /api/v1/noyau/espace/`.
 - **Build & production** :
-  - Frontend : `npm run build` puis `npm start` (`node server.ts`).
+  - Frontend autonome : `npm run build` puis `npm start` (`node server.ts`).
+  - PythonAnywhere avec Django : `npm run build` localement, puis inclure le dossier racine `dist/` dans le commit; Django le sert avec `SERVE_FRONTEND_DIST=true`.
   - Backend Django : `DJANGO_DEBUG=false`, `python manage.py collectstatic --noinput`, puis `gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4`.
 
 Pour plus de détails spécifiques au backend (fournisseurs SMS, migration des téléphones existants, déploiement), consultez [`backend_django/README.md`](backend_django/README.md).
