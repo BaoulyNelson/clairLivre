@@ -512,7 +512,7 @@ class PosEncaisserView(APIView):
                 if lc["product_sql"] is not None:
                     p_sql = lc["product_sql"]
                     p_sql.stock_qty = Decimal(p_sql.stock_qty) - lc["qty"]
-                    p_sql.save(update_fields=["stock_qty", "updated_at"])
+                    p_sql.save(update_fields=["stock_qty"])
                     mvt_sql = MouvementStock.objects.create(
                         entreprise=entreprise,
                         date=date_vente,

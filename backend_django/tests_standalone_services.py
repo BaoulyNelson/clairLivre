@@ -176,8 +176,9 @@ class CodesBarresStandaloneTests(unittest.TestCase):
         self.assertEqual(scb.extraire_numero_compteur_interne(c1), 1)
 
         # Simulation transactionnelle 50 threads sur compteur persistant SQLite avec BEGIN IMMEDIATE
-        with tempfile.NamedTemporaryFile(suffix=".sqlite3") as tmp:
-            init_conn = sqlite3.connect(tmp.name)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = str(Path(tmp_dir) / "compteur.sqlite3")
+            init_conn = sqlite3.connect(db_path)
             init_conn.execute("CREATE TABLE compteur (entreprise_id TEXT PRIMARY KEY, dernier INTEGER NOT NULL)")
             init_conn.execute("INSERT INTO compteur VALUES ('ent_a', 0)")
             init_conn.commit()
@@ -186,7 +187,7 @@ class CodesBarresStandaloneTests(unittest.TestCase):
 
             def _allouer(_idx: int) -> str:
                 with verrou:
-                    conn = sqlite3.connect(tmp.name, timeout=10)
+                    conn = sqlite3.connect(db_path, timeout=10)
                     try:
                         conn.execute("BEGIN IMMEDIATE")
                         cur = conn.execute("SELECT dernier FROM compteur WHERE entreprise_id = 'ent_a'")

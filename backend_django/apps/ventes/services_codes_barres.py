@@ -910,7 +910,7 @@ def generer_code_barre_interne(entreprise, *, produit=None, principal: bool | No
                     )
                     if est_principal or not (produit.barcode or "").strip():
                         produit.barcode = code
-                        produit.save(update_fields=["barcode", "updated_at"])
+                        produit.save(update_fields=["barcode"])
                 return {
                     "code": code,
                     "type": "EAN13",
@@ -959,11 +959,11 @@ def synchroniser_code_principal_produit(
                 suivant.save(update_fields=["principal", "updated_at"])
                 if produit.barcode != suivant.code:
                     produit.barcode = suivant.code
-                    produit.save(update_fields=["barcode", "updated_at"])
+                    produit.save(update_fields=["barcode"])
                 return suivant
             if produit.barcode != "":
                 produit.barcode = ""
-                produit.save(update_fields=["barcode", "updated_at"])
+                produit.save(update_fields=["barcode"])
             return None
 
         source_eff = source or (
@@ -1016,7 +1016,7 @@ def synchroniser_code_principal_produit(
 
         if produit.barcode != res.code:
             produit.barcode = res.code
-            produit.save(update_fields=["barcode", "updated_at"])
+            produit.save(update_fields=["barcode"])
         return cb_final
 
 

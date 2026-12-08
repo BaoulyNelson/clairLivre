@@ -77,7 +77,13 @@ class Produit(ModeleEntreprise):
 class CompteurCodeBarre(ModeleEntreprise):
     """Compteur séquentiel par entreprise pour les codes-barres internes EAN-13 (préfixe 20)."""
 
+    entreprise = models.ForeignKey(
+        "noyau.Entreprise",
+        on_delete=models.CASCADE,
+        related_name="%(class)s_elements",
+    )
     dernier_numero = models.BigIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         constraints = [
@@ -97,6 +103,12 @@ class CompteurCodeBarre(ModeleEntreprise):
 
 class CodeBarreProduit(ModeleEntreprise):
     """Codes-barres associés à un produit (un ou plusieurs par produit, uniques par entreprise)."""
+
+    entreprise = models.ForeignKey(
+        "noyau.Entreprise",
+        on_delete=models.CASCADE,
+        related_name="%(class)s_elements",
+    )
 
     class TypeCodeBarre(models.TextChoices):
         EAN13 = "EAN13", "EAN-13"
@@ -122,6 +134,7 @@ class CodeBarreProduit(ModeleEntreprise):
         default=SourceCodeBarre.FABRICANT,
     )
     principal = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["-principal", "created_at"]

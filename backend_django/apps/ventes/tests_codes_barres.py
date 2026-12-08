@@ -6,12 +6,12 @@ import zipfile
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import IntegrityError, close_old_connections
+from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.noyau.models import AbonnementEntreprise, Entreprise
+from apps.noyau.models import AbonnementEntreprise, Entreprise, PlanAbonnement
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 from apps.ventes.models import CodeBarreProduit, CompteurCodeBarre, Produit
 from apps.ventes.services_codes_barres import (
@@ -266,15 +266,16 @@ class CodesBarresAPITests(APITestCase):
 
         # Contrainte DB directe vérifiée
         prod_a2 = Produit.objects.create(entreprise=self.entreprise_a, sku="SKU-DB", name="DB test")
-        with self.assertRaises(IntegrityError):
-            CodeBarreProduit.objects.create(
-                entreprise=self.entreprise_a,
-                produit=prod_a2,
-                code="3017620422003",
-                type="EAN13",
-                source="FABRICANT",
-                principal=True,
-            )
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                CodeBarreProduit.objects.create(
+                    entreprise=self.entreprise_a,
+                    produit=prod_a2,
+                    code="3017620422003",
+                    type="EAN13",
+                    source="FABRICANT",
+                    principal=True,
+                )
 
         # Même code dans entreprise B autorisé
         self.client.force_authenticate(user=self.owner_b)
@@ -371,10 +372,13 @@ class CodesBarresAPITests(APITestCase):
             self.assertEqual(self.client.post("/api/v1/ventes/produits/importer/", {"lignes": []}, format="json").status_code, 403)
 
         # Abonnement en_attente_paiement -> 402
+        plan = PlanAbonnement.objects.create(code="barcode-test-pro", name="Forfait test codes-barres")
         AbonnementEntreprise.objects.update_or_create(
             entreprise=self.entreprise_a,
             defaults={
-                "plan_code": "pro",
+                "plan": plan,
+                "plan_code": plan.code,
+                "plan_name_snapshot": plan.name,
                 "status": "en_attente_paiement",
                 "trial_end_at": timezone.now() - timedelta(days=1),
             },
@@ -440,6 +444,9 @@ class CodesBarresConcurrenceTests(TransactionTestCase):
     """Vérifie l'absence totale de collision sur 50 générations simultanées (select_for_update)."""
 
     def test_50_generations_concurrentes_sans_doublon(self):
+        if connection.vendor == "sqlite":
+            self.skipTest("SQLite ne fournit pas les verrous de ligne select_for_update requis.")
+
         entreprise = Entreprise.objects.create(name="Supermarché Concurrence", primary_currency="HTG")
         nb_threads = 50
         codes: list[str] = []
