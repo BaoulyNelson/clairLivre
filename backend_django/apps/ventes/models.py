@@ -47,6 +47,7 @@ class Produit(ModeleEntreprise):
         LOT = "lot", "Lot / Kit assemblé"
 
     sku = models.CharField(max_length=48)
+    barcode = models.CharField(max_length=64, blank=True, default="", db_index=True)
     name = models.CharField(max_length=180)
     description = models.TextField(blank=True, default="")
     type = models.CharField(max_length=16, choices=TypeProduit.choices, default=TypeProduit.PRODUIT)
@@ -71,6 +72,86 @@ class Produit(ModeleEntreprise):
 
     def __str__(self) -> str:
         return f"{self.sku} - {self.name}"
+
+
+class CompteurCodeBarre(ModeleEntreprise):
+    """Compteur séquentiel par entreprise pour les codes-barres internes EAN-13 (préfixe 20)."""
+
+    dernier_numero = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["entreprise"],
+                name="ventes_compteur_cb_entreprise_uniq",
+            ),
+            models.CheckConstraint(
+                check=models.Q(dernier_numero__gte=0),
+                name="ventes_compteur_cb_positif",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Compteur CB {self.entreprise_id} : {self.dernier_numero}"
+
+
+class CodeBarreProduit(ModeleEntreprise):
+    """Codes-barres associés à un produit (un ou plusieurs par produit, uniques par entreprise)."""
+
+    class TypeCodeBarre(models.TextChoices):
+        EAN13 = "EAN13", "EAN-13"
+        UPC_A = "UPC_A", "UPC-A (12 chiffres)"
+        ISBN13 = "ISBN13", "ISBN-13"
+        CODE128 = "CODE128", "Code 128"
+        INTERNE = "INTERNE", "Code interne libre"
+
+    class SourceCodeBarre(models.TextChoices):
+        FABRICANT = "FABRICANT", "Fabricant / Éditeur"
+        GENERE = "GENERE", "Généré par ClairLivre"
+
+    produit = models.ForeignKey(Produit, on_delete=models.CASCADE, related_name="codes_barres")
+    code = models.CharField(max_length=64, db_index=True)
+    type = models.CharField(
+        max_length=16,
+        choices=TypeCodeBarre.choices,
+        default=TypeCodeBarre.EAN13,
+    )
+    source = models.CharField(
+        max_length=16,
+        choices=SourceCodeBarre.choices,
+        default=SourceCodeBarre.FABRICANT,
+    )
+    principal = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-principal", "created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["entreprise", "code"],
+                name="ventes_codebarre_entreprise_code_uniq",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["entreprise", "produit"], name="ventes_cb_ent_prod_idx"),
+            models.Index(fields=["entreprise", "code"], name="ventes_cb_ent_code_idx"),
+        ]
+
+    def clean(self):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from .services_codes_barres import ErreurCodeBarre, valider_et_normaliser_code_barre
+
+        if self.produit_id and self.entreprise_id and self.produit.entreprise_id != self.entreprise_id:
+            raise DjangoValidationError("Le produit et le code-barres doivent appartenir à la même entreprise.")
+        try:
+            res = valider_et_normaliser_code_barre(self.code, type_demande=self.type, source=self.source)
+        except ErreurCodeBarre as exc:
+            raise DjangoValidationError({"code": str(exc)}) from exc
+        self.code = res.code
+        self.type = res.type_code
+        self.source = res.source
+
+    def __str__(self) -> str:
+        return f"{self.code} ({self.type}) — {self.produit_id}"
 
 
 class MouvementStock(ModeleEntreprise):

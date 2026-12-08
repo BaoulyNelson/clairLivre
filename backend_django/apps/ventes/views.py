@@ -1,10 +1,13 @@
 """Vues DRF ventes : clients, produits, stocks, facturation et conversion devis -> facture."""
 from copy import deepcopy
-from django.db import transaction
+import re
+import uuid
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit
@@ -14,6 +17,7 @@ from apps.noyau.views import BaseEntrepriseViewSet
 from .models import (
     AvisClient,
     Client,
+    CodeBarreProduit,
     ContratClient,
     DocumentVente,
     EncaissementClient,
@@ -22,11 +26,31 @@ from .models import (
     OpportuniteCrm,
     Produit,
 )
-from .permissions import PeutGererVentes
+from .permissions import (
+    ROLES_GESTION_PRODUITS,
+    ROLES_LECTURE_PRODUITS,
+    PeutGererProduits,
+    PeutGererVentes,
+)
 from .services import generer_prochain_numero_document_vente
+from .services_codes_barres import (
+    ErreurCodeBarre,
+    PREFIXE_EAN13_INTERNE,
+    construire_index_codes_existants,
+    generer_code_barre_interne,
+    generer_codes_barres_manquants,
+    lire_tableur_produits_texte,
+    normaliser_code_barre,
+    rechercher_produit_par_code_barre,
+    synchroniser_code_principal_produit,
+    valider_et_normaliser_code_barre,
+    valider_lignes_import_produits,
+    verifier_doublon_code_barre,
+)
 from .serializers import (
     AvisClientSerializer,
     ClientSerializer,
+    CodeBarreProduitSerializer,
     ContratClientSerializer,
     DocumentVenteSerializer,
     EncaissementClientSerializer,
@@ -34,6 +58,33 @@ from .serializers import (
     OpportuniteCrmSerializer,
     ProduitSerializer,
 )
+
+
+def _generer_prochain_sku_produit(skus_utilises: set[str], prefixe: str = "ART") -> str:
+    """Calcule un SKU unique séquentiel (ART-1, ART-2, ...) en évitant toute collision."""
+    maximum = 0
+    motif = re.compile(rf"^{re.escape(prefixe)}-(\d+)$", re.IGNORECASE)
+    for sku in skus_utilises:
+        m = motif.match(sku.strip())
+        if m:
+            try:
+                maximum = max(maximum, int(m.group(1)))
+            except ValueError:
+                continue
+    numero = maximum + 1
+    while f"{prefixe}-{numero}".upper() in skus_utilises:
+        numero += 1
+    candidat = f"{prefixe}-{numero}"
+    skus_utilises.add(candidat.upper())
+    return candidat
+
+
+def _parse_bool_param(valeur, defaut: bool = False) -> bool:
+    if isinstance(valeur, bool):
+        return valeur
+    if valeur is None:
+        return defaut
+    return str(valeur).strip().lower() in ("1", "true", "oui", "yes", "on")
 
 
 class ClientViewSet(BaseEntrepriseViewSet):
@@ -44,10 +95,420 @@ class ClientViewSet(BaseEntrepriseViewSet):
 
 
 class ProduitViewSet(BaseEntrepriseViewSet):
-    queryset = Produit.objects.all()
+    queryset = Produit.objects.prefetch_related("codes_barres")
     serializer_class = ProduitSerializer
-    permission_classes = [PeutGererVentes]
-    search_fields = ["sku", "name", "category"]
+    permission_classes = [PeutGererProduits]
+    roles_autorises = ROLES_GESTION_PRODUITS
+    roles_lecture = ROLES_LECTURE_PRODUITS
+    search_fields = ["sku", "barcode", "codes_barres__code", "name", "category"]
+
+    def get_queryset(self):
+        return super().get_queryset().distinct()
+
+    @action(detail=False, methods=["post"], url_path="generer-code-barre")
+    def generer_code_barre(self, request):
+        """Génère un code-barres EAN-13 interne unique (préfixe 20) via select_for_update()."""
+        entreprise = request.membre_entreprise.entreprise
+        produit = None
+        produit_id = request.data.get("produit_id") or request.data.get("product_id")
+        if produit_id not in (None, ""):
+            try:
+                uid = uuid.UUID(str(produit_id))
+            except (ValueError, TypeError):
+                return Response(
+                    {"detail": "Identifiant de produit invalide."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            produit = Produit.objects.filter(entreprise=entreprise, id=uid).first()
+            if produit is None:
+                return Response(
+                    {"detail": "Produit introuvable dans votre entreprise."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        principal_brut = request.data.get("principal")
+        principal = None if principal_brut is None else _parse_bool_param(principal_brut, True)
+        try:
+            res = generer_code_barre_interne(entreprise, produit=produit, principal=principal)
+        except ErreurCodeBarre as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        payload = {
+            "ok": True,
+            "code": res["code"],
+            "type": res["type"],
+            "source": res["source"],
+            "sequence": res["sequence"],
+        }
+        if res["code_barre_obj"] is not None:
+            payload["code_barre"] = CodeBarreProduitSerializer(res["code_barre_obj"]).data
+            payload["produit_id"] = str(produit.id)
+
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+    @action(detail=False, methods=["get"], url_path=r"par-code-barre/(?P<code>[^/]+)")
+    def par_code_barre(self, request, code=None):
+        """Retrouve un produit par son code-barres (UPC-A 12 ↔ EAN-13 0+12, ISBN-10 → ISBN-13)."""
+        entreprise = request.membre_entreprise.entreprise
+        code_brut = str(code or "").strip()
+        if not code_brut:
+            return Response(
+                {"detail": "Veuillez fournir un code-barres à rechercher."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        produit = rechercher_produit_par_code_barre(entreprise, code_brut)
+        if produit is None:
+            return Response(
+                {"detail": f"Aucun produit trouvé pour le code-barres « {code_brut} »."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        produit = Produit.objects.prefetch_related("codes_barres").get(pk=produit.pk)
+        return Response(ProduitSerializer(produit).data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["get"], url_path="verifier-code-barre")
+    def verifier_code_barre(self, request):
+        """Valide un code-barres et vérifie en temps réel l'absence de doublon dans l'entreprise."""
+        entreprise = request.membre_entreprise.entreprise
+        code_brut = request.query_params.get("code", "")
+        type_demande = (request.query_params.get("type") or "").strip() or None
+        exclure_brut = (request.query_params.get("exclure_produit_id") or "").strip()
+        exclure_id = None
+        if exclure_brut:
+            try:
+                exclure_id = uuid.UUID(exclure_brut)
+            except (ValueError, TypeError):
+                exclure_id = None
+
+        if not str(code_brut or "").strip():
+            return Response(
+                {
+                    "valide": True,
+                    "code_normalise": "",
+                    "type_detecte": None,
+                    "converti_depuis_isbn10": False,
+                    "erreur": None,
+                    "existe": False,
+                    "doublon": None,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        try:
+            res = valider_et_normaliser_code_barre(code_brut, type_demande=type_demande, source="FABRICANT")
+        except ErreurCodeBarre as exc:
+            return Response(
+                {
+                    "valide": False,
+                    "code_normalise": normaliser_code_barre(code_brut, type_demande)
+                    if isinstance(code_brut, str)
+                    else "",
+                    "type_detecte": type_demande,
+                    "converti_depuis_isbn10": False,
+                    "erreur": str(exc),
+                    "existe": False,
+                    "doublon": None,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        conflit = verifier_doublon_code_barre(entreprise, res.code, exclure_produit_id=exclure_id)
+        doublon_data = None
+        if conflit is not None:
+            autre_prod, cb_obj = conflit
+            doublon_data = {
+                "id": str(autre_prod.id),
+                "name": autre_prod.name,
+                "sku": autre_prod.sku,
+                "code": cb_obj.code if cb_obj is not None else autre_prod.barcode,
+            }
+
+        return Response(
+            {
+                "valide": True,
+                "code_normalise": res.code,
+                "type_detecte": res.type_code,
+                "converti_depuis_isbn10": res.converti_depuis_isbn10,
+                "erreur": None,
+                "existe": doublon_data is not None,
+                "doublon": doublon_data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @action(detail=False, methods=["post"], url_path="generer-codes-manquants")
+    def generer_codes_manquants(self, request):
+        """Attribue un code-barres EAN-13 interne (préfixe 20) à tous les produits sans code."""
+        entreprise = request.membre_entreprise.entreprise
+        dry_run = _parse_bool_param(request.data.get("dry_run") or request.data.get("simulation"), False)
+        generes = generer_codes_barres_manquants(entreprise, dry_run=dry_run)
+        if not dry_run and generes:
+            JournalAudit.enregistrer_scelle(
+                entreprise=entreprise,
+                user_id=str(request.user.id),
+                user_name=request.user.full_name or request.user.email,
+                user_role=request.membre_entreprise.role,
+                action=JournalAudit.Action.MODIFICATION,
+                entity_type="Catalogue produits",
+                entity_id=str(entreprise.id),
+                entity_label="Génération codes-barres manquants",
+                before_summary=f"{len(generes)} produit(s) sans code-barres",
+                after_summary=f"{len(generes)} code(s) EAN-13 interne(s) généré(s)",
+                ip_address=extraire_ip_cliente(request),
+                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+            )
+        return Response(
+            {
+                "ok": True,
+                "simulation": dry_run,
+                "count": len(generes),
+                "produits": generes,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="importer",
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def importer(self, request):
+        """Importe des produits avec codes-barres depuis un fichier Excel (.xlsx), CSV ou JSON (texte strict)."""
+        entreprise = request.membre_entreprise.entreprise
+        generer_manquants = _parse_bool_param(
+            request.data.get("generer_manquants") or request.data.get("generate_missing"),
+            False,
+        )
+        simulation = _parse_bool_param(
+            request.data.get("simulation") or request.data.get("dry_run"),
+            False,
+        )
+
+        fichier = request.FILES.get("fichier") or request.FILES.get("file")
+        if fichier is not None:
+            try:
+                lignes = lire_tableur_produits_texte(fichier.read(), fichier.name)
+            except ErreurCodeBarre as exc:
+                return Response({"ok": False, "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        elif isinstance(request.data.get("lignes"), list):
+            lignes = request.data.get("lignes")
+        else:
+            return Response(
+                {"ok": False, "detail": "Fournissez un fichier .xlsx / .csv (champ « fichier ») ou une liste « lignes »."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not lignes:
+            return Response(
+                {"ok": False, "detail": "Le fichier ne contient aucune ligne de produit à importer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        codes_existants = construire_index_codes_existants(entreprise)
+        skus_existants = {
+            s.strip().upper()
+            for s in Produit.objects.filter(entreprise=entreprise).values_list("sku", flat=True)
+            if s
+        }
+        rapport = valider_lignes_import_produits(
+            lignes,
+            codes_existants_base=codes_existants,
+            skus_existants_base=skus_existants,
+            generer_manquants=generer_manquants,
+        )
+
+        if simulation:
+            return Response(
+                {
+                    "ok": True,
+                    "simulation": True,
+                    "total_lignes": rapport["total_lignes"],
+                    "nb_valides": rapport["nb_valides"],
+                    "nb_erreurs": rapport["nb_erreurs"],
+                    "nb_sans_code": rapport["nb_sans_code"],
+                    "valides": [
+                        {**v, "stock_qty": float(v["stock_qty"])}
+                        for v in rapport["valides"]
+                    ],
+                    "erreurs": rapport["erreurs"],
+                    "crees": [],
+                    "nb_crees": 0,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        crees_serialises = []
+        erreurs_finales = list(rapport["erreurs"])
+        with transaction.atomic():
+            for item in rapport["valides"]:
+                try:
+                    with transaction.atomic():
+                        sku_final = item["sku"] or _generer_prochain_sku_produit(skus_existants)
+                        skus_existants.add(sku_final.upper())
+                        produit = Produit.objects.create(
+                            entreprise=entreprise,
+                            sku=sku_final,
+                            barcode=item["barcode"] or "",
+                            name=item["name"],
+                            description=item["description"],
+                            type=item["type"],
+                            category=item["category"],
+                            unit=item["unit"],
+                            sale_price_cents=item["sale_price_cents"],
+                            purchase_cost_cents=item["purchase_cost_cents"],
+                            track_inventory=item["track_inventory"],
+                            stock_qty=item["stock_qty"],
+                            is_active=True,
+                        )
+                        if item["barcode"]:
+                            synchroniser_code_principal_produit(
+                                produit,
+                                item["barcode"],
+                                type_demande=item["barcode_type"] or None,
+                                source="FABRICANT",
+                            )
+                        elif item["generer_code_barre"]:
+                            generer_code_barre_interne(entreprise, produit=produit, principal=True)
+                        produit = Produit.objects.prefetch_related("codes_barres").get(pk=produit.pk)
+                        crees_serialises.append(ProduitSerializer(produit).data)
+                except (ErreurCodeBarre, IntegrityError) as exc:
+                    erreurs_finales.append(
+                        {
+                            "ligne": item["ligne"],
+                            "name": item["name"],
+                            "sku": item["sku"],
+                            "barcode": item["barcode"],
+                            "erreurs": [
+                                str(exc)
+                                if isinstance(exc, ErreurCodeBarre)
+                                else "Conflit d'unicité (code-barres ou référence SKU déjà présent en base)."
+                            ],
+                        }
+                    )
+
+        if crees_serialises:
+            JournalAudit.enregistrer_scelle(
+                entreprise=entreprise,
+                user_id=str(request.user.id),
+                user_name=request.user.full_name or request.user.email,
+                user_role=request.membre_entreprise.role,
+                action=JournalAudit.Action.CREATION,
+                entity_type="Catalogue produits",
+                entity_id=str(entreprise.id),
+                entity_label="Import produits / codes-barres",
+                before_summary="Import tableur",
+                after_summary=f"{len(crees_serialises)} produit(s) créé(s), {len(erreurs_finales)} erreur(s)",
+                ip_address=extraire_ip_cliente(request),
+                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+            )
+
+        code_http = status.HTTP_201_CREATED if crees_serialises else status.HTTP_400_BAD_REQUEST
+        return Response(
+            {
+                "ok": len(crees_serialises) > 0,
+                "simulation": False,
+                "total_lignes": rapport["total_lignes"],
+                "nb_crees": len(crees_serialises),
+                "nb_erreurs": len(erreurs_finales),
+                "nb_sans_code": rapport["nb_sans_code"],
+                "crees": crees_serialises,
+                "erreurs": erreurs_finales,
+            },
+            status=code_http,
+        )
+
+    @action(detail=True, methods=["post"], url_path="codes-barres")
+    def ajouter_code_barre(self, request, pk=None):
+        """Associe un code-barres supplémentaire (ou remplace le principal) à un produit."""
+        entreprise = request.membre_entreprise.entreprise
+        produit = self.get_object()
+        raw_code = request.data.get("code")
+        type_demande = (request.data.get("type") or "").strip() or None
+        source_demande = (request.data.get("source") or "").strip() or None
+        est_principal = _parse_bool_param(request.data.get("principal"), False)
+
+        try:
+            norm = normaliser_code_barre(raw_code, type_demande)
+            source_eff = source_demande or (
+                "GENERE"
+                if len(norm) == 13 and norm.startswith(PREFIXE_EAN13_INTERNE)
+                else "FABRICANT"
+            )
+            res = valider_et_normaliser_code_barre(raw_code, type_demande=type_demande, source=source_eff)
+        except ErreurCodeBarre as exc:
+            return Response({"code": [str(exc)], "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        conflit = verifier_doublon_code_barre(entreprise, res.code)
+        if conflit is not None:
+            autre_prod, _ = conflit
+            if autre_prod.id == produit.id:
+                msg = f"Le code-barres « {res.code} » est déjà associé à ce produit."
+            else:
+                msg = f"Ce code-barres ({res.code}) est déjà attribué au produit « {autre_prod.name} » ({autre_prod.sku})."
+            return Response({"code": [msg], "detail": msg}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            with transaction.atomic():
+                aucun_principal = not CodeBarreProduit.objects.filter(
+                    entreprise=entreprise, produit=produit, principal=True
+                ).exists()
+                devient_principal = est_principal or aucun_principal
+                if devient_principal:
+                    CodeBarreProduit.objects.filter(
+                        entreprise=entreprise, produit=produit, principal=True
+                    ).update(principal=False)
+                cb = CodeBarreProduit.objects.create(
+                    entreprise=entreprise,
+                    produit=produit,
+                    code=res.code,
+                    type=res.type_code,
+                    source=res.source,
+                    principal=devient_principal,
+                )
+                if devient_principal or not (produit.barcode or "").strip():
+                    produit.barcode = res.code
+                    produit.save(update_fields=["barcode", "updated_at"])
+        except IntegrityError:
+            return Response(
+                {"detail": "Ce code-barres est déjà utilisé dans votre entreprise."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(CodeBarreProduitSerializer(cb).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["delete"], url_path=r"codes-barres/(?P<cb_id>[^/]+)")
+    def supprimer_code_barre(self, request, pk=None, cb_id=None):
+        """Supprime un code-barres d'un produit et promeut automatiquement le suivant s'il était principal."""
+        entreprise = request.membre_entreprise.entreprise
+        produit = self.get_object()
+        try:
+            uid = uuid.UUID(str(cb_id))
+        except (ValueError, TypeError):
+            return Response({"detail": "Identifiant de code-barres invalide."}, status=status.HTTP_400_BAD_REQUEST)
+
+        cb = CodeBarreProduit.objects.filter(entreprise=entreprise, produit=produit, id=uid).first()
+        if cb is None:
+            return Response({"detail": "Code-barres introuvable pour ce produit."}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            etait_principal = cb.principal
+            cb.delete()
+            if etait_principal:
+                suivant = (
+                    CodeBarreProduit.objects.filter(entreprise=entreprise, produit=produit)
+                    .order_by("created_at")
+                    .first()
+                )
+                if suivant is not None:
+                    suivant.principal = True
+                    suivant.save(update_fields=["principal", "updated_at"])
+                    produit.barcode = suivant.code
+                else:
+                    produit.barcode = ""
+                produit.save(update_fields=["barcode", "updated_at"])
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 
 class MouvementStockViewSet(BaseEntrepriseViewSet):

@@ -3,6 +3,8 @@ from django.contrib import admin
 from .models import (
     AvisClient,
     Client,
+    CodeBarreProduit,
+    CompteurCodeBarre,
     ContratClient,
     DocumentVente,
     EncaissementClient,
@@ -11,6 +13,13 @@ from .models import (
     OpportuniteCrm,
     Produit,
 )
+
+
+class CodeBarreProduitInline(admin.TabularInline):
+    model = CodeBarreProduit
+    extra = 0
+    fields = ("code", "type", "source", "principal", "created_at")
+    readonly_fields = ("created_at",)
 
 
 class LigneDocumentVenteInline(admin.TabularInline):
@@ -28,9 +37,26 @@ class ClientAdmin(admin.ModelAdmin):
 
 @admin.register(Produit)
 class ProduitAdmin(admin.ModelAdmin):
-    list_display = ("sku", "name", "entreprise", "type", "category", "sale_price_cents", "stock_qty", "track_inventory", "is_active")
+    list_display = ("sku", "barcode", "name", "entreprise", "type", "category", "sale_price_cents", "stock_qty", "track_inventory", "is_active")
     list_filter = ("type", "track_inventory", "is_active")
-    search_fields = ("sku", "name", "category", "entreprise__name")
+    search_fields = ("sku", "barcode", "codes_barres__code", "name", "category", "entreprise__name")
+    inlines = [CodeBarreProduitInline]
+
+
+@admin.register(CodeBarreProduit)
+class CodeBarreProduitAdmin(admin.ModelAdmin):
+    list_display = ("code", "type", "source", "principal", "produit", "entreprise", "created_at")
+    list_filter = ("type", "source", "principal")
+    search_fields = ("code", "produit__sku", "produit__name", "entreprise__name")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.register(CompteurCodeBarre)
+class CompteurCodeBarreAdmin(admin.ModelAdmin):
+    list_display = ("entreprise", "dernier_numero", "updated_at")
+    search_fields = ("entreprise__name",)
+    readonly_fields = ("id", "created_at", "updated_at")
+
 
 
 @admin.register(MouvementStock)

@@ -1,6 +1,6 @@
 from decimal import Decimal
 import uuid
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from rest_framework import serializers
 
 from apps.banque.models import CompteBancaire
@@ -19,6 +19,7 @@ from apps.paie_projets.models import Projet
 from .models import (
     AvisClient,
     Client,
+    CodeBarreProduit,
     ContratClient,
     DocumentVente,
     EncaissementClient,
@@ -26,6 +27,18 @@ from .models import (
     MouvementStock,
     OpportuniteCrm,
     Produit,
+)
+from .services_codes_barres import (
+    ErreurCodeBarre,
+    PREFIXE_EAN13_INTERNE,
+    SOURCES_CODE_BARRE,
+    TYPES_CODE_BARRE,
+    normaliser_code_barre,
+    synchroniser_code_principal_produit,
+    valider_et_normaliser_code_barre,
+    variantes_recherche_code_barre,
+    verifier_doublon_code_barre,
+    verifier_non_float,
 )
 
 
@@ -41,11 +54,49 @@ class ClientSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class CodeBarreProduitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = CodeBarreProduit
+        fields = ["id", "produit", "code", "type", "source", "principal", "created_at"]
+        read_only_fields = ["id", "produit", "created_at"]
+
+
 class ProduitSerializer(serializers.ModelSerializer):
+    codes_barres = CodeBarreProduitSerializer(many=True, read_only=True)
+    barcode_type = serializers.ChoiceField(
+        choices=[(t, t) for t in TYPES_CODE_BARRE],
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        write_only=True,
+    )
+    barcode_source = serializers.ChoiceField(
+        choices=[(s, s) for s in SOURCES_CODE_BARRE],
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        write_only=True,
+    )
+    barcode_list = serializers.ListField(
+        child=serializers.DictField(),
+        required=False,
+        write_only=True,
+    )
+
     class Meta:
         model = Produit
         fields = "__all__"
         read_only_fields = ["entreprise"]
+
+    def _verifier_float_initial_barcode(self):
+        initial = getattr(self, "initial_data", None)
+        if isinstance(initial, dict) and "barcode" in initial:
+            raw = initial.get("barcode")
+            if raw not in (None, ""):
+                try:
+                    verifier_non_float(raw)
+                except ErreurCodeBarre as exc:
+                    raise serializers.ValidationError({"barcode": str(exc)}) from exc
 
     def validate(self, attrs: dict) -> dict:
         entreprise = obtenir_entreprise_contexte(self)
@@ -56,7 +107,182 @@ class ProduitSerializer(serializers.ModelSerializer):
         for champ in ("sale_price_cents", "purchase_cost_cents"):
             if attrs.get(champ, 0) < 0:
                 raise serializers.ValidationError({champ: "Les montants ne peuvent pas être négatifs."})
+
+        self._verifier_float_initial_barcode()
+
+        exclure_id = self.instance.id if self.instance is not None else None
+        barcode_type = (attrs.get("barcode_type") or "").strip() or None
+        barcode_source = (attrs.get("barcode_source") or "").strip() or None
+        variantes_principal: set[str] = set()
+
+        if "barcode" in attrs:
+            raw_cb = attrs.get("barcode")
+            if raw_cb in (None, ""):
+                attrs["barcode"] = ""
+            else:
+                try:
+                    norm_preview = normaliser_code_barre(raw_cb, barcode_type)
+                    source_eff = barcode_source or (
+                        "GENERE"
+                        if len(norm_preview) == 13 and norm_preview.startswith(PREFIXE_EAN13_INTERNE)
+                        else "FABRICANT"
+                    )
+                    res = valider_et_normaliser_code_barre(raw_cb, type_demande=barcode_type, source=source_eff)
+                except ErreurCodeBarre as exc:
+                    raise serializers.ValidationError({"barcode": str(exc)}) from exc
+
+                conflit = verifier_doublon_code_barre(entreprise, res.code, exclure_produit_id=exclure_id)
+                if conflit is not None:
+                    autre_prod, _ = conflit
+                    raise serializers.ValidationError(
+                        {
+                            "barcode": (
+                                f"Ce code-barres ({res.code}) est déjà attribué au produit "
+                                f"« {autre_prod.name} » ({autre_prod.sku})."
+                            )
+                        }
+                    )
+                attrs["barcode"] = res.code
+                attrs["_barcode_res"] = res
+                variantes_principal.update(variantes_recherche_code_barre(res.code))
+
+        if "barcode_list" in attrs:
+            liste_validee = []
+            vus_liste: set[str] = set(variantes_principal)
+            for idx, item in enumerate(attrs.get("barcode_list") or []):
+                raw_val = item.get("code")
+                if raw_val in (None, ""):
+                    continue
+                try:
+                    verifier_non_float(raw_val)
+                    t_item = (str(item.get("type") or "").strip() or None)
+                    norm_i = normaliser_code_barre(raw_val, t_item)
+                    s_item = (
+                        str(item.get("source") or "").strip()
+                        or (
+                            "GENERE"
+                            if len(norm_i) == 13 and norm_i.startswith(PREFIXE_EAN13_INTERNE)
+                            else "FABRICANT"
+                        )
+                    )
+                    res_i = valider_et_normaliser_code_barre(raw_val, type_demande=t_item, source=s_item)
+                except ErreurCodeBarre as exc:
+                    raise serializers.ValidationError(
+                        {"barcode_list": f"Code-barres secondaire #{idx + 1} invalide : {exc}"}
+                    ) from exc
+
+                vars_i = variantes_recherche_code_barre(res_i.code)
+                if any(v in vus_liste for v in vars_i):
+                    raise serializers.ValidationError(
+                        {"barcode_list": f"Le code-barres « {res_i.code} » est saisi en double sur ce produit."}
+                    )
+                conflit_i = verifier_doublon_code_barre(entreprise, res_i.code, exclure_produit_id=exclure_id)
+                if conflit_i is not None:
+                    autre_prod, _ = conflit_i
+                    raise serializers.ValidationError(
+                        {
+                            "barcode_list": (
+                                f"Le code-barres « {res_i.code} » est déjà attribué au produit "
+                                f"« {autre_prod.name} » ({autre_prod.sku})."
+                            )
+                        }
+                    )
+                vus_liste.update(vars_i)
+                liste_validee.append(
+                    {
+                        "code": res_i.code,
+                        "type": res_i.type_code,
+                        "source": res_i.source,
+                        "principal": bool(item.get("principal", False)),
+                    }
+                )
+            attrs["_barcode_list_validee"] = liste_validee
+
         return attrs
+
+    def _appliquer_codes_secondaires(self, produit: Produit, liste_validee: list[dict] | None):
+        if liste_validee is None:
+            return
+        codes_secondaires_demandes = {item["code"] for item in liste_validee}
+        CodeBarreProduit.objects.filter(
+            entreprise=produit.entreprise,
+            produit=produit,
+            principal=False,
+        ).exclude(code__in=codes_secondaires_demandes).delete()
+
+        for item in liste_validee:
+            CodeBarreProduit.objects.update_or_create(
+                entreprise=produit.entreprise,
+                code=item["code"],
+                defaults={
+                    "produit": produit,
+                    "type": item["type"],
+                    "source": item["source"],
+                    "principal": False,
+                },
+            )
+
+    @transaction.atomic
+    def create(self, validated_data):
+        barcode_type = validated_data.pop("barcode_type", None) or None
+        barcode_source = validated_data.pop("barcode_source", None) or None
+        validated_data.pop("barcode_list", None)
+        barcode_res = validated_data.pop("_barcode_res", None)
+        liste_validee = validated_data.pop("_barcode_list_validee", None)
+        try:
+            produit = Produit.objects.create(**validated_data)
+            if produit.barcode:
+                synchroniser_code_principal_produit(
+                    produit,
+                    produit.barcode,
+                    type_demande=(barcode_res.type_code if barcode_res else barcode_type),
+                    source=(barcode_res.source if barcode_res else barcode_source),
+                )
+            self._appliquer_codes_secondaires(produit, liste_validee)
+        except ErreurCodeBarre as exc:
+            raise serializers.ValidationError({"barcode": str(exc)}) from exc
+        except IntegrityError as exc:
+            msg = str(exc).lower()
+            if "codebarre" in msg or "barcode" in msg or "code" in msg:
+                raise serializers.ValidationError(
+                    {"barcode": "Ce code-barres est déjà utilisé par un autre produit dans votre entreprise."}
+                ) from exc
+            raise
+        return produit
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        barcode_fourni = "barcode" in validated_data
+        barcode_type = validated_data.pop("barcode_type", None) or None
+        barcode_source = validated_data.pop("barcode_source", None) or None
+        validated_data.pop("barcode_list", None)
+        barcode_res = validated_data.pop("_barcode_res", None)
+        liste_validee = validated_data.pop("_barcode_list_validee", None)
+        nouveau_code = validated_data.get("barcode", instance.barcode)
+
+        try:
+            for attr, valeur in validated_data.items():
+                setattr(instance, attr, valeur)
+            instance.save()
+            if barcode_fourni:
+                synchroniser_code_principal_produit(
+                    instance,
+                    nouveau_code,
+                    type_demande=(barcode_res.type_code if barcode_res else barcode_type),
+                    source=(barcode_res.source if barcode_res else barcode_source),
+                )
+            self._appliquer_codes_secondaires(instance, liste_validee)
+        except ErreurCodeBarre as exc:
+            raise serializers.ValidationError({"barcode": str(exc)}) from exc
+        except IntegrityError as exc:
+            msg = str(exc).lower()
+            if "codebarre" in msg or "barcode" in msg or "code" in msg:
+                raise serializers.ValidationError(
+                    {"barcode": "Ce code-barres est déjà utilisé par un autre produit dans votre entreprise."}
+                ) from exc
+            raise
+        return instance
+
 
 
 class MouvementStockSerializer(serializers.ModelSerializer):

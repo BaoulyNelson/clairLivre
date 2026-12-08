@@ -3,12 +3,15 @@
 // Raccourcis : Entrée = nouvelle ligne, Ctrl+S = enregistrer, Échap = fermer
 // ============================================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Camera,
   CheckCircle2,
   FileUp,
   Plus,
   Printer,
+  ScanBarcode,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -22,15 +25,30 @@ import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { identifiantSuivantMoteur, verifierEquilibreEcriture } from '../../moteur/moteurComptable';
 import { utiliserTraduction } from '../../traductions';
 import type {
+  CodeBarreProduitItem,
   CodeDevise,
   CodeJournal,
   DocumentAchat,
   DocumentVente,
   LigneDocument,
   LigneEcriture,
+  Produit,
+  SourceCodeBarre,
+  TypeCodeBarre,
   TypeDocumentAchat,
   TypeDocumentVente,
 } from '../../types/comptabilite';
+import { jouerBipScanner } from '../../services/servicePosHorsLigne';
+import { clientApi } from '../../services/clientApi';
+import {
+  codesBarresEquivalents,
+  deduireSourceCodeBarre,
+  libelleSourceCodeBarre,
+  libelleTypeCodeBarre,
+  normaliserCodeBarreStrict,
+  produitPossedeCodeBarre,
+  validerEtNormaliserCodeBarre,
+} from '../../utilitaires/codesBarres';
 import { genererPdfDocumentVente } from '../../utilitaires/exportations';
 import {
   calculerLigneDocument,
@@ -42,7 +60,9 @@ import {
   versCentimes,
 } from '../../utilitaires/monnaie';
 import { BoutonPrincipal, BoutonSecondaire, Modale } from '../interface/ComposantsCommuns';
+import { ApercuCodeBarre } from '../interface/ApercuCodeBarre';
 import { ChampTelephoneInternational } from '../interface/ChampTelephoneInternational';
+import { ModaleScannerCodeBarres } from '../interface/ModaleScannerCodeBarres';
 import { normaliserTelephoneE164 } from '../../utilitaires/telephone';
 import type { CountryCode } from 'libphonenumber-js';
 
@@ -1625,86 +1645,858 @@ function ModaleNouveauFournisseur({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ModaleNouveauProduit({ onClose }: { onClose: () => void }) {
-  const { obtenirEntrepriseActive, enregistrerProduit } = utiliserMagasinApplication();
+export function ModaleProduit({
+  produitInitial,
+  codeBarresInitial,
+  onProduitCree,
+  onClose,
+}: {
+  produitInitial?: Produit | null;
+  codeBarresInitial?: string;
+  onProduitCree?: (produit: Produit) => void;
+  onClose: () => void;
+}) {
+  const { obtenirEntrepriseActive, enregistrerProduit, currentUserRole } =
+    utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
+  const mp = dict.modalesTx.produit;
   const entreprise = obtenirEntrepriseActive();
+  const estEdition = Boolean(produitInitial);
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const defaultTaxId = entreprise.taxRates.find((tx) => !tx.isWithholding)?.id || 'tax_exonere';
-  const [nom, setNom] = useState('');
-  const [type, setType] = useState<'produit' | 'service' | 'lot'>('produit');
-  const [prixVente, setPrixVente] = useState('15000');
-  const [prixAchat, setPrixAchat] = useState('9000');
-  const [qteStock, setQteStock] = useState('10');
+  const defaultTaxId =
+    produitInitial?.taxRateId ||
+    entreprise.taxRates.find((tx) => !tx.isWithholding)?.id ||
+    'tax_exonere';
+  const peutGenererCode =
+    !currentUserRole ||
+    ['Propriétaire', 'Administrateur', 'Comptable', 'Gestionnaire de ventes'].includes(
+      currentUserRole
+    );
+
+  const skuAffiche = useMemo(() => {
+    if (produitInitial?.sku) return produitInitial.sku;
+    const existants = new Set(
+      entreprise.products.map((p) => (p.sku || '').trim().toUpperCase())
+    );
+    let num = 100 + entreprise.products.length + 1;
+    while (existants.has(`ART-${num}`)) {
+      num += 1;
+    }
+    return `ART-${num}`;
+  }, [produitInitial?.sku, entreprise.products]);
+
+  const categoriesExistantes = useMemo(() => {
+    const set = new Set<string>([mp.catEquipements, mp.catServices]);
+    for (const p of entreprise.products) {
+      const cat = (p.category || '').trim();
+      if (cat) set.add(cat);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [entreprise.products, mp.catEquipements, mp.catServices]);
+
+  const codeInitial = produitInitial?.barcode || codeBarresInitial || '';
+  const codesSecondairesInitiaux = useMemo((): CodeBarreProduitItem[] => {
+    if (!produitInitial?.barcodes || !Array.isArray(produitInitial.barcodes)) return [];
+    const princ = normaliserCodeBarreStrict(produitInitial.barcode || '');
+    return produitInitial.barcodes.filter(
+      (b) => b.code && !b.principal && !codesBarresEquivalents(b.code, princ)
+    );
+  }, [produitInitial]);
+
+  const [nom, setNom] = useState(produitInitial?.name || '');
+  const [type, setType] = useState<'produit' | 'service' | 'lot'>(produitInitial?.type || 'produit');
+  const [categorie, setCategorie] = useState(
+    produitInitial?.category ||
+      (produitInitial?.type === 'service' ? mp.catServices : mp.catEquipements)
+  );
+  const [categorieModifiee, setCategorieModifiee] = useState(Boolean(produitInitial?.category));
+  const [codeBarres, setCodeBarres] = useState(codeInitial);
+  const [typeCodeBarres, setTypeCodeBarres] = useState<TypeCodeBarre | ''>(
+    produitInitial?.barcodeType || ''
+  );
+  const [sourceCodeBarres, setSourceCodeBarres] = useState<SourceCodeBarre>(
+    deduireSourceCodeBarre(codeInitial, produitInitial?.barcodeSource)
+  );
+  const [generationEnCours, setGenerationEnCours] = useState(false);
+  const [erreurGeneration, setErreurGeneration] = useState<string | null>(null);
+  const [verifServeur, setVerifServeur] = useState<{
+    enCours: boolean;
+    doublon: { id: string; name: string; sku: string; code: string } | null;
+    erreur: string | null;
+  }>({ enCours: false, doublon: null, erreur: null });
+
+  // Codes-barres secondaires (multi-codes par produit)
+  const [codesSecondaires, setCodesSecondaires] = useState<CodeBarreProduitItem[]>(
+    codesSecondairesInitiaux
+  );
+  const [afficherSecondaires, setAfficherSecondaires] = useState(
+    codesSecondairesInitiaux.length > 0
+  );
+  const [nouveauSecondaire, setNouveauSecondaire] = useState('');
+  const [typeSecondaire, setTypeSecondaire] = useState<TypeCodeBarre | ''>('');
+  const [erreurSecondaire, setErreurSecondaire] = useState<string | null>(null);
+
+  const [scanConfirme, setScanConfirme] = useState<string | null>(null);
+  const [scannerCameraOuvert, setScannerCameraOuvert] = useState(false);
+  const [continuerAjout, setContinuerAjout] = useState(false);
+  const [enregistrementEnCours, setEnregistrementEnCours] = useState(false);
+  const [dernierAjoute, setDernierAjoute] = useState<{ nom: string; total: number } | null>(null);
+  const [prixVente, setPrixVente] = useState(
+    produitInitial ? String(depuisCentimes(produitInitial.salePriceCents, baseCurrency)) : '15000'
+  );
+  const [prixAchat, setPrixAchat] = useState(
+    produitInitial
+      ? String(depuisCentimes(produitInitial.purchaseCostCents, baseCurrency))
+      : '9000'
+  );
+  const [qteStock, setQteStock] = useState(
+    produitInitial ? String(produitInitial.stockQty ?? 0) : '10'
+  );
+
+  const champNomRef = useRef<HTMLInputElement | null>(null);
+  const champCodeBarresRef = useRef<HTMLInputElement | null>(null);
+  const timerScanRef = useRef<number | null>(null);
+  const reqVerifIdRef = useRef(0);
+  const tamponUsbRef = useRef<{ chars: string; lastTs: number }>({ chars: '', lastTs: 0 });
+  const nomRef = useRef(nom);
+  useEffect(() => {
+    nomRef.current = nom;
+  }, [nom]);
+
+  useEffect(() => {
+    return () => {
+      if (timerScanRef.current) window.clearTimeout(timerScanRef.current);
+    };
+  }, []);
+
+  const validationCode = useMemo(
+    () => validerEtNormaliserCodeBarre(codeBarres, typeCodeBarres || null, sourceCodeBarres),
+    [codeBarres, typeCodeBarres, sourceCodeBarres]
+  );
+
+  const codeBarresNormalise = validationCode.code;
+
+  const produitDoublonLocal = useMemo(() => {
+    if (!codeBarresNormalise) return null;
+    return (
+      entreprise.products.find(
+        (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, codeBarresNormalise)
+      ) || null
+    );
+  }, [codeBarresNormalise, entreprise.products, produitInitial?.id]);
+
+  const doublonInterneSecondaire = useMemo(() => {
+    if (!codeBarresNormalise) return false;
+    return codesSecondaires.some((s) => codesBarresEquivalents(s.code, codeBarresNormalise));
+  }, [codeBarresNormalise, codesSecondaires]);
+
+  // Vérification serveur temps réel avec debounce 300ms (anti-requête obsolète)
+  useEffect(() => {
+    const brut = codeBarres.trim();
+    if (!brut || !validationCode.valide || produitDoublonLocal) {
+      reqVerifIdRef.current += 1;
+      setVerifServeur({ enCours: false, doublon: null, erreur: null });
+      return;
+    }
+    const idCourant = ++reqVerifIdRef.current;
+    setVerifServeur((prev) => ({ ...prev, enCours: true }));
+    const timer = window.setTimeout(async () => {
+      const res = await clientApi.verifierDoublonCodeBarre({
+        code: validationCode.code,
+        type: typeCodeBarres || null,
+        exclureProduitId: produitInitial?.id || null,
+      });
+      if (idCourant !== reqVerifIdRef.current) return;
+      if (!res.ok) {
+        setVerifServeur({ enCours: false, doublon: null, erreur: null });
+        return;
+      }
+      setVerifServeur({
+        enCours: false,
+        doublon: res.existe ? res.doublon : null,
+        erreur: !res.valide ? res.erreur : null,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [codeBarres, typeCodeBarres, validationCode.valide, validationCode.code, produitDoublonLocal, produitInitial?.id]);
+
+  const doublonActif = produitDoublonLocal
+    ? { id: produitDoublonLocal.id, name: produitDoublonLocal.name, sku: produitDoublonLocal.sku }
+    : verifServeur.doublon;
+
+  const erreurCodeBarres = useMemo(() => {
+    if (erreurGeneration) return erreurGeneration;
+    if (!codeBarres.trim()) return null;
+    if (!validationCode.valide && validationCode.erreur) return validationCode.erreur;
+    if (verifServeur.erreur) return verifServeur.erreur;
+    if (doublonInterneSecondaire) {
+      return 'Ce code-barres figure déjà dans la liste des codes secondaires de ce produit.';
+    }
+    if (doublonActif) {
+      return `Code-barres déjà utilisé par « ${doublonActif.name} » (${doublonActif.sku}).`;
+    }
+    return null;
+  }, [
+    erreurGeneration,
+    codeBarres,
+    validationCode.valide,
+    validationCode.erreur,
+    verifServeur.erreur,
+    doublonInterneSecondaire,
+    doublonActif,
+  ]);
+
+  const appliquerCodeBarresScanne = (brut: string) => {
+    const res = validerEtNormaliserCodeBarre(brut, typeCodeBarres || null, 'FABRICANT');
+    const propre = res.valide && res.code ? res.code : normaliserCodeBarreStrict(brut, typeCodeBarres || null);
+    setErreurGeneration(null);
+    setCodeBarres(propre);
+    setSourceCodeBarres(deduireSourceCodeBarre(propre));
+    if (!propre) return;
+    const doublon = entreprise.products.find(
+      (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, propre)
+    );
+    jouerBipScanner(res.valide && !doublon);
+    setScanConfirme(propre);
+    if (timerScanRef.current) window.clearTimeout(timerScanRef.current);
+    timerScanRef.current = window.setTimeout(() => setScanConfirme(null), 2800);
+    if (!nomRef.current.trim()) {
+      window.setTimeout(() => champNomRef.current?.focus(), 60);
+    }
+  };
+
+  const genererAutomatiquement = async () => {
+    if (generationEnCours || codeBarres.trim()) return;
+    setGenerationEnCours(true);
+    setErreurGeneration(null);
+    try {
+      const res = await clientApi.genererCodeBarreProduit();
+      if (!res.ok || !res.code) {
+        setErreurGeneration(res.error || 'Impossible de générer un code-barres pour le moment.');
+        jouerBipScanner(false);
+        return;
+      }
+      setCodeBarres(res.code);
+      setTypeCodeBarres(res.type || 'EAN13');
+      setSourceCodeBarres('GENERE');
+      setScanConfirme(res.code);
+      jouerBipScanner(true);
+      if (timerScanRef.current) window.clearTimeout(timerScanRef.current);
+      timerScanRef.current = window.setTimeout(() => setScanConfirme(null), 2800);
+    } finally {
+      setGenerationEnCours(false);
+    }
+  };
+
+  const ajouterCodeSecondaire = () => {
+    const brut = nouveauSecondaire.trim();
+    if (!brut) return;
+    const res = validerEtNormaliserCodeBarre(brut, typeSecondaire || null);
+    if (!res.valide || !res.code || !res.type) {
+      setErreurSecondaire(res.erreur || 'Code-barres secondaire invalide.');
+      return;
+    }
+    if (
+      (codeBarresNormalise && codesBarresEquivalents(codeBarresNormalise, res.code)) ||
+      codesSecondaires.some((s) => codesBarresEquivalents(s.code, res.code))
+    ) {
+      setErreurSecondaire(`Le code « ${res.code} » est déjà associé à ce produit.`);
+      return;
+    }
+    const conflit = entreprise.products.find(
+      (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, res.code)
+    );
+    if (conflit) {
+      setErreurSecondaire(
+        `Le code « ${res.code} » est déjà attribué à « ${conflit.name} » (${conflit.sku}).`
+      );
+      return;
+    }
+    setCodesSecondaires((prev) => [
+      ...prev,
+      {
+        code: res.code,
+        type: res.type!,
+        source: res.source,
+        principal: false,
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    setNouveauSecondaire('');
+    setTypeSecondaire('');
+    setErreurSecondaire(null);
+  };
+
+  const promouvoirSecondaire = (index: number) => {
+    const cible = codesSecondaires[index];
+    if (!cible) return;
+    const autres = codesSecondaires.filter((_, i) => i !== index);
+    if (codeBarresNormalise && validationCode.valide && validationCode.type) {
+      autres.unshift({
+        code: codeBarresNormalise,
+        type: validationCode.type,
+        source: sourceCodeBarres,
+        principal: false,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    setCodeBarres(cible.code);
+    setTypeCodeBarres(cible.type);
+    setSourceCodeBarres(cible.source);
+    setCodesSecondaires(autres);
+    setErreurGeneration(null);
+  };
+
+  // Capture automatique d'une douchette USB même sans avoir cliqué dans le champ code-barres
+  useEffect(() => {
+    if (scannerCameraOuvert) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const cible = e.target as HTMLElement | null;
+      const tag = cible?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || cible?.isContentEditable) {
+        return;
+      }
+      const maintenant = Date.now();
+      if (e.key === 'Enter' && tamponUsbRef.current.chars.length >= 4) {
+        e.preventDefault();
+        const code = tamponUsbRef.current.chars;
+        tamponUsbRef.current = { chars: '', lastTs: 0 };
+        appliquerCodeBarresScanne(code);
+        return;
+      }
+      if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (maintenant - tamponUsbRef.current.lastTs > 80) {
+          tamponUsbRef.current = { chars: e.key, lastTs: maintenant };
+        } else {
+          tamponUsbRef.current = {
+            chars: tamponUsbRef.current.chars + e.key,
+            lastTs: maintenant,
+          };
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
+  const gererChangementType = (nouveauType: 'produit' | 'service' | 'lot') => {
+    setType(nouveauType);
+    if (!categorieModifiee && !estEdition) {
+      setCategorie(nouveauType === 'service' ? mp.catServices : mp.catEquipements);
+    }
+  };
+
+  const gererToucheCodeBarres = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter') return;
+    // Empêche la douchette USB (qui termine par Entrée) de soumettre le formulaire
+    e.preventDefault();
+    e.stopPropagation();
+    appliquerCodeBarresScanne(e.currentTarget.value);
+  };
+
+  const soumissionBloquee =
+    enregistrementEnCours ||
+    generationEnCours ||
+    !nom.trim() ||
+    Boolean(erreurCodeBarres) ||
+    verifServeur.enCours;
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nom.trim()) return;
-    const resultat = await enregistrerProduit({
-      id: identifiantSuivantMoteur('prod'),
-      sku: `ART-${100 + entreprise.products.length + 1}`,
-      name: nom.trim(),
-      description: dict.modalesTx.produit.descriptionDefaut,
+    const nomPropre = nom.trim();
+    if (!nomPropre || enregistrementEnCours || erreurCodeBarres) return;
+    const estService = type === 'service';
+    const categorieFinale =
+      categorie.trim() || (estService ? mp.catServices : mp.catEquipements);
+
+    const barcodeFinal = codeBarresNormalise || undefined;
+    const typeFinal: TypeCodeBarre | undefined = barcodeFinal
+      ? validationCode.type || (typeCodeBarres || 'CODE128')
+      : undefined;
+    const sourceFinale: SourceCodeBarre | undefined = barcodeFinal ? sourceCodeBarres : undefined;
+
+    const listeFinale: CodeBarreProduitItem[] = [];
+    if (barcodeFinal && typeFinal && sourceFinale) {
+      listeFinale.push({
+        code: barcodeFinal,
+        type: typeFinal,
+        source: sourceFinale,
+        principal: true,
+        createdAt: new Date().toISOString(),
+      });
+    }
+    for (const sec of codesSecondaires) {
+      if (!barcodeFinal || !codesBarresEquivalents(sec.code, barcodeFinal)) {
+        listeFinale.push({ ...sec, principal: false });
+      }
+    }
+
+    const objetProduit: Produit = {
+      id: produitInitial?.id || identifiantSuivantMoteur('prod'),
+      sku: skuAffiche,
+      barcode: barcodeFinal,
+      barcodeType: typeFinal,
+      barcodeSource: sourceFinale,
+      barcodes: listeFinale.length > 0 ? listeFinale : undefined,
+      name: nomPropre,
+      description: produitInitial?.description || mp.descriptionDefaut,
       type,
-      category: type === 'service' ? dict.modalesTx.produit.catServices : dict.modalesTx.produit.catEquipements,
-      unit: type === 'service' ? dict.modalesTx.produit.unitePrestation : dict.modalesTx.produit.unitePiece,
+      category: categorieFinale,
+      unit:
+        produitInitial?.unit ||
+        (estService ? mp.unitePrestation : mp.unitePiece),
       salePriceCents: versCentimes(parseFloat(prixVente) || 0, baseCurrency),
-      purchaseCostCents: type === 'service' ? 0 : versCentimes(parseFloat(prixAchat) || 0, baseCurrency),
+      purchaseCostCents: estService ? 0 : versCentimes(parseFloat(prixAchat) || 0, baseCurrency),
       taxRateId: defaultTaxId,
-      salesAccountId: type === 'service' ? 'acc_4120' : 'acc_4100',
-      cogsAccountId: 'acc_5100',
-      inventoryAccountId: 'acc_1300',
-      trackInventory: type !== 'service',
-      stockQty: type === 'service' ? 0 : parseInt(qteStock, 10) || 0,
-      reorderPoint: 5,
-      isActive: true,
-    });
-    if (resultat.ok) onClose();
+      salesAccountId:
+        produitInitial?.salesAccountId || (estService ? 'acc_4120' : 'acc_4100'),
+      cogsAccountId: produitInitial?.cogsAccountId || 'acc_5100',
+      inventoryAccountId: produitInitial?.inventoryAccountId || 'acc_1300',
+      trackInventory: !estService,
+      stockQty: estService ? 0 : Number.isFinite(Number(qteStock)) ? Number(qteStock) : 0,
+      reorderPoint: produitInitial?.reorderPoint ?? 5,
+      isActive: produitInitial?.isActive !== false,
+    };
+
+    setEnregistrementEnCours(true);
+    try {
+      const resultat = await enregistrerProduit(objetProduit);
+      if (!resultat.ok) return;
+      onProduitCree?.(objetProduit);
+
+      if (!estEdition && continuerAjout && !onProduitCree) {
+        setDernierAjoute((prev) => ({ nom: nomPropre, total: (prev?.total || 0) + 1 }));
+        setNom('');
+        setCodeBarres('');
+        setTypeCodeBarres('');
+        setSourceCodeBarres('FABRICANT');
+        setCodesSecondaires([]);
+        setAfficherSecondaires(false);
+        setNouveauSecondaire('');
+        setErreurGeneration(null);
+        setErreurSecondaire(null);
+        setScanConfirme(null);
+        setPrixVente('');
+        setPrixAchat('');
+        setQteStock(estService ? '0' : '');
+        window.setTimeout(() => champNomRef.current?.focus(), 40);
+      } else {
+        onClose();
+      }
+    } finally {
+      setEnregistrementEnCours(false);
+    }
   };
 
+  const datalistId = 'clairlivre-categories-produits';
+  const cbInputId = 'clairlivre-produit-barcode-input';
+  const cbErrorId = 'clairlivre-produit-barcode-error';
+  const cbHelpId = 'clairlivre-produit-barcode-help';
+  const prixFormateApercu = formaterMontant(
+    versCentimes(parseFloat(prixVente) || 0, baseCurrency),
+    baseCurrency
+  );
+
   return (
-    <Modale open={true} onClose={onClose} title={dict.modalesTx.produit.titre} maxWidthClass="max-w-lg">
-      <form onSubmit={gererSoumission} className="space-y-3">
+    <Modale
+      open={true}
+      onClose={onClose}
+      title={estEdition ? mp.titreModifier : mp.titre}
+      maxWidthClass="max-w-xl"
+    >
+      <form onSubmit={gererSoumission} className="space-y-3.5">
+        {!estEdition && dernierAjoute && (
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-medium text-emerald-800 dark:text-emerald-300">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>
+              {t('modalesTx.produit.ajouteSuccesSerie', {
+                nom: dernierAjoute.nom,
+                nb: dernierAjoute.total,
+              })}
+            </span>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-semibold mb-1">{dict.modalesTx.produit.designationReq}</label>
-            <input required type="text" value={nom} onChange={(e) => setNom(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+            <label htmlFor="clairlivre-produit-nom" className="block text-xs font-semibold mb-1">
+              {mp.designationReq}
+            </label>
+            <input
+              id="clairlivre-produit-nom"
+              ref={champNomRef}
+              required
+              type="text"
+              value={nom}
+              onChange={(e) => setNom(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">{dict.modalesTx.produit.typeLabel}</label>
-            <select value={type} onChange={(e) => setType(e.target.value as typeof type)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
-              <option value="produit">{dict.modalesTx.produit.types.produit}</option>
-              <option value="service">{dict.modalesTx.produit.types.service}</option>
-              <option value="lot">{dict.modalesTx.produit.types.lot}</option>
+            <label htmlFor="clairlivre-produit-type" className="block text-xs font-semibold mb-1">
+              {mp.typeLabel}
+            </label>
+            <select
+              id="clairlivre-produit-type"
+              value={type}
+              onChange={(e) => gererChangementType(e.target.value as typeof type)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            >
+              <option value="produit">{mp.types.produit}</option>
+              <option value="service">{mp.types.service}</option>
+              <option value="lot">{mp.types.lot}</option>
             </select>
           </div>
         </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label className="block text-xs font-semibold mb-1">
+            <label className="block text-xs font-semibold mb-1">{mp.codeSystemeLabel}</label>
+            <div className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-300 select-all">
+              {skuAffiche}
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <label htmlFor="clairlivre-produit-cat" className="block text-xs font-semibold mb-1">
+              {mp.categorieLabel}
+            </label>
+            <input
+              id="clairlivre-produit-cat"
+              type="text"
+              list={datalistId}
+              value={categorie}
+              onChange={(e) => {
+                setCategorie(e.target.value);
+                setCategorieModifiee(true);
+              }}
+              placeholder={mp.categoriePlaceholder}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <datalist id={datalistId}>
+              {categoriesExistantes.map((cat) => (
+                <option key={cat} value={cat} />
+              ))}
+            </datalist>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor={cbInputId} className="block text-xs font-semibold">
+              {mp.codeBarresLabel}
+            </label>
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="clairlivre-produit-cb-type" className="text-[11px] text-slate-500">
+                Format :
+              </label>
+              <select
+                id="clairlivre-produit-cb-type"
+                value={typeCodeBarres}
+                onChange={(e) => {
+                  setTypeCodeBarres(e.target.value as TypeCodeBarre | '');
+                  setErreurGeneration(null);
+                }}
+                className="px-2 py-0.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+              >
+                <option value="">Auto (EAN / UPC / ISBN)</option>
+                <option value="EAN13">EAN-13</option>
+                <option value="UPC_A">UPC-A (12 chiffres)</option>
+                <option value="ISBN13">ISBN-13 / ISBN-10</option>
+                <option value="CODE128">Code-128 (libre)</option>
+                <option value="INTERNE">Interne (sans clé)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                id={cbInputId}
+                ref={champCodeBarresRef}
+                type="text"
+                inputMode="text"
+                autoComplete="off"
+                maxLength={64}
+                value={codeBarres}
+                aria-invalid={Boolean(erreurCodeBarres)}
+                aria-describedby={erreurCodeBarres ? `${cbErrorId} ${cbHelpId}` : cbHelpId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCodeBarres(val);
+                  setSourceCodeBarres(deduireSourceCodeBarre(val));
+                  setErreurGeneration(null);
+                  if (scanConfirme) setScanConfirme(null);
+                }}
+                onBlur={() => {
+                  if (!codeBarres.trim()) return;
+                  const res = validerEtNormaliserCodeBarre(
+                    codeBarres,
+                    typeCodeBarres || null,
+                    sourceCodeBarres
+                  );
+                  if (res.valide && res.code && res.code !== codeBarres) {
+                    setCodeBarres(res.code);
+                  }
+                }}
+                onKeyDown={gererToucheCodeBarres}
+                placeholder={mp.codeBarresPlaceholder}
+                className={`w-full pl-9 pr-3 py-2 text-sm font-mono tabular-nums rounded-lg border bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 ${
+                  erreurCodeBarres
+                    ? 'border-rose-400 dark:border-rose-700 focus:ring-rose-500/30 focus:border-rose-500'
+                    : 'border-slate-200 dark:border-slate-700 focus:ring-emerald-500/40 focus:border-emerald-500'
+                }`}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setScannerCameraOuvert(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              {mp.scannerBtn}
+            </button>
+            {!codeBarres.trim() && peutGenererCode && (
+              <button
+                type="button"
+                onClick={genererAutomatiquement}
+                disabled={generationEnCours}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                {generationEnCours ? 'Génération…' : 'Générer automatiquement'}
+              </button>
+            )}
+          </div>
+
+          {validationCode.convertiDepuisIsbn10 && validationCode.valide && (
+            <p className="text-[11px] font-medium text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>ISBN-10 converti automatiquement en ISBN-13 : {validationCode.code}</span>
+            </p>
+          )}
+          {verifServeur.enCours && !erreurCodeBarres && (
+            <p className="text-[11px] text-slate-400">Vérification d&apos;unicité…</p>
+          )}
+          {scanConfirme && !erreurCodeBarres && (
+            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('modalesTx.produit.codeBarresScanne', { code: scanConfirme })}</span>
+            </p>
+          )}
+          {erreurCodeBarres && (
+            <p
+              id={cbErrorId}
+              role="alert"
+              className="text-[11px] font-medium text-rose-700 dark:text-rose-400 flex items-start gap-1.5"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              <span>{erreurCodeBarres}</span>
+            </p>
+          )}
+          <p id={cbHelpId} className="text-[11px] text-slate-500 dark:text-slate-400">
+            {mp.codeBarresAide}
+          </p>
+
+          {codeBarresNormalise && validationCode.valide && !erreurCodeBarres && (
+            <ApercuCodeBarre
+              code={codeBarresNormalise}
+              type={validationCode.type}
+              source={sourceCodeBarres}
+              nomProduit={nom || skuAffiche}
+              sku={skuAffiche}
+              prixFormate={prixFormateApercu}
+              nomEntreprise={entreprise.settings.name}
+              compact={true}
+            />
+          )}
+
+          {/* Gestion des codes-barres secondaires (multi-codes par produit) */}
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setAfficherSecondaires((o) => !o)}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer"
+            >
+              <Plus className="w-3 h-3" />
+              {codesSecondaires.length > 0
+                ? `Codes-barres secondaires (${codesSecondaires.length})`
+                : 'Ajouter un code-barres secondaire (ex. : carton, fournisseur)'}
+            </button>
+            {afficherSecondaires && (
+              <div className="mt-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50 space-y-2">
+                {codesSecondaires.length > 0 && (
+                  <ul className="space-y-1">
+                    {codesSecondaires.map((item, idx) => (
+                      <li
+                        key={`${item.code}-${idx}`}
+                        className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-slate-950 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-800"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="font-mono tabular-nums truncate">{item.code}</span>
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            {libelleTypeCodeBarre(item.type)}
+                          </span>
+                          <span className="text-[10px] text-slate-400">
+                            {libelleSourceCodeBarre(item.source)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => promouvoirSecondaire(idx)}
+                            className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            Principal
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCodesSecondaires((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label={`Supprimer le code secondaire ${item.code}`}
+                            className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={nouveauSecondaire}
+                    onChange={(e) => {
+                      setNouveauSecondaire(e.target.value);
+                      setErreurSecondaire(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        ajouterCodeSecondaire();
+                      }
+                    }}
+                    placeholder="Scanner ou saisir un code secondaire…"
+                    aria-label="Nouveau code-barres secondaire"
+                    className="flex-1 min-w-[140px] px-2.5 py-1.5 text-xs font-mono rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                  <select
+                    value={typeSecondaire}
+                    onChange={(e) => setTypeSecondaire(e.target.value as TypeCodeBarre | '')}
+                    aria-label="Format du code secondaire"
+                    className="px-2 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  >
+                    <option value="">Auto</option>
+                    <option value="EAN13">EAN-13</option>
+                    <option value="UPC_A">UPC-A</option>
+                    <option value="ISBN13">ISBN-13</option>
+                    <option value="CODE128">Code-128</option>
+                    <option value="INTERNE">Interne</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={ajouterCodeSecondaire}
+                    className="px-2.5 py-1.5 text-xs font-semibold rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    Ajouter
+                  </button>
+                </div>
+                {erreurSecondaire && (
+                  <p role="alert" className="text-[11px] text-rose-600 dark:text-rose-400">
+                    {erreurSecondaire}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="clairlivre-produit-pv" className="block text-xs font-semibold mb-1">
               {t('modalesTx.produit.prixVenteHt', { devise: baseCurrency })}
             </label>
-            <input type="number" step={baseStep} value={prixVente} onChange={(e) => setPrixVente(e.target.value)} className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950" />
+            <input
+              id="clairlivre-produit-pv"
+              type="number"
+              step={baseStep}
+              value={prixVente}
+              onChange={(e) => setPrixVente(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">
+            <label htmlFor="clairlivre-produit-pa" className="block text-xs font-semibold mb-1">
               {t('modalesTx.produit.coutAchat', { devise: baseCurrency })}
             </label>
-            <input type="number" step={baseStep} disabled={type === 'service'} value={prixAchat} onChange={(e) => setPrixAchat(e.target.value)} className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50" />
+            <input
+              id="clairlivre-produit-pa"
+              type="number"
+              step={baseStep}
+              disabled={type === 'service'}
+              value={prixAchat}
+              onChange={(e) => setPrixAchat(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+            />
           </div>
           <div>
-            <label className="block text-xs font-semibold mb-1">{dict.modalesTx.produit.stockInitial}</label>
-            <input type="number" disabled={type === 'service'} value={qteStock} onChange={(e) => setQteStock(e.target.value)} className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50" />
+            <label htmlFor="clairlivre-produit-stock" className="block text-xs font-semibold mb-1">
+              {mp.stockInitial}
+            </label>
+            <input
+              id="clairlivre-produit-stock"
+              type="number"
+              step="any"
+              disabled={type === 'service'}
+              value={qteStock}
+              onChange={(e) => setQteStock(e.target.value)}
+              className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-50"
+            />
           </div>
         </div>
-        <div className="flex justify-end gap-2 pt-2">
-          <BoutonSecondaire onClick={onClose}>{dict.modalesTx.produit.annuler}</BoutonSecondaire>
-          <BoutonPrincipal type="submit">{dict.modalesTx.produit.ajouter}</BoutonPrincipal>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+          {!estEdition && !onProduitCree ? (
+            <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={continuerAjout}
+                onChange={(e) => setContinuerAjout(e.target.checked)}
+                className="rounded border-slate-300 dark:border-slate-600 text-emerald-600 focus:ring-emerald-500"
+              />
+              <span>{mp.continuerAjout}</span>
+            </label>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-2 ml-auto">
+            <BoutonSecondaire onClick={onClose} disabled={enregistrementEnCours}>
+              {dernierAjoute ? dict.actions.fermer : mp.annuler}
+            </BoutonSecondaire>
+            <BoutonPrincipal type="submit" disabled={soumissionBloquee}>
+              {estEdition
+                ? mp.enregistrer
+                : continuerAjout && !onProduitCree
+                  ? mp.enregistrerEtSuivant
+                  : mp.ajouter}
+            </BoutonPrincipal>
+          </div>
         </div>
       </form>
+      <ModaleScannerCodeBarres
+        open={scannerCameraOuvert}
+        onClose={() => setScannerCameraOuvert(false)}
+        onDetecte={appliquerCodeBarresScanne}
+        jouerBip={false}
+      />
     </Modale>
   );
+}
+
+function ModaleNouveauProduit({ onClose }: { onClose: () => void }) {
+  return <ModaleProduit onClose={onClose} />;
 }
 
 function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {

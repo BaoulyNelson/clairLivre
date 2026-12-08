@@ -8,9 +8,12 @@ import {
   Download,
   ExternalLink,
   Mail,
+  Pencil,
   Plus,
   Printer,
+  Sparkles,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import {
   BadgeStatut,
@@ -23,15 +26,25 @@ import {
   OngletsSegmentes,
   TableauDonnees,
 } from '../composants/interface/ComposantsCommuns';
+import { ApercuCodeBarre } from '../composants/interface/ApercuCodeBarre';
 import {
   ModaleEditeurVente,
   ModaleEncaissementClient,
+  ModaleProduit,
 } from '../composants/transactions/ModalesTransactions';
+import { ModaleImportProduits } from '../composants/ventes/ModaleImportProduits';
 import { SectionCrmClients } from '../composants/ventes/SectionCrmClients';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
 import { calculerBalanceAgee } from '../moteur/moteurComptable';
+import { clientApi } from '../services/clientApi';
+import {
+  deduireSourceCodeBarre,
+  listerCodesBarresProduit,
+  normaliserCodeBarreStrict,
+  produitPossedeCodeBarre,
+} from '../utilitaires/codesBarres';
 import { utiliserTraduction } from '../traductions';
-import type { DocumentVente } from '../types/comptabilite';
+import type { DocumentVente, Produit } from '../types/comptabilite';
 import {
   exporterVersCsv,
   exporterVersExcel,
@@ -61,6 +74,8 @@ export function PageVentes() {
     radierCreanceIrrecouvrable,
     definirJetonFacturePublique,
     afficherNotification,
+    initialiserDepuisApi,
+    currentUserRole,
   } = utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const vt = dict.ventes;
@@ -72,10 +87,46 @@ export function PageVentes() {
 
   const [statusFilter, setStatusFilter] = useState<string>('tous');
   const [editingDoc, setEditingDoc] = useState<DocumentVente | null>(null);
+  const [editingProduct, setEditingProduct] = useState<Produit | null>(null);
+  const [labelProduct, setLabelProduct] = useState<Produit | null>(null);
+  const [importProduitsOuvert, setImportProduitsOuvert] = useState(false);
+  const [generationManquantsEnCours, setGenerationManquantsEnCours] = useState(false);
   const [payTarget, setPayTarget] = useState<{ customerId: string; invoiceId: string } | null>(null);
   const [emailPreviewDoc, setEmailPreviewDoc] = useState<DocumentVente | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [applyTargetInvoiceBySource, setApplyTargetInvoiceBySource] = useState<Record<string, string>>({});
+
+  const peutGererProduits =
+    !currentUserRole ||
+    ['Propriétaire', 'Administrateur', 'Comptable', 'Gestionnaire de ventes'].includes(
+      currentUserRole
+    );
+  const nbProduitsSansCodeBarre = useMemo(
+    () => company.products.filter((p) => listerCodesBarresProduit(p).length === 0).length,
+    [company.products]
+  );
+
+  const genererCodesManquantsCatalogue = async () => {
+    if (generationManquantsEnCours || nbProduitsSansCodeBarre === 0) return;
+    setGenerationManquantsEnCours(true);
+    try {
+      const res = await clientApi.genererCodesBarresManquants(false);
+      if (!res.ok) {
+        afficherNotification({
+          title: res.error || 'Impossible de générer les codes-barres manquants.',
+          variant: 'erreur',
+        });
+        return;
+      }
+      await initialiserDepuisApi();
+      afficherNotification({
+        title: `${res.count} code(s)-barres EAN-13 interne(s) généré(s).`,
+        variant: 'succes',
+      });
+    } finally {
+      setGenerationManquantsEnCours(false);
+    }
+  };
 
   const invoices = useMemo(
     () =>
@@ -277,7 +328,9 @@ export function PageVentes() {
             )}
             searchPlaceholder={vt.searchFactures}
             searchFilter={(r, q) =>
-              r.number.toLowerCase().includes(q) || getCustomerName(r.customerId).toLowerCase().includes(q)
+              r.number.toLowerCase().includes(q) ||
+              getCustomerName(r.customerId).toLowerCase().includes(q) ||
+              (r.lines || []).some((l) => (l.description || '').toLowerCase().includes(q))
             }
             columns={[
               {
@@ -315,6 +368,37 @@ export function PageVentes() {
                 header: vt.colClient,
                 sortValue: (r) => getCustomerName(r.customerId),
                 render: (r) => <span className="text-xs font-medium">{getCustomerName(r.customerId)}</span>,
+              },
+              {
+                key: 'articles',
+                header: vt.colArticles,
+                sortValue: (r) => r.lines?.[0]?.description || '',
+                render: (r) => {
+                  const lignes = (r.lines || []).filter((l) => (l.description || '').trim().length > 0);
+                  if (lignes.length === 0) {
+                    return <span className="text-xs text-slate-400">—</span>;
+                  }
+                  const premier = lignes[0].description.trim();
+                  const autres = lignes.length - 1;
+                  const infoBulle = lignes
+                    .map((l) => `${l.quantity} × ${l.description.trim()}`)
+                    .join('\n');
+                  return (
+                    <div
+                      className="flex items-center gap-1.5 min-w-0 max-w-[240px]"
+                      title={infoBulle}
+                    >
+                      <span className="text-xs text-slate-700 dark:text-slate-200 truncate">
+                        {premier}
+                      </span>
+                      {autres > 0 && (
+                        <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-mono font-semibold text-slate-600 dark:text-slate-300">
+                          +{autres}
+                        </span>
+                      )}
+                    </div>
+                  );
+                },
               },
               {
                 key: 'total',
@@ -705,19 +789,78 @@ export function PageVentes() {
       {/* ONGLET 4 : PRODUITS & SERVICES */}
       {tab === 'produits' && (
         <div className="space-y-3">
-          <div className="flex justify-end">
-            <BoutonPrincipal onClick={() => definirModaleRapide('product')}>
-              <Plus className="w-4 h-4" /> {vt.nouveauProduit}
-            </BoutonPrincipal>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {peutGererProduits && nbProduitsSansCodeBarre > 0 && (
+              <BoutonSecondaire
+                onClick={genererCodesManquantsCatalogue}
+                disabled={generationManquantsEnCours}
+              >
+                <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                {generationManquantsEnCours
+                  ? 'Génération…'
+                  : `Générer les codes manquants (${nbProduitsSansCodeBarre})`}
+              </BoutonSecondaire>
+            )}
+            {peutGererProduits && (
+              <BoutonSecondaire onClick={() => setImportProduitsOuvert(true)}>
+                <Upload className="w-4 h-4" />
+                Importer Excel / CSV
+              </BoutonSecondaire>
+            )}
+            {peutGererProduits && (
+              <BoutonPrincipal onClick={() => definirModaleRapide('product')}>
+                <Plus className="w-4 h-4" /> {vt.nouveauProduit}
+              </BoutonPrincipal>
+            )}
           </div>
           <TableauDonnees
             data={company.products}
             searchPlaceholder={vt.searchProduits}
-            searchFilter={(r, q) =>
-              r.name.toLowerCase().includes(q) || r.sku.toLowerCase().includes(q) || r.category.toLowerCase().includes(q)
-            }
+            searchFilter={(r, q) => {
+              const qCode = normaliserCodeBarreStrict(q).toLowerCase();
+              const codes = listerCodesBarresProduit(r);
+              return (
+                r.name.toLowerCase().includes(q) ||
+                r.sku.toLowerCase().includes(q) ||
+                r.category.toLowerCase().includes(q) ||
+                (Boolean(qCode) &&
+                  (codes.some((c) => c.toLowerCase().includes(qCode)) ||
+                    produitPossedeCodeBarre(r, qCode)))
+              );
+            }}
             columns={[
               { key: 'sku', header: vt.colRef, render: (p) => <span className="font-mono text-xs">{p.sku}</span> },
+              {
+                key: 'barcode',
+                header: vt.colCodeBarres,
+                sortValue: (p) => p.barcode || '',
+                render: (p) => {
+                  const codes = listerCodesBarresProduit(p);
+                  const principal = p.barcode || codes[0] || '';
+                  if (!principal) return <span className="text-xs text-slate-400">—</span>;
+                  const src = deduireSourceCodeBarre(principal, p.barcodeSource);
+                  const nbSup = Math.max(0, codes.length - 1);
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-xs tabular-nums text-slate-700 dark:text-slate-200">
+                        {principal}
+                      </span>
+                      <span
+                        className={`text-[10px] px-1 py-0.5 rounded font-medium ${
+                          src === 'GENERE'
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {src === 'GENERE' ? 'Généré' : 'Fabricant'}
+                      </span>
+                      {nbSup > 0 && (
+                        <span className="text-[10px] font-mono text-slate-500">+{nbSup}</span>
+                      )}
+                    </div>
+                  );
+                },
+              },
               {
                 key: 'name',
                 header: vt.colProduitService,
@@ -744,6 +887,37 @@ export function PageVentes() {
                   ) : (
                     <span className="text-xs text-slate-400">{vt.serviceLabel}</span>
                   ),
+              },
+              {
+                key: 'actions',
+                header: vt.colActions,
+                align: 'right',
+                render: (p) => (
+                  <div className="inline-flex items-center gap-1">
+                    {Boolean(p.barcode || (p.barcodes && p.barcodes.length > 0)) && (
+                      <button
+                        type="button"
+                        onClick={() => setLabelProduct(p)}
+                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                        title="Imprimer l'étiquette code-barres"
+                        aria-label={`Imprimer l'étiquette de ${p.name}`}
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {peutGererProduits && (
+                      <button
+                        type="button"
+                        onClick={() => setEditingProduct(p)}
+                        className="p-1.5 text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
+                        title={vt.modifierProduit}
+                        aria-label={vt.modifierProduit}
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ),
               },
             ]}
           />
@@ -830,6 +1004,13 @@ export function PageVentes() {
           docType={editingDoc.type}
           initialDoc={editingDoc}
           onClose={() => setEditingDoc(null)}
+        />
+      )}
+
+      {editingProduct && (
+        <ModaleProduit
+          produitInitial={editingProduct}
+          onClose={() => setEditingProduct(null)}
         />
       )}
 
@@ -929,6 +1110,33 @@ export function PageVentes() {
           </Modale>
         );
       })()}
+
+      <ModaleImportProduits
+        open={importProduitsOuvert}
+        onClose={() => setImportProduitsOuvert(false)}
+      />
+
+      {labelProduct && (
+        <Modale
+          open={true}
+          onClose={() => setLabelProduct(null)}
+          title={`Étiquette code-barres — ${labelProduct.name}`}
+          maxWidthClass="max-w-md"
+        >
+          <ApercuCodeBarre
+            code={labelProduct.barcode || labelProduct.barcodes?.[0]?.code || ''}
+            type={labelProduct.barcodeType || labelProduct.barcodes?.[0]?.type}
+            source={deduireSourceCodeBarre(
+              labelProduct.barcode || labelProduct.barcodes?.[0]?.code || '',
+              labelProduct.barcodeSource || labelProduct.barcodes?.[0]?.source
+            )}
+            nomProduit={labelProduct.name}
+            sku={labelProduct.sku}
+            prixFormate={formaterMontant(labelProduct.salePriceCents, baseCurrency)}
+            nomEntreprise={company.settings.name}
+          />
+        </Modale>
+      )}
     </div>
   );
 }

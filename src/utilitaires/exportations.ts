@@ -18,6 +18,11 @@ import type {
   EncaissementClient,
   ParametresEntreprise,
 } from '../types/comptabilite';
+import type {
+  LargeurPapierThermique,
+  LibellesTicketThermique,
+  TicketPosDonnees,
+} from '../services/servicePosHorsLigne';
 import {
   genererLignesModeleImportMassePaie,
   type TypeImportMassePaie,
@@ -275,7 +280,33 @@ export function genererPdfDocumentVente(parametres: {
     pdf.line(16, y - 3, 194, y - 3);
   }
 
-  // Totaux
+  // Totaux & informations de règlement (incluant rendu monnaie POS)
+  const cf = doc.customFields || {};
+  const paymentMethod = String(cf.paymentMethod || '').trim().toLowerCase();
+  const paymentChannelLabel = String(cf.paymentChannelLabel || '').trim();
+  const parsedTendered =
+    cf.amountTenderedCents !== undefined && cf.amountTenderedCents !== ''
+      ? Number(cf.amountTenderedCents)
+      : NaN;
+  const parsedChange =
+    cf.changeDueCents !== undefined && cf.changeDueCents !== ''
+      ? Number(cf.changeDueCents)
+      : NaN;
+  const hasAmountTendered = Number.isFinite(parsedTendered) && parsedTendered > 0;
+  const changeDueCents = Number.isFinite(parsedChange) ? Math.max(0, Math.round(parsedChange)) : 0;
+  const showCashChange = hasAmountTendered && (paymentMethod === 'especes' || changeDueCents > 0);
+  const discountTotalCents = Math.max(0, Math.round(Number(doc.discountTotalCents || 0)));
+
+  const hauteurBlocTotaux =
+    38 +
+    (discountTotalCents > 0 ? 6 : 0) +
+    (paymentChannelLabel ? 6 : 0) +
+    (showCashChange ? 12 : 0);
+  if (y + hauteurBlocTotaux > 264) {
+    pdf.addPage();
+    y = 20;
+  }
+
   y += 6;
   const xLibelle = 148;
   const xVal = 191;
@@ -284,6 +315,13 @@ export function genererPdfDocumentVente(parametres: {
   ecrireTextePdf(pdf, d.sousTotalHtColon, xLibelle, y, { align: 'right' });
   ecrireTextePdf(pdf, formaterMontant(doc.subtotalCents, doc.currency), xVal, y, { align: 'right' });
   y += 6;
+  if (discountTotalCents > 0) {
+    ecrireTextePdf(pdf, d.remiseColon, xLibelle, y, { align: 'right' });
+    ecrireTextePdf(pdf, `-${formaterMontant(discountTotalCents, doc.currency)}`, xVal, y, {
+      align: 'right',
+    });
+    y += 6;
+  }
   ecrireTextePdf(pdf, traduire('exportsPdf.taxesColon', { label: libelleTaxe }), xLibelle, y, { align: 'right' });
   ecrireTextePdf(pdf, formaterMontant(doc.taxTotalCents, doc.currency), xVal, y, { align: 'right' });
   y += 7;
@@ -299,7 +337,25 @@ export function genererPdfDocumentVente(parametres: {
   ecrireTextePdf(pdf, d.dejaRegleColon, xLibelle, y, { align: 'right' });
   ecrireTextePdf(pdf, formaterMontant(doc.paidCents, doc.currency), xVal, y, { align: 'right' });
   y += 6;
+  if (paymentChannelLabel) {
+    ecrireTextePdf(pdf, d.modePaiementColon, xLibelle, y, { align: 'right' });
+    ecrireTextePdf(pdf, paymentChannelLabel, xVal, y, { align: 'right' });
+    y += 6;
+  }
+  if (showCashChange) {
+    ecrireTextePdf(pdf, d.montantRemisColon, xLibelle, y, { align: 'right' });
+    ecrireTextePdf(pdf, formaterMontant(Math.round(parsedTendered), doc.currency), xVal, y, {
+      align: 'right',
+    });
+    y += 6;
+    pdf.setFont('helvetica', 'bold');
+    pdf.setTextColor(5, 150, 105);
+    ecrireTextePdf(pdf, d.monnaieRendueColon, xLibelle, y, { align: 'right' });
+    ecrireTextePdf(pdf, formaterMontant(changeDueCents, doc.currency), xVal, y, { align: 'right' });
+    y += 6;
+  }
   pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(9);
   pdf.setTextColor(15, 23, 42);
   ecrireTextePdf(pdf, d.netAPayerColon, xLibelle, y, { align: 'right' });
   ecrireTextePdf(
@@ -311,13 +367,216 @@ export function genererPdfDocumentVente(parametres: {
   );
 
   // Pied de page légal
+  const notesNettoyees = (doc.notes || '').replace(/\s*\[POS:[^\]]+\]\s*/g, ' ').trim();
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(8);
   pdf.setTextColor(100, 116, 139);
-  ecrireTextePdf(pdf, doc.notes || company.defaultInvoiceTerms, 16, 272, { maxWidth: 178 });
+  ecrireTextePdf(pdf, notesNettoyees || company.defaultInvoiceTerms, 16, 272, { maxWidth: 178 });
   ecrireTextePdf(pdf, doc.legalMentions || company.defaultLegalMentions, 16, 282, { maxWidth: 178 });
 
   pdf.save(`${doc.number}.pdf`);
+}
+
+/** Génère un PDF au format ticket thermique (58 mm ou 80 mm) incluant le montant remis et la monnaie rendue. */
+export function genererPdfTicketThermique(
+  ticket: TicketPosDonnees,
+  largeurMm: LargeurPapierThermique,
+  libelles: LibellesTicketThermique
+): void {
+  const marge = largeurMm === 58 ? 3 : 4;
+  const largeurUtile = largeurMm - marge * 2;
+  const xCentre = largeurMm / 2;
+  const xDroite = largeurMm - marge;
+  const devise = ticket.currency as CodeDevise;
+  const afficherRendu = ticket.paymentMethod === 'especes' || ticket.changeDueCents > 0;
+  const fontBase = largeurMm === 58 ? 7.2 : 8.2;
+  const fontSmall = largeurMm === 58 ? 6.4 : 7.2;
+  const fontTitle = largeurMm === 58 ? 9.5 : 10.8;
+  const fontGrand = largeurMm === 58 ? 8.8 : 9.8;
+  const pasLigne = largeurMm === 58 ? 3.5 : 3.9;
+
+  const dateAff = (() => {
+    const dt = new Date(ticket.occurredAt);
+    if (Number.isNaN(dt.getTime())) return ticket.date;
+    return `${ticket.date} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+  })();
+
+  // Calcul préalable de la hauteur nécessaire pour éviter toute coupure
+  const mesure = new jsPDF({ unit: 'mm', orientation: 'portrait', format: [largeurMm, 200] });
+  mesure.setFont('courier', 'bold');
+  mesure.setFontSize(fontBase);
+  let lignesArticles = 0;
+  for (const l of ticket.lines) {
+    const wrapped = mesure.splitTextToSize(normaliserTextePdf(l.description), largeurUtile) as string[];
+    lignesArticles += Math.max(1, wrapped.length) + 1.25;
+  }
+  const lignesEntete =
+    2 +
+    (ticket.companyAddress ? 1.5 : 0) +
+    (ticket.companyPhone ? 1 : 0) +
+    (ticket.companyNif ? 1 : 0);
+  const lignesTotaux =
+    3 +
+    (ticket.discountTotalCents > 0 ? 1 : 0) +
+    (ticket.taxTotalCents > 0 ? 1 : 0) +
+    (afficherRendu ? 2.4 : 0) +
+    (ticket.isOfflinePending ? 2.5 : 0);
+  const hauteurMm = Math.max(
+    90,
+    Math.ceil(28 + (lignesEntete + 6 + lignesArticles + lignesTotaux + 3) * pasLigne)
+  );
+
+  const pdf = new jsPDF({ unit: 'mm', orientation: 'portrait', format: [largeurMm, hauteurMm] });
+  pdf.setTextColor(0, 0, 0);
+  let y = 7;
+
+  const tracerLigne = (epaisseur = 0.25, pointille = true) => {
+    pdf.setDrawColor(0, 0, 0);
+    pdf.setLineWidth(epaisseur);
+    if (pointille) {
+      pdf.setLineDashPattern([1, 1], 0);
+    } else {
+      pdf.setLineDashPattern([], 0);
+    }
+    pdf.line(marge, y, xDroite, y);
+    pdf.setLineDashPattern([], 0);
+    y += 3.2;
+  };
+
+  // En-tête entreprise
+  pdf.setFont('courier', 'bold');
+  pdf.setFontSize(fontTitle);
+  const nomLignes = pdf.splitTextToSize(normaliserTextePdf(ticket.companyName), largeurUtile) as string[];
+  for (const nl of nomLignes) {
+    pdf.text(nl, xCentre, y, { align: 'center' });
+    y += pasLigne + 0.4;
+  }
+  pdf.setFont('courier', 'normal');
+  pdf.setFontSize(fontSmall);
+  if (ticket.companyAddress) {
+    const adrLignes = pdf.splitTextToSize(normaliserTextePdf(ticket.companyAddress), largeurUtile) as string[];
+    for (const al of adrLignes) {
+      pdf.text(al, xCentre, y, { align: 'center' });
+      y += pasLigne - 0.5;
+    }
+  }
+  if (ticket.companyPhone) {
+    ecrireTextePdf(pdf, ticket.companyPhone, xCentre, y, { align: 'center' });
+    y += pasLigne - 0.5;
+  }
+  if (ticket.companyNif) {
+    ecrireTextePdf(pdf, `${libelles.nif}: ${ticket.companyNif}`, xCentre, y, { align: 'center' });
+    y += pasLigne - 0.5;
+  }
+
+  y += 0.8;
+  tracerLigne(0.45, false);
+
+  pdf.setFont('courier', 'bold');
+  pdf.setFontSize(fontBase + 0.4);
+  ecrireTextePdf(pdf, libelles.recuVente, xCentre, y, { align: 'center' });
+  y += pasLigne;
+  tracerLigne(0.25, true);
+
+  // Métadonnées du ticket
+  const ligneMeta = (label: string, val: string, boldVal = false) => {
+    pdf.setFont('courier', 'normal');
+    pdf.setFontSize(fontSmall);
+    ecrireTextePdf(pdf, `${label}:`, marge, y);
+    pdf.setFont('courier', boldVal ? 'bold' : 'normal');
+    ecrireTextePdf(pdf, val, xDroite, y, { align: 'right' });
+    y += pasLigne - 0.3;
+  };
+  ligneMeta(libelles.numero, ticket.receiptNumber, true);
+  ligneMeta(libelles.date, dateAff);
+  ligneMeta(libelles.caissier, ticket.cashierName.slice(0, largeurMm === 58 ? 20 : 28));
+  ligneMeta(libelles.client, ticket.customerName.slice(0, largeurMm === 58 ? 20 : 28));
+
+  tracerLigne(0.25, true);
+
+  // En-tête articles
+  pdf.setFont('courier', 'bold');
+  pdf.setFontSize(fontSmall);
+  ecrireTextePdf(pdf, `${libelles.article} / ${libelles.qte}`, marge, y);
+  ecrireTextePdf(pdf, libelles.total, xDroite, y, { align: 'right' });
+  y += pasLigne;
+
+  // Lignes d'articles
+  for (const l of ticket.lines) {
+    pdf.setFont('courier', 'bold');
+    pdf.setFontSize(fontBase);
+    const wrapped = pdf.splitTextToSize(normaliserTextePdf(l.description), largeurUtile) as string[];
+    for (const wl of wrapped) {
+      pdf.text(wl, marge, y);
+      y += pasLigne - 0.3;
+    }
+    const rem = l.discountPercent > 0 ? ` (-${Number(l.discountPercent).toFixed(0)}%)` : '';
+    const detail = `${l.quantity} x ${formaterMontant(l.unitPriceCents, devise)}${rem}`;
+    pdf.setFont('courier', 'normal');
+    pdf.setFontSize(fontSmall);
+    ecrireTextePdf(pdf, detail, marge, y);
+    ecrireTextePdf(pdf, formaterMontant(l.totalCents, devise), xDroite, y, { align: 'right' });
+    y += pasLigne + 0.3;
+  }
+
+  tracerLigne(0.25, true);
+
+  // Totaux
+  const ligneTotal = (label: string, val: string, bold = false, size = fontBase) => {
+    pdf.setFont('courier', bold ? 'bold' : 'normal');
+    pdf.setFontSize(size);
+    ecrireTextePdf(pdf, label, marge, y);
+    ecrireTextePdf(pdf, val, xDroite, y, { align: 'right' });
+    y += pasLigne + (bold ? 0.5 : -0.1);
+  };
+  ligneTotal(libelles.sousTotal, formaterMontant(ticket.subtotalCents, devise));
+  if (ticket.discountTotalCents > 0) {
+    ligneTotal(libelles.remise, `-${formaterMontant(ticket.discountTotalCents, devise)}`);
+  }
+  if (ticket.taxTotalCents > 0) {
+    ligneTotal(libelles.taxe, formaterMontant(ticket.taxTotalCents, devise));
+  }
+  y += 0.6;
+  ligneTotal(libelles.netAPayer, formaterMontant(ticket.totalCents, devise), true, fontGrand);
+
+  tracerLigne(0.25, true);
+
+  // Règlement & monnaie rendue
+  ligneTotal(libelles.paiement, ticket.paymentChannelLabel, true, fontSmall + 0.3);
+  if (afficherRendu) {
+    ligneTotal(libelles.remis, formaterMontant(ticket.amountTenderedCents, devise), false, fontSmall + 0.3);
+    ligneTotal(libelles.rendu, formaterMontant(ticket.changeDueCents, devise), true, fontBase + 0.2);
+  }
+
+  if (ticket.isOfflinePending) {
+    y += 1;
+    pdf.setLineDashPattern([1, 1], 0);
+    pdf.setLineWidth(0.25);
+    const noteLignes = pdf.splitTextToSize(normaliserTextePdf(libelles.horsLigneNote), largeurUtile - 3) as string[];
+    const hBox = Math.max(6, noteLignes.length * (pasLigne - 0.5) + 3);
+    pdf.rect(marge, y - 1.5, largeurUtile, hBox);
+    pdf.setLineDashPattern([], 0);
+    pdf.setFont('courier', 'bold');
+    pdf.setFontSize(fontSmall - 0.5);
+    let yBox = y + 2;
+    for (const nl of noteLignes) {
+      pdf.text(nl, xCentre, yBox, { align: 'center' });
+      yBox += pasLigne - 0.5;
+    }
+    y += hBox + 1.5;
+  }
+
+  tracerLigne(0.25, true);
+  pdf.setFont('courier', 'normal');
+  pdf.setFontSize(fontSmall);
+  const merciLignes = pdf.splitTextToSize(normaliserTextePdf(libelles.merci), largeurUtile) as string[];
+  for (const ml of merciLignes) {
+    pdf.text(ml, xCentre, y, { align: 'center' });
+    y += pasLigne - 0.4;
+  }
+
+  const nomPropre = (ticket.receiptNumber || 'ticket_pos').replace(/[^A-Za-z0-9._-]/g, '_');
+  pdf.save(`${nomPropre}.pdf`);
 }
 
 /** Génère un bulletin de paie individuel PDF A4. */

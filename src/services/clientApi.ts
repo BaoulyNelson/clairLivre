@@ -22,6 +22,9 @@ import type {
   PaiementAbonnement,
   ParametresEntreprise,
   PlanAbonnement,
+  Produit,
+  SourceCodeBarre,
+  TypeCodeBarre,
   TypeRole,
   UtilisateurResumePlateforme,
 } from '../types/comptabilite';
@@ -284,7 +287,7 @@ async function appelApi<T>(
 
   const methode = (init.method || 'GET').toUpperCase();
   const entetes = new Headers(init.headers);
-  if (!entetes.has('Content-Type') && init.body) {
+  if (!entetes.has('Content-Type') && init.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData)) {
     entetes.set('Content-Type', 'application/json');
   }
   if (!entetes.has('X-Requested-With')) {
@@ -2690,6 +2693,263 @@ export const clientApi = {
       rejectedCount: res.data.rejectedCount || 0,
       created: Array.isArray(res.data.created) ? res.data.created : [],
       rejected: Array.isArray(res.data.rejected) ? res.data.rejected : [],
+      workspace: res.data.workspace,
+    };
+  },
+
+  async genererCodeBarreProduit(options?: {
+    produitId?: string;
+    principal?: boolean;
+  }): Promise<{
+    ok: boolean;
+    status: number;
+    code?: string;
+    type?: TypeCodeBarre;
+    source?: SourceCodeBarre;
+    sequence?: number;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      code?: string;
+      type?: TypeCodeBarre;
+      source?: SourceCodeBarre;
+      sequence?: number;
+      detail?: string;
+      error?: string;
+    }>('/api/v1/ventes/produits/generer-code-barre/', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(options?.produitId ? { produit_id: options.produitId } : {}),
+        ...(options?.principal !== undefined ? { principal: options.principal } : {}),
+      }),
+    });
+    if (!res.ok || !res.data.code) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(
+          res.data,
+          res.status === 0
+            ? 'Connexion impossible : générez un code-barres une fois connecté au serveur.'
+            : 'Impossible de générer un code-barres.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      code: res.data.code,
+      type: res.data.type || 'EAN13',
+      source: res.data.source || 'GENERE',
+      sequence: res.data.sequence,
+    };
+  },
+
+  async rechercherProduitParCodeBarre(code: string): Promise<{
+    ok: boolean;
+    status: number;
+    produit?: Produit;
+    notFound?: boolean;
+    networkError?: boolean;
+    error?: string;
+  }> {
+    const clean = encodeURIComponent(code.trim());
+    const res = await appelApi<Record<string, unknown>>(
+      `/api/v1/ventes/produits/par-code-barre/${clean}/`,
+      { method: 'GET' }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        notFound: res.status === 404,
+        networkError: res.status === 0 || res.status >= 500,
+        error: extraireMessageErreurApi(
+          res.data,
+          res.status === 404
+            ? `Aucun produit trouvé pour le code-barres « ${code.trim()} ».`
+            : 'Erreur réseau lors de la recherche du code-barres.'
+        ),
+      };
+    }
+    const d = res.data;
+    const codesRaw = Array.isArray(d.barcodes)
+      ? d.barcodes
+      : Array.isArray(d.codes_barres)
+        ? d.codes_barres
+        : [];
+    const produit: Produit = {
+      id: String(d.id || ''),
+      sku: String(d.sku || ''),
+      barcode: d.barcode ? String(d.barcode) : undefined,
+      barcodeType: (d.barcodeType as TypeCodeBarre) || (codesRaw[0]?.type as TypeCodeBarre) || undefined,
+      barcodeSource:
+        (d.barcodeSource as SourceCodeBarre) || (codesRaw[0]?.source as SourceCodeBarre) || undefined,
+      barcodes: codesRaw.map((cb: Record<string, unknown>) => ({
+        id: cb.id ? String(cb.id) : undefined,
+        code: String(cb.code || ''),
+        type: (cb.type as TypeCodeBarre) || 'CODE128',
+        source: (cb.source as SourceCodeBarre) || 'FABRICANT',
+        principal: Boolean(cb.principal),
+        createdAt: cb.createdAt ? String(cb.createdAt) : cb.created_at ? String(cb.created_at) : undefined,
+      })),
+      name: String(d.name || ''),
+      description: String(d.description || ''),
+      type: (d.type === 'service' || d.type === 'lot' ? d.type : 'produit'),
+      category: String(d.category || 'Général'),
+      unit: String(d.unit || 'Pièce'),
+      salePriceCents: Number(d.salePriceCents ?? d.sale_price_cents ?? 0),
+      purchaseCostCents: Number(d.purchaseCostCents ?? d.purchase_cost_cents ?? 0),
+      taxRateId: String(d.taxRateId ?? d.tax_rate_id ?? ''),
+      salesAccountId: String(d.salesAccountId ?? d.sales_account_id ?? 'acc_4100'),
+      cogsAccountId: String(d.cogsAccountId ?? d.cogs_account_id ?? 'acc_5100'),
+      inventoryAccountId: String(d.inventoryAccountId ?? d.inventory_account_id ?? 'acc_1300'),
+      trackInventory: Boolean(d.trackInventory ?? d.track_inventory ?? d.type !== 'service'),
+      stockQty: Number(d.stockQty ?? d.stock_qty ?? 0),
+      reorderPoint: Number(d.reorderPoint ?? d.reorder_point ?? 0),
+      isActive: (d.isActive ?? d.is_active) !== false,
+    };
+    return { ok: true, status: res.status, produit };
+  },
+
+  async verifierDoublonCodeBarre(parametres: {
+    code: string;
+    type?: TypeCodeBarre | '' | null;
+    exclureProduitId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    valide: boolean;
+    codeNormalise: string;
+    typeDetecte: TypeCodeBarre | null;
+    convertiDepuisIsbn10: boolean;
+    erreur: string | null;
+    existe: boolean;
+    doublon: { id: string; name: string; sku: string; code: string } | null;
+  }> {
+    const qs = new URLSearchParams({ code: parametres.code });
+    if (parametres.type) qs.set('type', parametres.type);
+    if (parametres.exclureProduitId) qs.set('exclure_produit_id', parametres.exclureProduitId);
+    const res = await appelApi<{
+      valide?: boolean;
+      code_normalise?: string;
+      type_detecte?: TypeCodeBarre | null;
+      converti_depuis_isbn10?: boolean;
+      erreur?: string | null;
+      existe?: boolean;
+      doublon?: { id: string; name: string; sku: string; code: string } | null;
+    }>(`/api/v1/ventes/produits/verifier-code-barre/?${qs.toString()}`, { method: 'GET' });
+    if (!res.ok) {
+      return {
+        ok: false,
+        valide: true,
+        codeNormalise: parametres.code,
+        typeDetecte: null,
+        convertiDepuisIsbn10: false,
+        erreur: null,
+        existe: false,
+        doublon: null,
+      };
+    }
+    return {
+      ok: true,
+      valide: res.data.valide !== false,
+      codeNormalise: String(res.data.code_normalise || ''),
+      typeDetecte: res.data.type_detecte || null,
+      convertiDepuisIsbn10: Boolean(res.data.converti_depuis_isbn10),
+      erreur: res.data.erreur || null,
+      existe: Boolean(res.data.existe),
+      doublon: res.data.doublon || null,
+    };
+  },
+
+  async genererCodesBarresManquants(simulation = false): Promise<{
+    ok: boolean;
+    count: number;
+    produits: Array<{ id: string; sku: string; name: string; code: string }>;
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      count?: number;
+      produits?: Array<{ id: string; sku: string; name: string; code: string }>;
+      workspace?: InstantaneEspace;
+      detail?: string;
+      error?: string;
+    }>('/api/v1/ventes/produits/generer-codes-manquants/', {
+      method: 'POST',
+      body: JSON.stringify({ simulation }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        count: 0,
+        produits: [],
+        error: extraireMessageErreurApi(
+          res.data,
+          'Impossible de générer les codes-barres manquants.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      count: Number(res.data.count || 0),
+      produits: Array.isArray(res.data.produits) ? res.data.produits : [],
+      workspace: res.data.workspace,
+    };
+  },
+
+  async importerProduitsAvecCodesBarres(payload: {
+    lignes: Record<string, unknown>[];
+    genererManquants: boolean;
+    simulation?: boolean;
+  }): Promise<{
+    ok: boolean;
+    nbCrees: number;
+    nbErreurs: number;
+    nbSansCode: number;
+    crees: unknown[];
+    erreurs: Array<{ ligne: number; name: string; sku: string; barcode: string; erreurs: string[] }>;
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      nb_crees?: number;
+      nb_erreurs?: number;
+      nb_sans_code?: number;
+      crees?: unknown[];
+      erreurs?: Array<{ ligne: number; name: string; sku: string; barcode: string; erreurs: string[] }>;
+      workspace?: InstantaneEspace;
+      detail?: string;
+      error?: string;
+    }>('/api/v1/ventes/produits/importer/', {
+      method: 'POST',
+      body: JSON.stringify({
+        lignes: payload.lignes,
+        generer_manquants: payload.genererManquants,
+        simulation: Boolean(payload.simulation),
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        nbCrees: Number(res.data.nb_crees || 0),
+        nbErreurs: Number(res.data.nb_erreurs || 0),
+        nbSansCode: Number(res.data.nb_sans_code || 0),
+        crees: Array.isArray(res.data.crees) ? res.data.crees : [],
+        erreurs: Array.isArray(res.data.erreurs) ? res.data.erreurs : [],
+        error: extraireMessageErreurApi(res.data, "Impossible d'importer ces produits."),
+      };
+    }
+    return {
+      ok: true,
+      nbCrees: Number(res.data.nb_crees || 0),
+      nbErreurs: Number(res.data.nb_erreurs || 0),
+      nbSansCode: Number(res.data.nb_sans_code || 0),
+      crees: Array.isArray(res.data.crees) ? res.data.crees : [],
+      erreurs: Array.isArray(res.data.erreurs) ? res.data.erreurs : [],
       workspace: res.data.workspace,
     };
   },

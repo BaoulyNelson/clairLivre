@@ -8256,6 +8256,580 @@ async function demarrerServeur(): Promise<void> {
       });
     });
 
+    // =========================================================================
+    // GESTION DES CODES-BARRES PRODUITS (PARITÉ COMPLÈTE DJANGO/DRF)
+    // =========================================================================
+    const verrousCodeBarreEntreprise = new Map<string, Promise<unknown>>();
+    const executerAvecVerrouCodeBarre = async <T,>(companyId: string, fn: () => Promise<T>): Promise<T> => {
+      const precedent = verrousCodeBarreEntreprise.get(companyId) || Promise.resolve();
+      const suivant = precedent.then(fn, fn);
+      verrousCodeBarreEntreprise.set(companyId, suivant.catch(() => undefined));
+      return suivant;
+    };
+
+    const ROLES_GESTION_PRODUITS_CB = new Set([
+      'Propriétaire',
+      'Administrateur',
+      'Comptable',
+      'Gestionnaire de ventes',
+    ]);
+    const calculerCleEan13Srv = (base12: string): string => {
+      let s = 0;
+      for (let i = 0; i < 12; i += 1) s += Number(base12[i]) * (i % 2 === 0 ? 1 : 3);
+      return String((10 - (s % 10)) % 10);
+    };
+    const calculerCleUpcaSrv = (base11: string): string => {
+      let s = 0;
+      for (let i = 0; i < 11; i += 1) s += Number(base11[i]) * (i % 2 === 0 ? 3 : 1);
+      return String((10 - (s % 10)) % 10);
+    };
+    const estIsbn10ValideSrv = (code: string): boolean => {
+      const c = code.toUpperCase();
+      if (!/^\d{9}[\dX]$/.test(c)) return false;
+      let s = 0;
+      for (let i = 0; i < 9; i += 1) s += Number(c[i]) * (10 - i);
+      s += c[9] === 'X' ? 10 : Number(c[9]);
+      return s % 11 === 0;
+    };
+    const normaliserCbSrv = (val: unknown): { ok: true; code: string } | { ok: false; erreur: string } => {
+      if (val === null || val === undefined) return { ok: true, code: '' };
+      if (typeof val === 'number' || typeof val === 'boolean') {
+        return {
+          ok: false,
+          erreur: 'Le code-barres doit être fourni sous forme de texte pour préserver les zéros initiaux.',
+        };
+      }
+      const txt = String(val).trim();
+      if (/^\d+[.,]\d+[eE][+-]?\d+$/.test(txt)) {
+        return { ok: false, erreur: `Le code « ${txt} » est en notation scientifique. Formatez la colonne en Texte.` };
+      }
+      if (/^\d+\.0+$/.test(txt)) {
+        return { ok: false, erreur: `Le code « ${txt} » contient un suffixe .0 issu d'un tableur.` };
+      }
+      const clean = txt.replace(/[\s\u00A0\u202F\u2009\u2007\-–—\u0000-\u001F\u007F]+/g, '');
+      return { ok: true, code: /^\d+$/.test(clean) ? clean : clean.toUpperCase() };
+    };
+    const validerCbSrv = (
+      val: unknown,
+      typeDemande?: string | null
+    ): { ok: true; code: string; type: string; convertiDepuisIsbn10: boolean } | { ok: false; erreur: string } => {
+      const norm = normaliserCbSrv(val);
+      if (!norm.ok) return norm;
+      const code = norm.code;
+      if (!code) return { ok: false, erreur: 'Le code-barres ne peut pas être vide.' };
+      if (code.length > 64) return { ok: false, erreur: 'Le code-barres dépasse 64 caractères.' };
+      const t = String(typeDemande || '').trim().toUpperCase();
+      if (t === 'INTERNE' || t === 'CODE128') {
+        if (!/^[\x21-\x7E]+$/.test(code)) {
+          return { ok: false, erreur: 'Utilisez uniquement des caractères ASCII imprimables sans accents.' };
+        }
+        return { ok: true, code: code.toUpperCase(), type: t, convertiDepuisIsbn10: false };
+      }
+      if (t === 'ISBN13' || (!t && /^\d{9}[\dX]$/.test(code) && estIsbn10ValideSrv(code))) {
+        if (/^\d{9}[\dX]$/.test(code)) {
+          if (!estIsbn10ValideSrv(code)) {
+            return { ok: false, erreur: `Clé de contrôle ISBN-10 invalide pour « ${code} ».` };
+          }
+          const base12 = `978${code.slice(0, 9)}`;
+          return { ok: true, code: `${base12}${calculerCleEan13Srv(base12)}`, type: 'ISBN13', convertiDepuisIsbn10: true };
+        }
+        if (!/^(978|979)\d{10}$/.test(code)) {
+          return { ok: false, erreur: 'Un ISBN-13 doit contenir 13 chiffres commençant par 978 ou 979.' };
+        }
+        const att = calculerCleEan13Srv(code.slice(0, 12));
+        if (code[12] !== att) {
+          return { ok: false, erreur: `Clé de contrôle ISBN-13 invalide pour « ${code} » (attendue : ${att}, reçue : ${code[12]}).` };
+        }
+        return { ok: true, code, type: 'ISBN13', convertiDepuisIsbn10: false };
+      }
+      if (t === 'EAN13' || (!t && /^\d{13}$/.test(code))) {
+        if (!/^\d{13}$/.test(code)) return { ok: false, erreur: 'Un code EAN-13 doit contenir exactement 13 chiffres.' };
+        const att = calculerCleEan13Srv(code.slice(0, 12));
+        const estIsbn = code.startsWith('978') || code.startsWith('979');
+        if (code[12] !== att) {
+          return {
+            ok: false,
+            erreur: `Clé de contrôle ${estIsbn ? 'ISBN-13' : 'EAN-13'} invalide pour « ${code} » (attendue : ${att}, reçue : ${code[12]}). Sélectionnez INTERNE ou CODE128 pour un code libre.`,
+          };
+        }
+        return { ok: true, code, type: estIsbn ? 'ISBN13' : 'EAN13', convertiDepuisIsbn10: false };
+      }
+      if (t === 'UPC_A' || (!t && /^\d{12}$/.test(code))) {
+        if (!/^\d{12}$/.test(code)) return { ok: false, erreur: 'Un code UPC-A doit contenir exactement 12 chiffres.' };
+        const att = calculerCleUpcaSrv(code.slice(0, 11));
+        if (code[11] !== att) {
+          return {
+            ok: false,
+            erreur: `Clé de contrôle UPC-A invalide pour « ${code} » (attendue : ${att}, reçue : ${code[11]}). Sélectionnez INTERNE ou CODE128 pour un code libre.`,
+          };
+        }
+        return { ok: true, code, type: 'UPC_A', convertiDepuisIsbn10: false };
+      }
+      if (!t && /^\d{9}X$/.test(code)) {
+        return { ok: false, erreur: `Clé de contrôle ISBN-10 invalide pour « ${code} ».` };
+      }
+      if (code.length < 3) return { ok: false, erreur: 'Le code-barres doit contenir au moins 3 caractères.' };
+      if (!/^[\x21-\x7E]+$/.test(code)) {
+        return { ok: false, erreur: 'Le code-barres contient des caractères non pris en charge.' };
+      }
+      return { ok: true, code: code.toUpperCase(), type: 'CODE128', convertiDepuisIsbn10: false };
+    };
+    const variantesCbSrv = (val: unknown): string[] => {
+      const n = normaliserCbSrv(val);
+      if (!n.ok || !n.code) return [];
+      const c = n.code;
+      const out = [c];
+      if (/^\d{12}$/.test(c)) out.push(`0${c}`);
+      else if (/^0\d{12}$/.test(c)) out.push(c.slice(1));
+      if (/^\d{9}[\dX]$/.test(c) && estIsbn10ValideSrv(c)) {
+        const b12 = `978${c.slice(0, 9)}`;
+        out.unshift(`${b12}${calculerCleEan13Srv(b12)}`);
+      }
+      return Array.from(new Set(out));
+    };
+    const collecterCodesProduitSrv = (p: any): string[] => {
+      const s = new Set<string>();
+      if (p?.barcode) {
+        const n = normaliserCbSrv(p.barcode);
+        if (n.ok && n.code) s.add(n.code);
+      }
+      if (Array.isArray(p?.barcodes)) {
+        for (const item of p.barcodes) {
+          const n = normaliserCbSrv(item?.code);
+          if (n.ok && n.code) s.add(n.code);
+        }
+      }
+      return Array.from(s);
+    };
+    const trouverProduitParCbSrv = (comp: any, rawCode: string, exclureId?: string): any | null => {
+      const vars = new Set(variantesCbSrv(rawCode));
+      if (vars.size === 0) return null;
+      for (const p of comp.products || []) {
+        if (exclureId && String(p.id) === exclureId) continue;
+        const codes = collecterCodesProduitSrv(p);
+        for (const cp of codes) {
+          if (variantesCbSrv(cp).some((v) => vars.has(v))) return p;
+        }
+      }
+      return null;
+    };
+    const allouerProchainEan13InterneSrv = (comp: any): { code: string; sequence: number } => {
+      let maxSeq = Number(comp.barcodeSequence || 0);
+      if (!Number.isFinite(maxSeq) || maxSeq < 0) maxSeq = 0;
+      const existants = new Set<string>();
+      for (const p of comp.products || []) {
+        for (const c of collecterCodesProduitSrv(p)) {
+          existants.add(c);
+          if (/^20\d{11}$/.test(c)) {
+            const n = Number.parseInt(c.slice(2, 12), 10);
+            if (Number.isFinite(n) && n > maxSeq) maxSeq = n;
+          }
+        }
+      }
+      let seq = maxSeq + 1;
+      let base12 = `20${String(seq).padStart(10, '0')}`;
+      let code = `${base12}${calculerCleEan13Srv(base12)}`;
+      while (existants.has(code)) {
+        seq += 1;
+        base12 = `20${String(seq).padStart(10, '0')}`;
+        code = `${base12}${calculerCleEan13Srv(base12)}`;
+      }
+      comp.barcodeSequence = seq;
+      return { code, sequence: seq };
+    };
+    const verifierAccesCodeBarreSrv = async (
+      req: Request,
+      res: Response,
+      exigerEcriture: boolean
+    ): Promise<{ ws: any; comp: any; member: any; session: any; compId: string } | null> => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, detail: 'Authentification requise.' });
+        return null;
+      }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
+      const compId = String(
+        req.headers['x-company-id'] || req.query.entreprise || session.companyId || ws.activeCompanyId || ''
+      );
+      const info = trouverEntrepriseEtMembrePourSession(ws, session, compId);
+      if (!info) {
+        res.status(403).json({ ok: false, detail: 'Accès refusé à cette entreprise.' });
+        return null;
+      }
+      const { comp, member } = info;
+      if (comp.subscription) {
+        const ev = seed.evaluerExpirationAbonnement({ subscription: comp.subscription });
+        if (ev.changed) {
+          comp.subscription = ev.subscription;
+          if (ev.historyEntry) comp.subscriptionHistory = [ev.historyEntry, ...(comp.subscriptionHistory || [])];
+          await sauvegarderEspaceServeur(ws);
+        }
+        if (seed.estAbonnementVerrouille(comp.subscription)) {
+          res.status(402).json(
+            construireErreur402Abonnement(
+              comp.subscription,
+              comp.subscription.status === 'en_attente_paiement'
+                ? 'Finalisez le paiement de votre abonnement pour accéder aux produits et codes-barres.'
+                : 'Votre abonnement est arrivé à échéance. Renouvelez votre forfait pour accéder à votre catalogue.'
+            )
+          );
+          return null;
+        }
+      }
+      if (exigerEcriture && !session.isSuperuser && !ROLES_GESTION_PRODUITS_CB.has(String(member.role || ''))) {
+        res.status(403).json({
+          ok: false,
+          detail: 'Accès refusé : votre rôle ne permet pas de modifier les produits ni de générer des codes-barres.',
+        });
+        return null;
+      }
+      return { ws, comp, member, session, compId: comp.settings?.id || compId };
+    };
+
+    app.post('/api/v1/ventes/produits/generer-code-barre/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, true);
+      if (!ctx) return;
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const produitId = String(body.produit_id || body.product_id || '').trim();
+      const resultat = await executerAvecVerrouCodeBarre(ctx.compId, async () => {
+        const ws = await chargerEspaceServeur();
+        const comp = ws.companies?.[ctx.compId];
+        if (!comp) return { status: 404, body: { ok: false, detail: 'Entreprise introuvable.' } };
+        let prod: any = null;
+        if (produitId) {
+          prod = (comp.products || []).find((p: any) => String(p.id) === produitId);
+          if (!prod) return { status: 404, body: { ok: false, detail: 'Produit introuvable dans votre entreprise.' } };
+        }
+        const { code, sequence } = allouerProchainEan13InterneSrv(comp);
+        if (prod) {
+          const dejaPrincipal = Array.isArray(prod.barcodes) && prod.barcodes.some((b: any) => b.principal);
+          const principal = body.principal !== undefined ? Boolean(body.principal) : !dejaPrincipal;
+          const liste = Array.isArray(prod.barcodes) ? [...prod.barcodes] : [];
+          if (principal) liste.forEach((b: any) => { b.principal = false; });
+          liste.unshift({ id: `cb_${Date.now().toString(36)}_${sequence}`, code, type: 'EAN13', source: 'GENERE', principal, createdAt: new Date().toISOString() });
+          prod.barcodes = liste;
+          if (principal || !prod.barcode) {
+            prod.barcode = code;
+            prod.barcodeType = 'EAN13';
+            prod.barcodeSource = 'GENERE';
+          }
+        }
+        await sauvegarderEspaceServeur(ws);
+        return { status: 201, body: { ok: true, code, type: 'EAN13', source: 'GENERE', sequence, ...(prod ? { produit_id: prod.id } : {}) } };
+      });
+      res.status(resultat.status).json(resultat.body);
+    });
+
+    app.get('/api/v1/ventes/produits/par-code-barre/:code/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, false);
+      if (!ctx) return;
+      const codeBrut = String(req.params.code || '').trim();
+      if (!codeBrut) {
+        res.status(400).json({ ok: false, detail: 'Veuillez fournir un code-barres à rechercher.' });
+        return;
+      }
+      const prod = trouverProduitParCbSrv(ctx.comp, codeBrut);
+      if (!prod) {
+        res.status(404).json({ ok: false, detail: `Aucun produit trouvé pour le code-barres « ${codeBrut} ».` });
+        return;
+      }
+      res.json({ ok: true, ...prod });
+    });
+
+    app.get('/api/v1/ventes/produits/verifier-code-barre/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, false);
+      if (!ctx) return;
+      const codeBrut = String(req.query.code || '');
+      const typeDemande = String(req.query.type || '').trim() || null;
+      const exclureId = String(req.query.exclure_produit_id || '').trim() || undefined;
+      if (!codeBrut.trim()) {
+        res.json({ valide: true, code_normalise: '', type_detecte: null, converti_depuis_isbn10: false, erreur: null, existe: false, doublon: null });
+        return;
+      }
+      const v = validerCbSrv(codeBrut, typeDemande);
+      if (!v.ok) {
+        const n = normaliserCbSrv(codeBrut);
+        res.json({ valide: false, code_normalise: n.ok ? n.code : '', type_detecte: typeDemande, converti_depuis_isbn10: false, erreur: v.erreur, existe: false, doublon: null });
+        return;
+      }
+      const conflit = trouverProduitParCbSrv(ctx.comp, v.code, exclureId);
+      res.json({
+        valide: true,
+        code_normalise: v.code,
+        type_detecte: v.type,
+        converti_depuis_isbn10: v.convertiDepuisIsbn10,
+        erreur: null,
+        existe: Boolean(conflit),
+        doublon: conflit ? { id: conflit.id, name: conflit.name, sku: conflit.sku, code: conflit.barcode || v.code } : null,
+      });
+    });
+
+    app.post('/api/v1/ventes/produits/generer-codes-manquants/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, true);
+      if (!ctx) return;
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const simulation = Boolean(body.simulation || body.dry_run);
+      const resultat = await executerAvecVerrouCodeBarre(ctx.compId, async () => {
+        const ws = await chargerEspaceServeur();
+        const comp = ws.companies?.[ctx.compId];
+        if (!comp) return { status: 404, body: { ok: false, detail: 'Entreprise introuvable.' } };
+        const generes: Array<{ id: string; sku: string; name: string; code: string }> = [];
+        for (const p of comp.products || []) {
+          if (collecterCodesProduitSrv(p).length > 0) continue;
+          if (simulation) {
+            generes.push({ id: p.id, sku: p.sku, name: p.name, code: '(simulation)' });
+          } else {
+            const { code, sequence } = allouerProchainEan13InterneSrv(comp);
+            p.barcode = code;
+            p.barcodeType = 'EAN13';
+            p.barcodeSource = 'GENERE';
+            p.barcodes = [{ id: `cb_${Date.now().toString(36)}_${sequence}`, code, type: 'EAN13', source: 'GENERE', principal: true, createdAt: new Date().toISOString() }];
+            generes.push({ id: p.id, sku: p.sku, name: p.name, code });
+          }
+        }
+        if (!simulation && generes.length > 0) {
+          await sauvegarderEspaceServeur(ws);
+        }
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            simulation,
+            count: generes.length,
+            produits: generes,
+            workspace: assainirEspacePourReponse(ws, ctx.session),
+          },
+        };
+      });
+      res.status(resultat.status).json(resultat.body);
+    });
+
+    app.post('/api/v1/ventes/produits/importer/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, true);
+      if (!ctx) return;
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const lignes = Array.isArray(body.lignes) ? body.lignes : null;
+      const genererManquants = Boolean(body.generer_manquants || body.generate_missing);
+      const simulation = Boolean(body.simulation || body.dry_run);
+      if (!lignes || lignes.length === 0) {
+        res.status(400).json({ ok: false, detail: 'Fournissez une liste « lignes » de produits à importer.' });
+        return;
+      }
+      if (lignes.length > 2000) {
+        res.status(400).json({ ok: false, detail: 'Trop de lignes (maximum 2000 produits par import).' });
+        return;
+      }
+
+      const resultat = await executerAvecVerrouCodeBarre(ctx.compId, async () => {
+        const ws = await chargerEspaceServeur();
+        const comp = ws.companies?.[ctx.compId];
+        if (!comp) return { status: 404, body: { ok: false, detail: 'Entreprise introuvable.' } };
+        const skusExistants = new Set<string>(
+          (comp.products || []).map((p: any) => String(p.sku || '').trim().toUpperCase()).filter(Boolean)
+        );
+        const codesVusFichier = new Map<string, number>();
+        const skusVusFichier = new Map<string, number>();
+        const valides: any[] = [];
+        const erreurs: any[] = [];
+        let nbSansCode = 0;
+        const defaultTaxId =
+          (comp.taxRates || []).find((tx: any) => !tx.isWithholding)?.id || 'tax_exonere';
+
+        const parsePrixCents = (raw: unknown): number | null => {
+          const s = String(raw ?? '').trim().replace(/[\s\u00A0\u202F]+/g, '').replace(',', '.');
+          if (!s) return 0;
+          const n = Number(s);
+          if (!Number.isFinite(n) || n < 0) return null;
+          return Math.round(n * 100);
+        };
+
+        lignes.forEach((raw: any, idx: number) => {
+          const numLigne = Number(raw?._ligne || idx + 2);
+          const nom = String(raw?.name || raw?.nom || '').trim();
+          const sku = String(raw?.sku || '').trim();
+          const barcodeRaw = raw && 'barcode' in raw ? raw.barcode : raw?.code_barre ?? '';
+          const barcodeTypeRaw = String(raw?.barcode_type || raw?.type_code_barre || '').trim() || null;
+          const typeBrut = String(raw?.type || 'produit').trim().toLowerCase();
+          const typeProd: 'produit' | 'service' | 'lot' = typeBrut.startsWith('serv')
+            ? 'service'
+            : typeBrut === 'lot' || typeBrut === 'kit' || typeBrut === 'bundle'
+              ? 'lot'
+              : 'produit';
+          const probs: string[] = [];
+          if (!nom) probs.push('Le nom du produit est obligatoire.');
+          if (sku) {
+            const sk = sku.toUpperCase();
+            if (skusExistants.has(sk)) probs.push(`La référence SKU « ${sku} » existe déjà.`);
+            else if (skusVusFichier.has(sk)) probs.push(`SKU « ${sku} » en doublon dans le fichier (ligne ${skusVusFichier.get(sk)}).`);
+            else skusVusFichier.set(sk, numLigne);
+          }
+          const saleCents = parsePrixCents(raw?.sale_price ?? raw?.prix_vente ?? '');
+          if (saleCents === null) probs.push('Prix de vente invalide.');
+          const costCents = typeProd === 'service' ? 0 : parsePrixCents(raw?.purchase_cost ?? raw?.cout_achat ?? '');
+          if (costCents === null) probs.push("Coût d'achat invalide.");
+          const stockStr = String(raw?.stock_qty ?? raw?.stock ?? '').trim().replace(',', '.');
+          const stockNum = typeProd === 'service' || !stockStr ? 0 : Number(stockStr);
+          if (!Number.isFinite(stockNum)) probs.push('Quantité de stock invalide.');
+
+          let codeFinal = '';
+          let typeCodeFinal = '';
+          let convertiIsbn10 = false;
+          let aGenerer = false;
+
+          if (typeof barcodeRaw === 'number' || typeof barcodeRaw === 'boolean') {
+            probs.push('Le code-barres doit être fourni sous forme de texte pour préserver les zéros initiaux.');
+          } else if (String(barcodeRaw || '').trim()) {
+            const v = validerCbSrv(barcodeRaw, barcodeTypeRaw);
+            if (!v.ok) {
+              probs.push(v.erreur);
+            } else {
+              codeFinal = v.code;
+              typeCodeFinal = v.type;
+              convertiIsbn10 = v.convertiDepuisIsbn10;
+              const conflitBase = trouverProduitParCbSrv(comp, v.code);
+              if (conflitBase) {
+                probs.push(`Code-barres « ${v.code} » déjà utilisé par « ${conflitBase.name} » (${conflitBase.sku}).`);
+              } else {
+                const vars = variantesCbSrv(v.code);
+                const dupL = vars.map((vv) => codesVusFichier.get(vv)).find((x) => x !== undefined);
+                if (dupL !== undefined) {
+                  probs.push(`Code-barres « ${v.code} » en doublon dans le fichier (ligne ${dupL}).`);
+                } else {
+                  vars.forEach((vv) => codesVusFichier.set(vv, numLigne));
+                }
+              }
+            }
+          } else {
+            nbSansCode += 1;
+            aGenerer = genererManquants;
+          }
+
+          if (probs.length > 0) {
+            erreurs.push({ ligne: numLigne, name: nom, sku, barcode: String(barcodeRaw ?? ''), erreurs: probs });
+          } else {
+            valides.push({
+              ligne: numLigne,
+              name: nom,
+              sku,
+              barcode: codeFinal,
+              barcode_type: typeCodeFinal,
+              converti_depuis_isbn10: convertiIsbn10,
+              generer_code_barre: aGenerer,
+              type: typeProd,
+              category: String(raw?.category || raw?.categorie || '').trim() || (typeProd === 'service' ? 'Services' : 'Général'),
+              unit: String(raw?.unit || raw?.unite || '').trim() || (typeProd === 'service' ? 'Prestation' : 'Pièce'),
+              description: String(raw?.description || '').trim(),
+              sale_price_cents: saleCents || 0,
+              purchase_cost_cents: costCents || 0,
+              stock_qty: Number(stockNum.toFixed(3)),
+            });
+          }
+        });
+
+        if (simulation) {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              simulation: true,
+              total_lignes: lignes.length,
+              nb_valides: valides.length,
+              nb_erreurs: erreurs.length,
+              nb_sans_code: nbSansCode,
+              valides,
+              erreurs,
+              crees: [],
+              nb_crees: 0,
+            },
+          };
+        }
+
+        const crees: any[] = [];
+        let maxArt = 100 + (comp.products || []).length;
+        for (const sk of skusExistants) {
+          const m = /^ART-(\d+)$/i.exec(sk);
+          if (m) maxArt = Math.max(maxArt, Number.parseInt(m[1], 10));
+        }
+        const nowIso = new Date().toISOString();
+        for (const item of valides) {
+          let skuFinal = item.sku;
+          if (!skuFinal) {
+            maxArt += 1;
+            while (skusExistants.has(`ART-${maxArt}`)) maxArt += 1;
+            skuFinal = `ART-${maxArt}`;
+          }
+          skusExistants.add(skuFinal.toUpperCase());
+          let codeAttribue = item.barcode;
+          let typeAttribue = item.barcode_type || undefined;
+          let sourceAttribuee: 'FABRICANT' | 'GENERE' | undefined = codeAttribue ? 'FABRICANT' : undefined;
+          if (!codeAttribue && item.generer_code_barre) {
+            const alloc = allouerProchainEan13InterneSrv(comp);
+            codeAttribue = alloc.code;
+            typeAttribue = 'EAN13';
+            sourceAttribuee = 'GENERE';
+          }
+          const nouveauProd = {
+            id: `prod_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+            sku: skuFinal,
+            ...(codeAttribue
+              ? {
+                  barcode: codeAttribue,
+                  barcodeType: typeAttribue,
+                  barcodeSource: sourceAttribuee,
+                  barcodes: [
+                    {
+                      id: `cb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                      code: codeAttribue,
+                      type: typeAttribue || 'CODE128',
+                      source: sourceAttribuee || 'FABRICANT',
+                      principal: true,
+                      createdAt: nowIso,
+                    },
+                  ],
+                }
+              : {}),
+            name: item.name,
+            description: item.description,
+            type: item.type,
+            category: item.category,
+            unit: item.unit,
+            salePriceCents: item.sale_price_cents,
+            purchaseCostCents: item.purchase_cost_cents,
+            taxRateId: defaultTaxId,
+            salesAccountId: item.type === 'service' ? 'acc_4120' : 'acc_4100',
+            cogsAccountId: 'acc_5100',
+            inventoryAccountId: 'acc_1300',
+            trackInventory: item.type !== 'service',
+            stockQty: item.stock_qty,
+            reorderPoint: 5,
+            isActive: true,
+          };
+          comp.products = [nouveauProd, ...(comp.products || [])];
+          crees.push(nouveauProd);
+        }
+
+        if (crees.length > 0) {
+          await sauvegarderEspaceServeur(ws);
+        }
+        return {
+          status: crees.length > 0 ? 201 : 400,
+          body: {
+            ok: crees.length > 0,
+            simulation: false,
+            total_lignes: lignes.length,
+            nb_crees: crees.length,
+            nb_erreurs: erreurs.length,
+            nb_sans_code: nbSansCode,
+            crees,
+            erreurs,
+            workspace: crees.length > 0 ? assainirEspacePourReponse(ws, ctx.session) : undefined,
+          },
+        };
+      });
+      res.status(resultat.status).json(resultat.body);
+    });
+
     // Encaissement comptoir (POS) atomique & idempotent (avec support synchro hors-ligne)
     app.post('/api/v1/ventes/pos/encaisser/', async (req: Request, res: Response) => {
       const session = extraireSession(req);

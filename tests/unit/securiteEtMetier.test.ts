@@ -23,7 +23,17 @@ import {
   analyserEtValiderLignesImportMassePaie,
   estDateIsoCalendaireValide,
 } from '../../src/utilitaires/importMassePaie';
-import type { DossierEntreprise } from '../../src/types/comptabilite';
+import {
+  analyserCsvProduitsTexte,
+  codesBarresEquivalents,
+  construireEan13Interne,
+  estEan13Valide,
+  estScanDoublonRapide,
+  estUpcaValide,
+  validerEtNormaliserCodeBarre,
+  validerLignesImportClient,
+} from '../../src/utilitaires/codesBarres';
+import type { DossierEntreprise, Produit } from '../../src/types/comptabilite';
 
 describe('Invitations massives & suivi statuts', () => {
   it('parse formats multi-lignes, virgules et Nom <email>', () => {
@@ -266,3 +276,88 @@ describe('Import massif employés, prestataires & notes de frais', () => {
     assert.ok(ndf[1].errors.amountHt);
   });
 });
+
+describe('Gestion des codes-barres produits & POS', () => {
+  it('valide EAN-13, UPC-A, ISBN-13, préserve les zéros initiaux et rejette clés fausses / nombres', () => {
+    const eanOk = validerEtNormaliserCodeBarre('0012-3456 78905');
+    assert.equal(eanOk.valide, true);
+    assert.equal(eanOk.code, '0012345678905');
+    assert.equal(eanOk.type, 'EAN13');
+    assert.equal(estEan13Valide('0012345678905'), true);
+
+    const eanBad = validerEtNormaliserCodeBarre('0012345678904');
+    assert.equal(eanBad.valide, false);
+    assert.match(eanBad.erreur || '', /Clé de contrôle/);
+
+    // Contournement explicite INTERNE autorisé
+    const interne = validerEtNormaliserCodeBarre('0012345678904', 'INTERNE');
+    assert.equal(interne.valide, true);
+    assert.equal(interne.type, 'INTERNE');
+
+    // UPC-A réel (748378001112) + équivalence EAN-13 avec 0 devant
+    const upcOk = validerEtNormaliserCodeBarre('7 48378 00111 2');
+    assert.equal(upcOk.valide, true);
+    assert.equal(upcOk.code, '748378001112');
+    assert.equal(upcOk.type, 'UPC_A');
+    assert.equal(estUpcaValide('748378001112'), true);
+    assert.equal(codesBarresEquivalents('748378001112', '0748378001112'), true);
+
+    // Rejet float / notation scientifique Excel
+    assert.equal(validerEtNormaliserCodeBarre(12345678905.0).valide, false);
+    assert.equal(validerEtNormaliserCodeBarre('3.01762E+12').valide, false);
+    assert.equal(validerEtNormaliserCodeBarre('748378001112.0').valide, false);
+  });
+
+  it('convertit ISBN-10 (dont X final) en ISBN-13 et génère EAN-13 internes préfixe 20 valides', () => {
+    const isbn1 = validerEtNormaliserCodeBarre('0-306-40615-2');
+    assert.equal(isbn1.valide, true);
+    assert.equal(isbn1.code, '9780306406157');
+    assert.equal(isbn1.type, 'ISBN13');
+    assert.equal(isbn1.convertiDepuisIsbn10, true);
+
+    const isbnX = validerEtNormaliserCodeBarre('0-8044-2957-x');
+    assert.equal(isbnX.valide, true);
+    assert.equal(isbnX.code, '9780804429573');
+    assert.equal(codesBarresEquivalents('080442957X', '9780804429573'), true);
+
+    const gen1 = construireEan13Interne(1);
+    const gen50 = construireEan13Interne(50);
+    assert.equal(gen1.startsWith('20'), true);
+    assert.equal(estEan13Valide(gen1), true);
+    assert.equal(estEan13Valide(gen50), true);
+    assert.notEqual(gen1, gen50);
+  });
+
+  it('filtre les doubles scans identiques sous 300 ms et accepte au-delà', () => {
+    const dernier = { code: '748378001112', timestamp: 10_000 };
+    assert.equal(estScanDoublonRapide(dernier, '748378001112', 10_150), true);
+    assert.equal(estScanDoublonRapide(dernier, '0748378001112', 10_299), true);
+    assert.equal(estScanDoublonRapide(dernier, '748378001112', 10_300), false);
+    assert.equal(estScanDoublonRapide(dernier, '3017620422003', 10_050), false);
+  });
+
+  it('analyse CSV produits en texte strict, conserve les zéros initiaux et détecte les doublons', () => {
+    const csv =
+      'Nom;Code-barres;Prix vente;Stock\n' +
+      'Eau minérale;0012345678905;75,50;24\n' +
+      'Doublon fichier;0012345678905;75;2\n' +
+      'Doublon base;0748378001112;450;1\n' +
+      'Clé invalide;0012345678909;30;1\n' +
+      'Confiture maison;;300;8\n';
+    const brutes = analyserCsvProduitsTexte(csv);
+    assert.equal(brutes.length, 5);
+    assert.equal(brutes[0].barcode, '0012345678905');
+
+    const existants = [
+      { id: 'p1', sku: 'GEL-1', name: 'Gel Olive', barcode: '748378001112' },
+    ] as unknown as Produit[];
+    const apercu = validerLignesImportClient(brutes, existants, true);
+    assert.equal(apercu[0].statut, 'valide');
+    assert.equal(apercu[0].codeNormalise, '0012345678905');
+    assert.equal(apercu[1].statut, 'erreur');
+    assert.equal(apercu[2].statut, 'erreur'); // UPC-A <-> EAN-13 doublon base !
+    assert.equal(apercu[3].statut, 'erreur');
+    assert.equal(apercu[4].statut, 'a_generer');
+  });
+});
+

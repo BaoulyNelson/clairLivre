@@ -1,8 +1,8 @@
 // ============================================================================
 // SERVICE CAISSE (POS) HORS-LIGNE, IMPRESSION THERMIQUE (58/80mm) & BIP USB
 // ============================================================================
-// NOTE: Aucun window.open / window.alert (impression via <iframe> caché).
-// Toutes les chaînes dynamiques sont échappées avant injection dans le ticket.
+// NOTE: Aucun window.open / window.alert / document.write / innerHTML.
+// L'impression thermique utilise un conteneur DOM @media print synchrone.
 // ============================================================================
 
 import type { CodeDevise } from '../types/comptabilite';
@@ -224,6 +224,31 @@ export function calculerDeductionsStockHorsLigne(
   return deductions;
 }
 
+/** Normalise un code-barres (supprime espaces et caractères de contrôle, max 64 car.). */
+export function normaliserCodeBarres(raw: string): string {
+  return String(raw ?? '')
+    .replace(/[\s\u0000-\u001F\u007F]+/g, '')
+    .trim()
+    .slice(0, 64);
+}
+
+/**
+ * Compare deux codes-barres de façon tolérante :
+ * - insensible aux espaces et à la casse
+ * - équivalence UPC-A (12 chiffres) ↔ EAN-13 commençant par '0' (13 chiffres)
+ */
+export function codesBarresCorrespondent(a?: string, b?: string): boolean {
+  const na = normaliserCodeBarres(a || '').toLowerCase();
+  const nb = normaliserCodeBarres(b || '').toLowerCase();
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (/^\d+$/.test(na) && /^\d+$/.test(nb)) {
+    if (na.length === 12 && nb.length === 13 && nb === `0${na}`) return true;
+    if (nb.length === 12 && na.length === 13 && na === `0${nb}`) return true;
+  }
+  return false;
+}
+
 /** Échappement strict HTML pour prévenir toute injection dans les tickets thermiques imprimés. */
 export function echapperHtml(texte: unknown): string {
   return String(texte ?? '')
@@ -354,7 +379,7 @@ export function genererHtmlTicketThermique(
   <table>
     <tr><td>${echapperHtml(libelles.paiement)}</td><td class="num bold">${echapperHtml(ticket.paymentChannelLabel)}</td></tr>
     ${
-      ticket.paymentMethod === 'especes'
+      ticket.paymentMethod === 'especes' || ticket.changeDueCents > 0
         ? `
       <tr><td>${echapperHtml(libelles.remis)}</td><td class="num">${echapperHtml(formaterMontant(ticket.amountTenderedCents, devise))}</td></tr>
       <tr class="bold"><td>${echapperHtml(libelles.rendu)}</td><td class="num">${echapperHtml(formaterMontant(ticket.changeDueCents, devise))}</td></tr>
@@ -454,52 +479,313 @@ export function genererHtmlRapportZ(params: {
 </html>`;
 }
 
+const ID_HOTE_IMPRESSION = 'clairlivre-print-host';
+const ID_STYLE_IMPRESSION = 'clairlivre-print-style';
+const CLASSE_IMPRESSION_BODY = 'clairlivre-printing-ticket';
+
+function creerEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  texte?: string
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (texte !== undefined) el.textContent = texte;
+  return el;
+}
+
+function ajouterLigneTable(
+  parent: HTMLElement,
+  gauche: string,
+  droite: string,
+  options?: { trClass?: string; tdDroiteClass?: string }
+): void {
+  const tr = creerEl('tr', options?.trClass);
+  const tdG = creerEl('td', undefined, gauche);
+  const tdD = creerEl('td', `cl-num${options?.tdDroiteClass ? ` ${options.tdDroiteClass}` : ''}`, droite);
+  tr.appendChild(tdG);
+  tr.appendChild(tdD);
+  parent.appendChild(tr);
+}
+
 /**
- * Imprime un ticket HTML via un <iframe> caché (compatible iFrame sandbox, jamais window.open).
- * Si un tiroir-caisse RJ11 est branché sur l'imprimante thermique, le pilote ouvre le tiroir automatiquement.
+ * Monte un conteneur DOM imprimable et déclenche window.print() de manière synchrone
+ * (directement dans le clic utilisateur : compatible Chrome, Edge, Safari, PWA et iFrame).
+ * Zéro innerHTML, zéro document.write, zéro window.open.
+ * Si un tiroir-caisse RJ11 est branché sur l'imprimante thermique, le pilote l'ouvre automatiquement.
  */
-export function imprimerHtmlViaIframe(html: string): boolean {
-  if (typeof document === 'undefined') return false;
+function monterEtImprimerNoeudThermique(
+  contenu: HTMLElement,
+  largeurMm: LargeurPapierThermique,
+  titreDocument: string
+): boolean {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return false;
   try {
-    const iframe = document.createElement('iframe');
-    iframe.setAttribute('aria-hidden', 'true');
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    iframe.style.opacity = '0';
-    iframe.style.pointerEvents = 'none';
-    document.body.appendChild(iframe);
+    document.getElementById(ID_HOTE_IMPRESSION)?.remove();
+    document.getElementById(ID_STYLE_IMPRESSION)?.remove();
+    document.body.classList.remove(CLASSE_IMPRESSION_BODY);
 
-    const doc = iframe.contentDocument || iframe.contentWindow?.document;
-    if (!doc) {
-      iframe.remove();
-      return false;
-    }
-    doc.open();
-    doc.write(html);
-    doc.close();
+    const largeurContenu = largeurMm === 58 ? '54mm' : '74mm';
+    const taillePolice = largeurMm === 58 ? '10px' : '11.5px';
+    const tailleTitre = largeurMm === 58 ? '12.5px' : '14px';
+    const tailleMuted = largeurMm === 58 ? '9px' : '10px';
+    const tailleGrand = largeurMm === 58 ? '12px' : '13.5px';
 
-    const lancerImpression = () => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } catch {
-        // Ignorer si l'impression est annulée par le navigateur
-      } finally {
-        window.setTimeout(() => {
-          iframe.remove();
-        }, 1500);
+    const style = document.createElement('style');
+    style.id = ID_STYLE_IMPRESSION;
+    style.textContent = `
+      #${ID_HOTE_IMPRESSION} { display: none; }
+      @media print {
+        @page { size: ${largeurMm}mm auto; margin: 2mm; }
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #fff !important;
+          color: #000 !important;
+          height: auto !important;
+          overflow: visible !important;
+        }
+        body.${CLASSE_IMPRESSION_BODY} > *:not(#${ID_HOTE_IMPRESSION}) {
+          display: none !important;
+        }
+        body.${CLASSE_IMPRESSION_BODY} > #${ID_HOTE_IMPRESSION} {
+          display: block !important;
+          width: ${largeurContenu};
+          margin: 0 auto;
+          padding: 2mm 1.5mm 6mm;
+          background: #fff !important;
+          color: #000 !important;
+          font-family: 'Courier New', Courier, ui-monospace, monospace;
+          font-size: ${taillePolice};
+          line-height: 1.32;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+        #${ID_HOTE_IMPRESSION} * { box-sizing: border-box; color: #000 !important; }
+        #${ID_HOTE_IMPRESSION} .cl-center { text-align: center; }
+        #${ID_HOTE_IMPRESSION} .cl-bold { font-weight: 700; }
+        #${ID_HOTE_IMPRESSION} .cl-title { font-size: ${tailleTitre}; font-weight: 700; letter-spacing: 0.3px; }
+        #${ID_HOTE_IMPRESSION} .cl-muted { font-size: ${tailleMuted}; }
+        #${ID_HOTE_IMPRESSION} .cl-sep { border-top: 1px dashed #000; margin: 5px 0; }
+        #${ID_HOTE_IMPRESSION} .cl-sep-solid { border-top: 1.5px solid #000; margin: 5px 0; }
+        #${ID_HOTE_IMPRESSION} table { width: 100%; border-collapse: collapse; }
+        #${ID_HOTE_IMPRESSION} td { padding: 1px 0; vertical-align: top; }
+        #${ID_HOTE_IMPRESSION} .cl-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        #${ID_HOTE_IMPRESSION} .cl-item-name { font-weight: 700; padding-top: 3px; word-break: break-word; }
+        #${ID_HOTE_IMPRESSION} .cl-item-sub td { font-size: ${tailleMuted}; padding-bottom: 2px; }
+        #${ID_HOTE_IMPRESSION} .cl-grand td { font-size: ${tailleGrand}; font-weight: 700; padding: 3px 0; }
+        #${ID_HOTE_IMPRESSION} .cl-offline-box {
+          border: 1px dashed #000;
+          padding: 3px 4px;
+          margin: 6px 0;
+          text-align: center;
+          font-size: 9px;
+          font-weight: 700;
+        }
       }
+    `;
+
+    const host = document.createElement('div');
+    host.id = ID_HOTE_IMPRESSION;
+    host.setAttribute('aria-hidden', 'true');
+    host.appendChild(contenu);
+
+    const ancienTitre = document.title;
+    if (titreDocument) document.title = titreDocument;
+
+    document.head.appendChild(style);
+    document.body.appendChild(host);
+    document.body.classList.add(CLASSE_IMPRESSION_BODY);
+
+    let nettoye = false;
+    let timerSecurite = 0;
+    const nettoyer = () => {
+      if (nettoye) return;
+      nettoye = true;
+      window.clearTimeout(timerSecurite);
+      host.remove();
+      style.remove();
+      document.body.classList.remove(CLASSE_IMPRESSION_BODY);
+      document.title = ancienTitre;
     };
 
-    window.setTimeout(lancerImpression, 120);
+    window.addEventListener('afterprint', nettoyer, { once: true });
+    timerSecurite = window.setTimeout(nettoyer, 60_000);
+
+    window.focus();
+    window.print();
     return true;
   } catch {
+    document.getElementById(ID_HOTE_IMPRESSION)?.remove();
+    document.getElementById(ID_STYLE_IMPRESSION)?.remove();
+    document.body.classList.remove(CLASSE_IMPRESSION_BODY);
     return false;
   }
+}
+
+/** Imprime un reçu de caisse thermique (58 ou 80 mm) directement via @media print synchrone. */
+export function imprimerTicketThermique(
+  ticket: TicketPosDonnees,
+  largeurMm: LargeurPapierThermique,
+  libelles: LibellesTicketThermique
+): boolean {
+  if (typeof document === 'undefined') return false;
+  const devise = ticket.currency as CodeDevise;
+  const dateAff = (() => {
+    const d = new Date(ticket.occurredAt);
+    if (Number.isNaN(d.getTime())) return ticket.date;
+    return `${ticket.date} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  })();
+
+  const racine = creerEl('div');
+
+  const entete = creerEl('div', 'cl-center');
+  entete.appendChild(creerEl('div', 'cl-title', ticket.companyName));
+  if (ticket.companyAddress) entete.appendChild(creerEl('div', 'cl-muted', ticket.companyAddress));
+  if (ticket.companyPhone) entete.appendChild(creerEl('div', 'cl-muted', ticket.companyPhone));
+  if (ticket.companyNif) {
+    entete.appendChild(creerEl('div', 'cl-muted', `${libelles.nif}: ${ticket.companyNif}`));
+  }
+  racine.appendChild(entete);
+  racine.appendChild(creerEl('div', 'cl-sep-solid'));
+  racine.appendChild(creerEl('div', 'cl-center cl-bold', libelles.recuVente));
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tableMeta = creerEl('table');
+  const tbodyMeta = creerEl('tbody');
+  ajouterLigneTable(tbodyMeta, `${libelles.numero}:`, ticket.receiptNumber, { tdDroiteClass: 'cl-bold' });
+  ajouterLigneTable(tbodyMeta, `${libelles.date}:`, dateAff);
+  ajouterLigneTable(tbodyMeta, `${libelles.caissier}:`, ticket.cashierName);
+  ajouterLigneTable(tbodyMeta, `${libelles.client}:`, ticket.customerName);
+  tableMeta.appendChild(tbodyMeta);
+  racine.appendChild(tableMeta);
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tableArticles = creerEl('table');
+  const theadArticles = creerEl('thead');
+  ajouterLigneTable(theadArticles, `${libelles.article} / ${libelles.qte}`, libelles.total, {
+    trClass: 'cl-bold',
+  });
+  tableArticles.appendChild(theadArticles);
+
+  const tbodyArticles = creerEl('tbody');
+  for (const l of ticket.lines) {
+    const trNom = creerEl('tr');
+    const tdNom = creerEl('td', 'cl-item-name', l.description);
+    tdNom.colSpan = 2;
+    trNom.appendChild(tdNom);
+    tbodyArticles.appendChild(trNom);
+
+    const rem = l.discountPercent > 0 ? ` (-${Number(l.discountPercent).toFixed(0)}%)` : '';
+    const detailPrix = `${l.quantity} x ${formaterMontant(l.unitPriceCents, devise)}${rem}`;
+    ajouterLigneTable(tbodyArticles, detailPrix, formaterMontant(l.totalCents, devise), {
+      trClass: 'cl-item-sub',
+    });
+  }
+  tableArticles.appendChild(tbodyArticles);
+  racine.appendChild(tableArticles);
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tableTotaux = creerEl('table');
+  const tbodyTotaux = creerEl('tbody');
+  ajouterLigneTable(tbodyTotaux, libelles.sousTotal, formaterMontant(ticket.subtotalCents, devise));
+  if (ticket.discountTotalCents > 0) {
+    ajouterLigneTable(tbodyTotaux, libelles.remise, `-${formaterMontant(ticket.discountTotalCents, devise)}`);
+  }
+  if (ticket.taxTotalCents > 0) {
+    ajouterLigneTable(tbodyTotaux, libelles.taxe, formaterMontant(ticket.taxTotalCents, devise));
+  }
+  ajouterLigneTable(tbodyTotaux, libelles.netAPayer, formaterMontant(ticket.totalCents, devise), {
+    trClass: 'cl-grand',
+  });
+  tableTotaux.appendChild(tbodyTotaux);
+  racine.appendChild(tableTotaux);
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tablePaiement = creerEl('table');
+  const tbodyPaiement = creerEl('tbody');
+  ajouterLigneTable(tbodyPaiement, libelles.paiement, ticket.paymentChannelLabel, {
+    tdDroiteClass: 'cl-bold',
+  });
+  if (ticket.paymentMethod === 'especes' || ticket.changeDueCents > 0) {
+    ajouterLigneTable(tbodyPaiement, libelles.remis, formaterMontant(ticket.amountTenderedCents, devise));
+    ajouterLigneTable(tbodyPaiement, libelles.rendu, formaterMontant(ticket.changeDueCents, devise), {
+      trClass: 'cl-bold',
+    });
+  }
+  tablePaiement.appendChild(tbodyPaiement);
+  racine.appendChild(tablePaiement);
+
+  if (ticket.isOfflinePending) {
+    racine.appendChild(creerEl('div', 'cl-offline-box', libelles.horsLigneNote));
+  }
+
+  racine.appendChild(creerEl('div', 'cl-sep'));
+  racine.appendChild(creerEl('div', 'cl-center cl-muted', libelles.merci));
+
+  return monterEtImprimerNoeudThermique(racine, largeurMm, ticket.receiptNumber);
+}
+
+/** Imprime un rapport Z journalier thermique (58 ou 80 mm) directement via @media print synchrone. */
+export function imprimerRapportZThermique(params: {
+  companyName: string;
+  date: string;
+  cashierName: string;
+  currency: CodeDevise | string;
+  count: number;
+  totalCents: number;
+  byMethod: Array<{ label: string; count: number; totalCents: number }>;
+  pendingCount: number;
+  largeurMm: LargeurPapierThermique;
+  libelles: LibellesTicketThermique;
+}): boolean {
+  if (typeof document === 'undefined') return false;
+  const { largeurMm, libelles } = params;
+  const devise = params.currency as CodeDevise;
+
+  const racine = creerEl('div');
+  racine.appendChild(creerEl('div', 'cl-center cl-title', params.companyName));
+  racine.appendChild(creerEl('div', 'cl-sep-solid'));
+  racine.appendChild(creerEl('div', 'cl-center cl-bold', libelles.rapportZ));
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tableMeta = creerEl('table');
+  const tbodyMeta = creerEl('tbody');
+  ajouterLigneTable(tbodyMeta, `${libelles.date}:`, params.date);
+  ajouterLigneTable(tbodyMeta, `${libelles.caissier}:`, params.cashierName);
+  ajouterLigneTable(tbodyMeta, `${libelles.nbTickets}:`, String(params.count), {
+    tdDroiteClass: 'cl-bold',
+  });
+  tableMeta.appendChild(tbodyMeta);
+  racine.appendChild(tableMeta);
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  racine.appendChild(creerEl('div', 'cl-bold', libelles.ventilation));
+  const tableModes = creerEl('table');
+  const tbodyModes = creerEl('tbody');
+  for (const m of params.byMethod) {
+    ajouterLigneTable(tbodyModes, `${m.label} (${m.count})`, formaterMontant(m.totalCents, devise));
+  }
+  tableModes.appendChild(tbodyModes);
+  racine.appendChild(tableModes);
+  racine.appendChild(creerEl('div', 'cl-sep'));
+
+  const tableTotal = creerEl('table');
+  const tbodyTotal = creerEl('tbody');
+  ajouterLigneTable(tbodyTotal, libelles.totalBrut, formaterMontant(params.totalCents, devise), {
+    trClass: 'cl-grand',
+  });
+  tableTotal.appendChild(tbodyTotal);
+  racine.appendChild(tableTotal);
+
+  if (params.pendingCount > 0) {
+    racine.appendChild(creerEl('div', 'cl-sep'));
+    racine.appendChild(
+      creerEl('div', 'cl-center cl-bold', `${libelles.horsLigneNote} (${params.pendingCount})`)
+    );
+  }
+
+  return monterEtImprimerNoeudThermique(racine, largeurMm, `Z-${params.date}`);
 }
 
 /** Bip sonore discret Web Audio lors d'un scan code-barres USB. */

@@ -198,10 +198,25 @@ export interface Fournisseur {
 
 export type MethodeValorisationStock = 'CMUP' | 'FIFO';
 
+export type TypeCodeBarre = 'EAN13' | 'UPC_A' | 'ISBN13' | 'CODE128' | 'INTERNE';
+export type SourceCodeBarre = 'FABRICANT' | 'GENERE';
+
+export interface CodeBarreProduitItem {
+  id?: string;
+  code: string;
+  type: TypeCodeBarre;
+  source: SourceCodeBarre;
+  principal: boolean;
+  createdAt?: string;
+}
+
 export interface Produit {
   id: string;
   sku: string;
   barcode?: string;
+  barcodeType?: TypeCodeBarre;
+  barcodeSource?: SourceCodeBarre;
+  barcodes?: CodeBarreProduitItem[];
   name: string;
   description: string;
   type: 'produit' | 'service' | 'lot';

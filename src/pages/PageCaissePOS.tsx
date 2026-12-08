@@ -6,9 +6,11 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   CheckCircle2,
   CloudOff,
   CreditCard,
+  Download,
   Minus,
   Plus,
   Printer,
@@ -28,17 +30,18 @@ import {
   BoutonSecondaire,
   Modale,
 } from '../composants/interface/ComposantsCommuns';
+import { ModaleScannerCodeBarres } from '../composants/interface/ModaleScannerCodeBarres';
+import { ModaleProduit } from '../composants/transactions/ModalesTransactions';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
 import { clientApi } from '../services/clientApi';
 import { estAbonnementVerrouille } from '../services/serviceAbonnement';
 import {
   ajouterVentePosEnAttente,
   calculerDeductionsStockHorsLigne,
-  genererHtmlRapportZ,
-  genererHtmlTicketThermique,
   genererIdTransactionPos,
   genererNumeroTicketHorsLigne,
-  imprimerHtmlViaIframe,
+  imprimerRapportZThermique,
+  imprimerTicketThermique,
   jouerBipScanner,
   lirePreferencesPos,
   listerVentesPosEnAttente,
@@ -52,8 +55,16 @@ import {
   type VentePosEnAttente,
   type VentePosPayload,
 } from '../services/servicePosHorsLigne';
+import {
+  estScanDoublonRapide,
+  listerCodesBarresProduit,
+  normaliserCodeBarreStrict,
+  produitPossedeCodeBarre,
+  type EtatDernierScan,
+} from '../utilitaires/codesBarres';
 import { utiliserTraduction } from '../traductions';
 import type { CodeDevise, Produit } from '../types/comptabilite';
+import { genererPdfTicketThermique } from '../utilitaires/exportations';
 import { formaterMontant } from '../utilitaires/monnaie';
 
 type OngletPos = 'caisse' | 'tickets' | 'hors-ligne';
@@ -106,6 +117,7 @@ export function PageCaissePOS() {
     workspace,
     subscriptionSummary,
     currentUserName,
+    currentUserRole,
     obtenirEntrepriseActive,
     afficherNotification,
     initialiserDepuisApi,
@@ -127,12 +139,36 @@ export function PageCaissePOS() {
 
   // Catalogue & recherche / scanner code-barres
   const [recherche, setRecherche] = useState('');
+  const [typeActif, setTypeActif] = useState<'__ALL__' | 'produit' | 'service' | 'lot'>('__ALL__');
   const [categorieActive, setCategorieActive] = useState<string>('__ALL__');
-  const [feedbackScan, setFeedbackScan] = useState<{ type: 'ok' | 'err'; texte: string } | null>(null);
+  const [feedbackScan, setFeedbackScan] = useState<{
+    type: 'ok' | 'err';
+    texte: string;
+    codeInconnu?: string;
+  } | null>(null);
+  const [scannerCameraOuvert, setScannerCameraOuvert] = useState(false);
+  const [codeCreationRapide, setCodeCreationRapide] = useState<string | null>(null);
+  const [rechercheScanEnCours, setRechercheScanEnCours] = useState(false);
   const [articleLibreOuvert, setArticleLibreOuvert] = useState(false);
   const [libreNom, setLibreNom] = useState('');
   const [librePrix, setLibrePrix] = useState('');
   const champRechercheRef = useRef<HTMLInputElement | null>(null);
+  const dernierScanRef = useRef<EtatDernierScan | null>(null);
+  const peutCreerProduitPos = useMemo(
+    () =>
+      !currentUserRole ||
+      ['Propriétaire', 'Administrateur', 'Comptable', 'Gestionnaire de ventes'].includes(
+        currentUserRole
+      ),
+    [currentUserRole]
+  );
+
+  // Focus initial sur le champ de scan dès l'arrivée sur l'onglet caisse
+  useEffect(() => {
+    if (onglet === 'caisse' && !scannerCameraOuvert && !codeCreationRapide) {
+      window.setTimeout(() => champRechercheRef.current?.focus(), 40);
+    }
+  }, [onglet, scannerCameraOuvert, codeCreationRapide]);
 
   // Panier & encaissement
   const [panier, setPanier] = useState<LignePanierPos[]>([]);
@@ -161,6 +197,8 @@ export function PageCaissePOS() {
     setMontantRemisSaisi('');
     setNoteTicket('');
     setClientId('');
+    setTypeActif('__ALL__');
+    setCategorieActive('__ALL__');
     setConfirmationSuppressionId(null);
   }, [companyId]);
 
@@ -244,38 +282,79 @@ export function PageCaissePOS() {
     [entreprise.products]
   );
 
+  const typesDisponibles = useMemo(() => {
+    const comptes: Record<'produit' | 'service' | 'lot', number> = {
+      produit: 0,
+      service: 0,
+      lot: 0,
+    };
+    for (const pr of produitsActifs) {
+      if (pr.type === 'service') comptes.service += 1;
+      else if (pr.type === 'lot') comptes.lot += 1;
+      else comptes.produit += 1;
+    }
+    return (
+      [
+        { id: 'produit' as const, label: p.typeProduit, count: comptes.produit },
+        { id: 'service' as const, label: p.typeService, count: comptes.service },
+        { id: 'lot' as const, label: p.typeLot, count: comptes.lot },
+      ]
+    ).filter((tItem) => tItem.count > 0);
+  }, [produitsActifs, p.typeLot, p.typeProduit, p.typeService]);
+
   const categories = useMemo(() => {
     const set = new Set<string>();
     for (const pr of produitsActifs) {
+      if (typeActif !== '__ALL__' && pr.type !== typeActif) continue;
       const cat = (pr.category || '').trim();
       if (cat) set.add(cat);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [produitsActifs]);
+  }, [produitsActifs, typeActif]);
+
+  // Réinitialise la catégorie sélectionnée si elle n'existe plus dans le type actif
+  useEffect(() => {
+    if (categorieActive !== '__ALL__' && !categories.includes(categorieActive)) {
+      setCategorieActive('__ALL__');
+    }
+  }, [categorieActive, categories]);
 
   const produitsFiltres = useMemo(() => {
     const q = recherche.trim().toLowerCase();
+    const qCode = normaliserCodeBarreStrict(recherche).toLowerCase();
     return produitsActifs.filter((pr) => {
+      if (typeActif !== '__ALL__' && pr.type !== typeActif) {
+        return false;
+      }
       if (categorieActive !== '__ALL__' && (pr.category || '').trim() !== categorieActive) {
         return false;
       }
       if (!q) return true;
+      const tousCodes = listerCodesBarresProduit(pr);
       return (
         pr.name.toLowerCase().includes(q) ||
         (pr.sku || '').toLowerCase().includes(q) ||
-        (pr.barcode || '').toLowerCase().includes(q) ||
+        tousCodes.some((c) => c.toLowerCase().includes(q)) ||
+        (Boolean(qCode) &&
+          (tousCodes.some((c) => c.toLowerCase().includes(qCode)) ||
+            produitPossedeCodeBarre(pr, qCode))) ||
         (pr.category || '').toLowerCase().includes(q)
       );
     });
-  }, [produitsActifs, categorieActive, recherche]);
+  }, [produitsActifs, typeActif, categorieActive, recherche]);
 
-  const afficherFeedbackScan = useCallback((type: 'ok' | 'err', texte: string) => {
-    setFeedbackScan({ type, texte });
-  }, []);
+  const afficherFeedbackScan = useCallback(
+    (type: 'ok' | 'err', texte: string, codeInconnu?: string) => {
+      setFeedbackScan({ type, texte, codeInconnu });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!feedbackScan) return;
-    const timer = window.setTimeout(() => setFeedbackScan(null), 2600);
+    // Laisse davantage de temps à l'utilisateur s'il veut cliquer sur « Créer le produit »
+    const delai = feedbackScan.codeInconnu ? 9000 : 2800;
+    const timer = window.setTimeout(() => setFeedbackScan(null), delai);
     return () => window.clearTimeout(timer);
   }, [feedbackScan]);
 
@@ -309,17 +388,33 @@ export function PageCaissePOS() {
       if (depuisScan) {
         afficherFeedbackScan('ok', t('pos.scanAjoute', undefined, { nom: prod.name }));
       }
+      if (!scannerCameraOuvert && !codeCreationRapide) {
+        window.setTimeout(() => champRechercheRef.current?.focus(), 20);
+      }
     },
-    [afficherFeedbackScan, bipActif, t, taxesParId]
+    [afficherFeedbackScan, bipActif, codeCreationRapide, scannerCameraOuvert, t, taxesParId]
   );
 
   const traiterScanCodeBarres = useCallback(
-    (codeBrut: string) => {
-      const code = codeBrut.trim().toLowerCase();
+    async (codeBrut: string): Promise<boolean> => {
+      const brutPropre = codeBrut.trim();
+      const code = brutPropre.toLowerCase();
       if (!code) return false;
+
+      // Protection anti-double scan rapide (< 300 ms pour le même code)
+      const maintenant = Date.now();
+      const codeNorm = normaliserCodeBarreStrict(brutPropre);
+      if (estScanDoublonRapide(dernierScanRef.current, codeNorm || brutPropre, maintenant)) {
+        setRecherche('');
+        window.setTimeout(() => champRechercheRef.current?.focus(), 15);
+        return true;
+      }
+      dernierScanRef.current = { code: codeNorm || brutPropre, timestamp: maintenant };
+
+      // 1) Recherche instantanée dans le catalogue local (principal + secondaires, UPC-A <-> EAN-13, ISBN-10 -> ISBN-13)
       const exact = produitsActifs.find(
         (pr) =>
-          (pr.barcode && pr.barcode.trim().toLowerCase() === code) ||
+          produitPossedeCodeBarre(pr, brutPropre) ||
           (pr.sku && pr.sku.trim().toLowerCase() === code) ||
           pr.name.trim().toLowerCase() === code
       );
@@ -328,17 +423,57 @@ export function PageCaissePOS() {
         setRecherche('');
         return true;
       }
+
+      // 2) Fallback API serveur si en ligne (détecte un produit fraîchement créé par un autre poste)
+      if (enLigne && codeNorm.length >= 3) {
+        setRechercheScanEnCours(true);
+        try {
+          const rep = await clientApi.rechercherProduitParCodeBarre(codeNorm);
+          if (rep.ok && rep.produit && rep.produit.isActive !== false) {
+            ajouterProduitAuPanier(rep.produit, true);
+            setRecherche('');
+            return true;
+          }
+          if (rep.networkError) {
+            if (bipActif) jouerBipScanner(false);
+            afficherFeedbackScan(
+              'err',
+              'Erreur réseau lors de la recherche serveur. Vérifiez la connexion ou continuez avec le catalogue hors-ligne.'
+            );
+            window.setTimeout(() => champRechercheRef.current?.focus(), 20);
+            return false;
+          }
+        } catch {
+          if (bipActif) jouerBipScanner(false);
+          afficherFeedbackScan(
+            'err',
+            'Erreur réseau lors de la recherche serveur. Le catalogue hors-ligne reste disponible.'
+          );
+          window.setTimeout(() => champRechercheRef.current?.focus(), 20);
+          return false;
+        } finally {
+          setRechercheScanEnCours(false);
+        }
+      }
+
       if (bipActif) jouerBipScanner(false);
-      afficherFeedbackScan('err', t('pos.scanIntrouvable', undefined, { code: codeBrut.trim() }));
+      afficherFeedbackScan(
+        'err',
+        `Produit introuvable pour le code « ${codeNorm || brutPropre} ».`,
+        codeNorm || brutPropre
+      );
+      setRecherche('');
+      window.setTimeout(() => champRechercheRef.current?.focus(), 20);
       return false;
     },
-    [afficherFeedbackScan, ajouterProduitAuPanier, bipActif, produitsActifs, t]
+    [afficherFeedbackScan, ajouterProduitAuPanier, bipActif, enLigne, produitsActifs]
   );
 
   // Détection automatique d'un lecteur code-barres USB (mode émulation clavier / keyboard-wedge)
   const tamponScanRef = useRef<{ chars: string; lastTs: number }>({ chars: '', lastTs: 0 });
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (scannerCameraOuvert || codeCreationRapide) return;
       if (ticketAffiche) {
         if (e.key === 'Escape') {
           setTicketAffiche(null);
@@ -379,7 +514,7 @@ export function PageCaissePOS() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [ticketAffiche, traiterScanCodeBarres]);
+  }, [codeCreationRapide, scannerCameraOuvert, ticketAffiche, traiterScanCodeBarres]);
 
   // Calcul exact des totaux du panier (identique à la formule serveur Django & Express)
   const calculsPanier = useMemo(() => {
@@ -888,12 +1023,11 @@ export function PageCaissePOS() {
   }, [ticketsDuJour]);
 
   const lancerImpressionTicket = (tk: TicketPosDonnees) => {
-    const html = genererHtmlTicketThermique(tk, largeurPapier, p.ticket);
-    imprimerHtmlViaIframe(html);
+    imprimerTicketThermique(tk, largeurPapier, p.ticket);
   };
 
   const lancerImpressionRapportZ = () => {
-    const html = genererHtmlRapportZ({
+    imprimerRapportZThermique({
       companyName: entreprise.settings.name,
       date: dateAujourdhui,
       cashierName: currentUserName,
@@ -905,15 +1039,14 @@ export function PageCaissePOS() {
       largeurMm: largeurPapier,
       libelles: p.ticket,
     });
-    imprimerHtmlViaIframe(html);
   };
 
   // Focus initial sur la barre code-barres
   useEffect(() => {
-    if (onglet === 'caisse' && !ticketAffiche) {
+    if (onglet === 'caisse' && !ticketAffiche && !scannerCameraOuvert) {
       champRechercheRef.current?.focus();
     }
-  }, [onglet, ticketAffiche, workspace.activeCompanyId]);
+  }, [onglet, ticketAffiche, scannerCameraOuvert, workspace.activeCompanyId]);
 
   return (
     <div className="space-y-4">
@@ -1038,11 +1171,16 @@ export function PageCaissePOS() {
             {/* Barre de scan / recherche + bouton article libre */}
             <div className="flex flex-col sm:flex-row gap-2">
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
                   const q = recherche.trim();
-                  if (!q) return;
-                  const exactTrouve = traiterScanCodeBarres(q);
+                  if (!q || rechercheScanEnCours) return;
+                  if (produitsFiltres.length === 1 && !/^\d{8,14}$/.test(q.replace(/[\s-]+/g, ''))) {
+                    ajouterProduitAuPanier(produitsFiltres[0], true);
+                    setRecherche('');
+                    return;
+                  }
+                  const exactTrouve = await traiterScanCodeBarres(q);
                   if (!exactTrouve && produitsFiltres.length === 1) {
                     ajouterProduitAuPanier(produitsFiltres[0], true);
                     setRecherche('');
@@ -1054,6 +1192,9 @@ export function PageCaissePOS() {
                 <input
                   ref={champRechercheRef}
                   type="text"
+                  autoFocus
+                  autoComplete="off"
+                  aria-label="Scanner un code-barres ou rechercher un produit"
                   value={recherche}
                   onChange={(e) => setRecherche(e.target.value)}
                   placeholder={p.recherchePlaceholder}
@@ -1073,25 +1214,52 @@ export function PageCaissePOS() {
                   </button>
                 )}
               </form>
-              <button
-                type="button"
-                onClick={() => setArticleLibreOuvert((o) => !o)}
-                className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {p.articleLibreBtn}
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setScannerCameraOuvert(true)}
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap cursor-pointer transition-colors"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>{p.scannerCameraBtn}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArticleLibreOuvert((o) => !o)}
+                  className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                >
+                  {p.articleLibreBtn}
+                </button>
+              </div>
             </div>
 
             {feedbackScan && (
               <div
-                className={`text-xs px-3 py-1.5 rounded-lg border flex items-center gap-2 ${
+                role={feedbackScan.type === 'err' ? 'alert' : 'status'}
+                className={`text-xs px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
                   feedbackScan.type === 'ok'
                     ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
                     : 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
                 }`}
               >
-                <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
-                <span>{feedbackScan.texte}</span>
+                <div className="flex items-center gap-2">
+                  <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
+                  <span>{feedbackScan.texte}</span>
+                </div>
+                {feedbackScan.codeInconnu && peutCreerProduitPos && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const code = feedbackScan.codeInconnu!;
+                      setFeedbackScan(null);
+                      setCodeCreationRapide(code);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    Créer le produit
+                  </button>
+                )}
               </div>
             )}
 
@@ -1099,60 +1267,99 @@ export function PageCaissePOS() {
             {articleLibreOuvert && (
               <form
                 onSubmit={ajouterArticleLibre}
-                className="flex flex-col sm:flex-row gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70"
+                className="space-y-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70"
               >
-                <input
-                  type="text"
-                  required
-                  value={libreNom}
-                  onChange={(e) => setLibreNom(e.target.value)}
-                  placeholder={p.articleLibreNom}
-                  className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
-                />
-                <input
-                  type="number"
-                  required
-                  min="0"
-                  step="0.01"
-                  value={librePrix}
-                  onChange={(e) => setLibrePrix(e.target.value)}
-                  placeholder={`${p.articleLibrePrix} (${devise})`}
-                  className="w-full sm:w-36 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
-                />
-                <BoutonPrincipal type="submit" className="h-9 text-xs">
-                  {p.articleLibreAjouter}
-                </BoutonPrincipal>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={libreNom}
+                    onChange={(e) => setLibreNom(e.target.value)}
+                    placeholder={p.articleLibreNom}
+                    className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    type="number"
+                    required
+                    min="0"
+                    step="0.01"
+                    value={librePrix}
+                    onChange={(e) => setLibrePrix(e.target.value)}
+                    placeholder={`${p.articleLibrePrix} (${devise})`}
+                    className="w-full sm:w-36 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                  <BoutonPrincipal type="submit" className="h-9 text-xs">
+                    {p.articleLibreAjouter}
+                  </BoutonPrincipal>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {p.articleLibreInfo}
+                </p>
               </form>
             )}
 
-            {/* Filtres de catégories */}
-            {categories.length > 0 && (
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                <button
-                  type="button"
-                  onClick={() => setCategorieActive('__ALL__')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                    categorieActive === '__ALL__'
-                      ? 'bg-emerald-600 border-emerald-600 text-white'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {p.toutesCategories}
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategorieActive(cat)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                      categorieActive === cat
-                        ? 'bg-emerald-600 border-emerald-600 text-white'
-                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                ))}
+            {/* Filtres par type d'article & par catégorie */}
+            {(typesDisponibles.length > 1 || categories.length > 0) && (
+              <div className="space-y-1.5">
+                {typesDisponibles.length > 1 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setTypeActif('__ALL__')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                        typeActif === '__ALL__'
+                          ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {p.tousTypes} ({produitsActifs.length})
+                    </button>
+                    {typesDisponibles.map((tItem) => (
+                      <button
+                        key={tItem.id}
+                        type="button"
+                        onClick={() => setTypeActif(tItem.id)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                          typeActif === tItem.id
+                            ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {tItem.label} ({tItem.count})
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {categories.length > 0 && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setCategorieActive('__ALL__')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                        categorieActive === '__ALL__'
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {p.toutesCategories}
+                    </button>
+                    {categories.map((cat) => (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setCategorieActive(cat)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
+                          categorieActive === cat
+                            ? 'bg-emerald-600 border-emerald-600 text-white'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1173,9 +1380,27 @@ export function PageCaissePOS() {
                 </div>
               </div>
             ) : produitsFiltres.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                <Search className="w-5 h-5 mx-auto mb-1.5 text-slate-400" />
-                {t('pos.aucunResultat', undefined, { q: recherche })}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2.5">
+                <Search className="w-5 h-5 mx-auto text-slate-400" />
+                <p>
+                  {recherche.trim()
+                    ? t('pos.aucunResultat', undefined, { q: recherche })
+                    : p.aucunResultatFiltre}
+                </p>
+                {(recherche.trim() || typeActif !== '__ALL__' || categorieActive !== '__ALL__') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecherche('');
+                      setTypeActif('__ALL__');
+                      setCategorieActive('__ALL__');
+                      champRechercheRef.current?.focus();
+                    }}
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                  >
+                    {p.reinitialiserFiltres}
+                  </button>
+                )}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
@@ -1998,7 +2223,7 @@ export function PageCaissePOS() {
                   <span>{p.ticket.paiement}</span>
                   <span className="font-bold">{ticketAffiche.paymentChannelLabel}</span>
                 </div>
-                {ticketAffiche.paymentMethod === 'especes' && (
+                {(ticketAffiche.paymentMethod === 'especes' || ticketAffiche.changeDueCents > 0) && (
                   <>
                     <div className="flex justify-between">
                       <span>{p.ticket.remis}</span>
@@ -2041,6 +2266,14 @@ export function PageCaissePOS() {
               >
                 {p.nouvelleVente}
               </BoutonSecondaire>
+              <BoutonSecondaire
+                onClick={() =>
+                  genererPdfTicketThermique(ticketAffiche, largeurPapier, p.ticket)
+                }
+              >
+                <Download className="w-4 h-4" />
+                {p.telechargerPdfTicket}
+              </BoutonSecondaire>
               <BoutonPrincipal onClick={() => lancerImpressionTicket(ticketAffiche)}>
                 <Printer className="w-4 h-4" />
                 {t('pos.imprimerTicket', undefined, { largeur: largeurPapier })}
@@ -2049,6 +2282,38 @@ export function PageCaissePOS() {
           </div>
         )}
       </Modale>
+
+      {/* Modale scanner code-barres & QR par caméra (avec mode continu POS) */}
+      <ModaleScannerCodeBarres
+        open={scannerCameraOuvert}
+        onClose={() => {
+          setScannerCameraOuvert(false);
+          window.setTimeout(() => champRechercheRef.current?.focus(), 60);
+        }}
+        onDetecte={(code) => {
+          void traiterScanCodeBarres(code);
+        }}
+        autoriserModeContinu={true}
+        modeContinuDefaut={false}
+        jouerBip={false}
+        dernierRetour={feedbackScan}
+      />
+
+      {/* Modale de création rapide lorsqu'un code-barres scanné est introuvable */}
+      {codeCreationRapide !== null && (
+        <ModaleProduit
+          codeBarresInitial={codeCreationRapide}
+          onProduitCree={(nouveauProduit) => {
+            ajouterProduitAuPanier(nouveauProduit, true);
+            setCodeCreationRapide(null);
+            window.setTimeout(() => champRechercheRef.current?.focus(), 60);
+          }}
+          onClose={() => {
+            setCodeCreationRapide(null);
+            window.setTimeout(() => champRechercheRef.current?.focus(), 60);
+          }}
+        />
+      )}
     </div>
   );
 }

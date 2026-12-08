@@ -1,6 +1,6 @@
 {
   "name": "ClairLivre",
   "description": "Application complète de comptabilité en partie double et de gestion financière pour PME (Haïti — HTG/USD, TCA 10 %, paie, banque, rapports).",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
