@@ -1561,6 +1561,36 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       }
     },
 
+    annulerChangementAbonnementAction: async (parametres) => {
+      try {
+        const res = await clientApi.annulerChangementAbonnement({
+          ...parametres,
+          companyId: get().workspace.activeCompanyId || undefined,
+        });
+        if (!res.ok) {
+          get().afficherNotification({
+            title: obtenirDictionnaire().abonnementPage.annulerDemandeErreurTitre,
+            description: res.error || obtenirDictionnaire().notifications.actionImpossible,
+            variant: 'erreur',
+          });
+          return { ok: false, error: res.error };
+        }
+        if (res.workspace) {
+          set({ workspace: res.workspace });
+        }
+        await get().rafraichirMonAbonnement();
+        void get().rafraichirNotificationsServeur();
+        get().afficherNotification({
+          title: obtenirDictionnaire().abonnementPage.annulerDemandeSuccesTitre,
+          description: obtenirDictionnaire().abonnementPage.annulerDemandeSuccesDesc,
+          variant: 'info',
+        });
+        return { ok: true, cancelledCount: res.cancelledCount };
+      } catch {
+        return { ok: false, error: obtenirDictionnaire().notifications.erreurReseau };
+      }
+    },
+
     validerPaiementAdminAction: async (parametres) => {
       try {
         const res = await clientApi.validerPaiementAdmin(parametres);
@@ -1575,13 +1605,21 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         if (res.workspace) {
           set({ workspace: res.workspace });
         }
-        await get().rafraichirMonAbonnement();
+        if (get().isSuperuser) {
+          await get().chargerApercuPlateformeAdmin();
+        }
+        if (get().workspace.activeCompanyId) {
+          await get().rafraichirMonAbonnement();
+        }
         void get().rafraichirNotificationsServeur();
+        const apDict = obtenirDictionnaire().adminPlateformePage;
         get().afficherNotification({
           title:
             parametres.outcome === 'REUSSI'
-              ? 'Paiement validé · Abonnement activé'
-              : 'Paiement refusé',
+              ? apDict.notifPaiementValide
+              : parametres.outcome === 'REMBOURSE'
+                ? apDict.notifPaiementRembourse
+                : apDict.notifPaiementRefuse,
           description: parametres.transactionReference,
           variant: parametres.outcome === 'REUSSI' ? 'succes' : 'info',
         });

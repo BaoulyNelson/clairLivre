@@ -141,6 +141,7 @@ export function PageAbonnement() {
     basculerRenouvellementAuto,
     initierPaiementAbonnementAction,
     soumettrePreuvePaiementAction,
+    annulerChangementAbonnementAction,
     validerPaiementAdminAction,
     confirmerPaiementDevAction,
     mettreAJourTarifPlanAction,
@@ -205,6 +206,42 @@ export function PageAbonnement() {
   );
   const [devisSelection, setDevisSelection] = useState<DevisSouscription | null>(null);
   const [actionEnCours, setActionEnCours] = useState(false);
+  const [confirmAnnulChangement, setConfirmAnnulChangement] = useState(false);
+  const [annulChangementEnCours, setAnnulChangementEnCours] = useState(false);
+
+  const gererAnnulerChangementEnAttente = async (transactionReference?: string) => {
+    setAnnulChangementEnCours(true);
+    try {
+      const res = await annulerChangementAbonnementAction({ transactionReference });
+      if (res.ok) {
+        setConfirmAnnulChangement(false);
+      }
+    } finally {
+      setAnnulChangementEnCours(false);
+    }
+  };
+
+  const dureeEssaiJours = useMemo(() => {
+    if (abonnement?.trialStartAt && abonnement?.trialEndAt) {
+      const debut = Date.parse(abonnement.trialStartAt);
+      const fin = Date.parse(abonnement.trialEndAt);
+      if (!Number.isNaN(debut) && !Number.isNaN(fin) && fin > debut) {
+        return Math.max(1, Math.round((fin - debut) / 86_400_000));
+      }
+    }
+    return abonnement?.trialDaysSnapshot || 30;
+  }, [abonnement?.trialStartAt, abonnement?.trialEndAt, abonnement?.trialDaysSnapshot]);
+
+  const nomForfaitEnAttente = useMemo(() => {
+    const code = abonnement?.pendingUpgradePlanCode;
+    if (!code) return '';
+    const planCible = trouverPlanParCode(plansCatalogue, code);
+    return libelleForfaitLocalise(
+      dict.abonnementSelecteur.plansDefaults,
+      code,
+      planCible?.name || code
+    );
+  }, [abonnement?.pendingUpgradePlanCode, plansCatalogue, dict.abonnementSelecteur.plansDefaults]);
 
   // Paiement en attente : sélection parmi les 7 moyens + preuve
   const paiementEnAttente = useMemo(
@@ -513,19 +550,55 @@ export function PageAbonnement() {
       )}
 
       {(abonnement?.status === 'en_attente_paiement' || abonnement?.pendingUpgradePlanCode) && (
-        <div className="p-4 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 text-xs text-amber-900 dark:text-amber-100 flex items-start gap-3">
-          <CreditCard className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div>
-            <div className="font-bold text-sm">{ab.banPaiementAttenteTitre}</div>
-            <p className="mt-0.5">
-              {abonnement.pendingUpgradePlanCode
-                ? t('abonnementPage.banUpgradeAttente', {
-                    plan: abonnement.pendingUpgradePlanCode,
-                    cycle: libelleCycle(ab, abonnement.pendingUpgradeCycle),
-                  })
-                : ab.banSouscriptionAttente}
-            </p>
+        <div className="p-4 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 text-xs text-amber-900 dark:text-amber-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <CreditCard className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-sm">{ab.banPaiementAttenteTitre}</div>
+              <p className="mt-0.5">
+                {abonnement.pendingUpgradePlanCode
+                  ? t('abonnementPage.banUpgradeAttente', {
+                      plan: nomForfaitEnAttente,
+                      cycle: libelleCycle(ab, abonnement.pendingUpgradeCycle),
+                    })
+                  : ab.banSouscriptionAttente}
+              </p>
+            </div>
           </div>
+          {estProprietaire && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {confirmAnnulChangement ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={annulChangementEnCours}
+                    onClick={() =>
+                      void gererAnnulerChangementEnAttente(paiementEnAttente?.transactionReference)
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    {annulChangementEnCours
+                      ? ab.annulerDemandeEnCours
+                      : ab.annulerDemandeConfirmBtn}
+                  </button>
+                  <BoutonSecondaire
+                    disabled={annulChangementEnCours}
+                    onClick={() => setConfirmAnnulChangement(false)}
+                  >
+                    {ab.annulerDemandeConserverBtn}
+                  </BoutonSecondaire>
+                </>
+              ) : (
+                <BoutonSecondaire
+                  disabled={annulChangementEnCours}
+                  onClick={() => setConfirmAnnulChangement(true)}
+                >
+                  <X className="w-3.5 h-3.5" /> {ab.annulerDemandeBtn}
+                </BoutonSecondaire>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -585,7 +658,11 @@ export function PageAbonnement() {
             abonnement?.planCode || planActuel?.code,
             abonnement?.planNameSnapshot || planActuel?.name
           )}
-          meta={libelleModalite(ab, abonnement?.modality)}
+          meta={
+            abonnement?.modality === 'essai'
+              ? t('abonnementPage.modEssaiJours', { jours: dureeEssaiJours })
+              : libelleModalite(ab, abonnement?.modality)
+          }
           tone={abonnement?.status === 'expire' ? 'danger' : 'positive'}
         />
         <CarteStatistique
@@ -654,6 +731,30 @@ export function PageAbonnement() {
                 <BoutonSecondaire onClick={() => void rafraichirMonAbonnement()}>
                   <RefreshCw className="w-3.5 h-3.5" /> {ab.verifierStatut}
                 </BoutonSecondaire>
+                {estProprietaire && paiementEnAttente && (
+                  confirmAnnulChangement ? (
+                    <button
+                      type="button"
+                      disabled={annulChangementEnCours}
+                      onClick={() =>
+                        void gererAnnulerChangementEnAttente(paiementEnAttente.transactionReference)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      {annulChangementEnCours
+                        ? ab.annulerDemandeEnCours
+                        : ab.annulerDemandeConfirmBtn}
+                    </button>
+                  ) : (
+                    <BoutonSecondaire
+                      disabled={annulChangementEnCours}
+                      onClick={() => setConfirmAnnulChangement(true)}
+                    >
+                      <X className="w-3.5 h-3.5" /> {ab.annulerDemandeBtn}
+                    </BoutonSecondaire>
+                  )
+                )}
               </div>
             }
           >
@@ -682,15 +783,18 @@ export function PageAbonnement() {
                               paiementEnAttente.currency
                             )}
                           </div>
-                          <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
-                            →{' '}
-                            {formaterMontantDeviseSimple(
-                              conversionAttente.convertedAmountCents,
-                              conversionAttente.convertedCurrency,
-                              langue
-                            )}{' '}
-                            ({moyenSelectionne.name})
-                          </div>
+                          {conversionAttente.convertedCurrency.toUpperCase() !==
+                            paiementEnAttente.currency.toUpperCase() && (
+                            <div className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
+                              →{' '}
+                              {formaterMontantDeviseSimple(
+                                conversionAttente.convertedAmountCents,
+                                conversionAttente.convertedCurrency,
+                                langue
+                              )}{' '}
+                              ({moyenSelectionne.name})
+                            </div>
+                          )}
                         </div>
                         <BadgeStatut status={paiementEnAttente.status} />
                       </div>
@@ -726,7 +830,10 @@ export function PageAbonnement() {
                           {pd.tauxChangeApplique}
                         </div>
                         <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                          {moyenSelectionne.rateDisplay}
+                          {conversionAttente.convertedCurrency.toUpperCase() ===
+                          paiementEnAttente.currency.toUpperCase()
+                            ? ab.memeDeviseLabel
+                            : moyenSelectionne.rateDisplay}
                         </div>
                       </div>
                     </div>

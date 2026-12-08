@@ -1821,6 +1821,12 @@ function construireResumeEntreprisePlateforme(comp: any, seed: SeedModule, plans
     });
     sub = evalExp.subscription;
   }
+  const usersActifs = Array.isArray(comp.users) ? comp.users.filter((u: any) => u.isActive) : [];
+  const owner = usersActifs.find((u: any) => u.role === 'Propriétaire') || null;
+  const paiements = Array.isArray(comp.payments) ? comp.payments : [];
+  const pendingPaymentsCount = paiements.filter(
+    (p: any) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'
+  ).length;
   return {
     id: comp.settings.id,
     name: comp.settings.name,
@@ -1834,7 +1840,12 @@ function construireResumeEntreprisePlateforme(comp: any, seed: SeedModule, plans
     language: comp.settings.language || 'fr',
     nif: comp.settings.nif || '',
     createdAt: sub?.startedAt || null,
-    membersCount: Array.isArray(comp.users) ? comp.users.filter((u: any) => u.isActive).length : 0,
+    membersCount: usersActifs.length,
+    ownerId: owner ? owner.id : null,
+    ownerName: owner ? owner.name || owner.email : null,
+    ownerEmail: owner ? owner.email : null,
+    pendingPaymentsCount,
+    payments: paiements.slice(0, 10),
     subscription: sub || null,
   };
 }
@@ -2133,6 +2144,35 @@ function creerEnregistrementPaiementServeur(parametres: {
   return { payment, gatewayResponse: gwRes };
 }
 
+function restaurerStatutAbonnementSansAttente(comp: any, seed: SeedModule, ws: any, nowIso: string) {
+  const sub = comp.subscription;
+  if (!sub) return;
+  const paiements = Array.isArray(comp.payments) ? comp.payments : [];
+  const encoreEnAttente = paiements.some(
+    (p: any) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'
+  );
+  if (encoreEnAttente) return;
+  sub.pendingUpgradePlanCode = undefined;
+  sub.pendingUpgradeCycle = undefined;
+  if (sub.status === 'en_attente_paiement') {
+    const planActuel = seed.trouverPlanParCode(ws.plans, sub.planCode);
+    const nowMs = Date.parse(nowIso);
+    const trialEndMs = sub.trialEndAt ? Date.parse(sub.trialEndAt) : NaN;
+    const periodEndMs = sub.currentPeriodEnd ? Date.parse(sub.currentPeriodEnd) : NaN;
+    const aUnPaiementReussi = paiements.some((p: any) => p.status === 'REUSSI');
+    if (planActuel?.isFree || sub.planCode === 'gratuit_limite') {
+      sub.status = 'gratuit';
+    } else if (!Number.isNaN(trialEndMs) && trialEndMs > nowMs) {
+      sub.status = 'essai';
+    } else if (sub.modality === 'achat' && !Number.isNaN(periodEndMs) && periodEndMs > nowMs && aUnPaiementReussi) {
+      sub.status = 'actif';
+    } else if (sub.trialEndAt || sub.currentPeriodEnd) {
+      sub.status = 'expire';
+    }
+  }
+  sub.updatedAt = nowIso;
+}
+
 function appliquerTransitionPaiementServeur(parametres: {
   ws: any;
   seed: SeedModule;
@@ -2143,13 +2183,23 @@ function appliquerTransitionPaiementServeur(parametres: {
   reason?: string;
   actorName: string;
   nowIso: string;
-}): { alreadyFinalized: boolean } {
+  cancelSubscription?: boolean;
+}): { alreadyFinalized: boolean; error?: string } {
   const { ws, seed, comp, payment, newStatus, nowIso } = parametres;
-  if (payment.status === newStatus || (payment.status === 'REUSSI' && newStatus === 'REUSSI')) {
+  if (payment.status === newStatus) {
     return { alreadyFinalized: true };
   }
-  if (payment.status === 'REUSSI' && newStatus === 'ECHOUE') {
+  if (payment.status === 'ECHOUE' || payment.status === 'REMBOURSE') {
     return { alreadyFinalized: true };
+  }
+  if (payment.status === 'REUSSI' && newStatus !== 'REMBOURSE') {
+    return { alreadyFinalized: true };
+  }
+  if (newStatus === 'REMBOURSE' && payment.status !== 'REUSSI') {
+    return {
+      alreadyFinalized: false,
+      error: 'Seul un paiement déjà validé (REUSSI) peut être marqué « Annulé — remboursé ».',
+    };
   }
 
   payment.status = newStatus;
@@ -2228,9 +2278,8 @@ function appliquerTransitionPaiementServeur(parametres: {
       afterSummary: `${planCible.name} activé (${payment.billingCycle})`,
     });
   } else if (newStatus === 'ECHOUE' && sub) {
-    sub.pendingUpgradePlanCode = undefined;
-    sub.pendingUpgradeCycle = undefined;
-    sub.updatedAt = nowIso;
+    const prevStatus = sub.status;
+    restaurerStatutAbonnementSansAttente(comp, seed, ws, nowIso);
     comp.subscriptionHistory = [
       {
         id: `subh_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
@@ -2239,7 +2288,7 @@ function appliquerTransitionPaiementServeur(parametres: {
         action: 'paiement_echoue',
         previousPlanCode: sub.planCode,
         newPlanCode: sub.planCode,
-        previousStatus: sub.status,
+        previousStatus: prevStatus,
         newStatus: sub.status,
         previousCycle: sub.billingCycle,
         newCycle: sub.billingCycle,
@@ -2252,9 +2301,51 @@ function appliquerTransitionPaiementServeur(parametres: {
       ...(comp.subscriptionHistory || []),
     ];
   } else if (newStatus === 'REMBOURSE' && sub) {
-    sub.status = 'annule';
-    sub.autoRenew = false;
-    sub.updatedAt = nowIso;
+    const prevStatus = sub.status;
+    const cancelSub = parametres.cancelSubscription !== false;
+    const motif = (parametres.reason || '').trim() || `Annulé — remboursé (${payment.transactionReference})`;
+    payment.failureReason = motif;
+    if (cancelSub) {
+      sub.status = 'annule';
+      sub.autoRenew = false;
+      sub.cancelAtPeriodEnd = false;
+      sub.cancelledAt = nowIso;
+      sub.pendingUpgradePlanCode = undefined;
+      sub.pendingUpgradeCycle = undefined;
+      sub.updatedAt = nowIso;
+    }
+    comp.subscriptionHistory = [
+      {
+        id: `subh_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+        companyId: comp.settings.id,
+        subscriptionId: sub.id,
+        action: cancelSub ? 'annulation_remboursement' : 'remboursement',
+        previousPlanCode: sub.planCode,
+        newPlanCode: sub.planCode,
+        previousStatus: prevStatus,
+        newStatus: sub.status,
+        previousCycle: sub.billingCycle,
+        newCycle: sub.billingCycle,
+        amountCents: payment.amountCents,
+        currency: payment.currency,
+        actorName: parametres.actorName,
+        reason: motif,
+        createdAt: nowIso,
+      },
+      ...(comp.subscriptionHistory || []),
+    ];
+    comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs || [], {
+      id: seed.identifiantSuivantMoteur('aud'),
+      timestamp: nowIso,
+      userId: payment.initiatedByUserId || 'admin',
+      userName: parametres.actorName,
+      userRole: 'Admin plateforme',
+      action: 'modification',
+      entityType: 'Paiement abonnement',
+      entityId: payment.id,
+      entityLabel: payment.transactionReference,
+      afterSummary: `Paiement annulé — remboursé (${motif})${cancelSub ? ' · abonnement annulé' : ' · statut conservé'}`,
+    });
   }
 
   return { alreadyFinalized: false };
@@ -2760,9 +2851,11 @@ async function demarrerServeur(): Promise<void> {
       let expiredCount = 0;
       for (const c of companies) {
         const st = c.subscription?.status;
+        const nbEnAttente = Number(c.pendingPaymentsCount || 0);
+        if (nbEnAttente > 0) pendingPaymentsCount += nbEnAttente;
+        else if (st === 'en_attente_paiement') pendingPaymentsCount += 1;
         if (st === 'essai') trialsCount += 1;
         else if (st === 'actif') activePaidCount += 1;
-        else if (st === 'en_attente_paiement') pendingPaymentsCount += 1;
         else if (st === 'gratuit') freeCount += 1;
         else if (st === 'expire' || st === 'annule') expiredCount += 1;
       }
@@ -9287,6 +9380,100 @@ async function demarrerServeur(): Promise<void> {
       });
     });
 
+    app.post('/api/v1/abonnements/annuler-changement/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, error: 'Authentification requise.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
+      const p = req.body || {};
+      const compId = String(p.companyId || req.headers['x-company-id'] || ws.activeCompanyId || '');
+      const info = trouverEntrepriseEtMembrePourSession(ws, session, compId);
+      if (!info || info.member.role !== 'Propriétaire') {
+        res.status(403).json({
+          ok: false,
+          error: "Seul le propriétaire de l'entreprise peut annuler un changement en attente.",
+        });
+        return;
+      }
+      const { comp, member } = info;
+      const sub = comp.subscription;
+      if (!sub) {
+        res.status(404).json({ ok: false, error: 'Abonnement introuvable.' });
+        return;
+      }
+      const ref = String(p.transactionReference || p.paymentId || '').trim().slice(0, 120);
+      const reason =
+        String(p.reason || '').trim().slice(0, 300) ||
+        'Demande de changement de forfait/fréquence annulée par le propriétaire';
+      const nowIso = new Date().toISOString();
+      const paiements = Array.isArray(comp.payments) ? comp.payments : [];
+      const enAttente = paiements.filter(
+        (item: any) => item.status === 'EN_ATTENTE' || item.status === 'EN_VERIFICATION'
+      );
+      const cibles = ref
+        ? enAttente.filter((item: any) => item.transactionReference === ref || item.id === ref)
+        : enAttente;
+
+      if (cibles.length === 0 && !sub.pendingUpgradePlanCode && sub.status !== 'en_attente_paiement') {
+        res.status(400).json({ ok: false, error: 'Aucune demande de changement en attente à annuler.' });
+        return;
+      }
+
+      const prevStatus = sub.status;
+      const prevPendingPlan = sub.pendingUpgradePlanCode || sub.planCode;
+      const prevPendingCycle = sub.pendingUpgradeCycle || sub.billingCycle;
+      for (const item of cibles) {
+        item.status = 'ECHOUE';
+        item.failureReason = reason;
+        item.updatedAt = nowIso;
+      }
+      restaurerStatutAbonnementSansAttente(comp, seed, ws, nowIso);
+      const refsTxt = cibles.map((c: any) => c.transactionReference).join(', ');
+      comp.subscriptionHistory = [
+        {
+          id: `subh_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`,
+          companyId: comp.settings.id,
+          subscriptionId: sub.id,
+          action: 'changement_annule',
+          previousPlanCode: prevPendingPlan,
+          newPlanCode: sub.planCode,
+          previousStatus: prevStatus,
+          newStatus: sub.status,
+          previousCycle: prevPendingCycle,
+          newCycle: sub.billingCycle,
+          amountCents: cibles.reduce((acc: number, item: any) => acc + Number(item.amountCents || 0), 0),
+          currency: cibles[0]?.currency || sub.currencySnapshot,
+          actorName: member.name || session.userName || 'Propriétaire',
+          reason: `${reason}${refsTxt ? ` (${refsTxt})` : ''}`,
+          createdAt: nowIso,
+        },
+        ...(comp.subscriptionHistory || []),
+      ];
+      comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs || [], {
+        id: seed.identifiantSuivantMoteur('aud'),
+        timestamp: nowIso,
+        userId: session.userId,
+        userName: member.name || session.userName || 'Propriétaire',
+        userRole: member.role,
+        action: 'modification',
+        entityType: 'Abonnement',
+        entityId: sub.id,
+        entityLabel: refsTxt || sub.planCode,
+        afterSummary: `Annulation demande (${prevPendingPlan} · ${prevPendingCycle})${refsTxt ? ` — ${refsTxt}` : ''}`,
+      });
+      await sauvegarderEspaceServeur(ws);
+      res.json({
+        ok: true,
+        cancelledCount: cibles.length,
+        cancelledPayments: cibles,
+        subscription: comp.subscription,
+        workspace: assainirEspacePourReponse(ws, session),
+      });
+    });
+
     app.post('/api/v1/abonnements/paiements/valider-admin/', async (req: Request, res: Response) => {
       const session = extraireSession(req);
       if (!session) {
@@ -9300,7 +9487,7 @@ async function demarrerServeur(): Promise<void> {
       const p = req.body || {};
       const ref = String(p.transactionReference || p.paymentId || '').trim();
       const outcome = String(p.outcome || '').trim().toUpperCase();
-      if (!ref || !['REUSSI', 'ECHOUE'].includes(outcome)) {
+      if (!ref || !['REUSSI', 'ECHOUE', 'REMBOURSE'].includes(outcome)) {
         res.status(400).json({ ok: false, error: 'Paramètres invalides.' });
         return;
       }
@@ -9323,19 +9510,30 @@ async function demarrerServeur(): Promise<void> {
         return;
       }
       const nowIso = new Date().toISOString();
+      const cancelSub = p.cancelSubscription === undefined ? true : Boolean(p.cancelSubscription);
       const trans = appliquerTransitionPaiementServeur({
         ws,
         seed,
         comp: compTrouvee,
         payment: paymentTrouve,
-        newStatus: outcome as 'REUSSI' | 'ECHOUE',
-        providerTransactionId: String(p.providerTransactionId || paymentTrouve.proofReference || ''),
-        reason: outcome === 'ECHOUE' ? String(p.reason || 'Preuve refusée par administrateur') : undefined,
+        newStatus: outcome as 'REUSSI' | 'ECHOUE' | 'REMBOURSE',
+        providerTransactionId: String(p.providerTransactionId || paymentTrouve.proofReference || '').slice(0, 120),
+        reason:
+          outcome === 'ECHOUE'
+            ? String(p.reason || 'Preuve refusée par administrateur').slice(0, 300)
+            : outcome === 'REMBOURSE'
+              ? String(p.reason || 'Annulé — remboursé par administrateur').slice(0, 300)
+              : undefined,
         actorName: `${session.userName || 'Superadmin'} (Admin plateforme)`,
         nowIso,
+        cancelSubscription: cancelSub,
       });
+      if (trans.error) {
+        res.status(400).json({ ok: false, error: trans.error });
+        return;
+      }
       if (!trans.alreadyFinalized) {
-        sauvegarderEspaceServeur(ws);
+        await sauvegarderEspaceServeur(ws);
       }
       res.json({
         ok: true,

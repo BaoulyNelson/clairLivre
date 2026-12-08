@@ -346,10 +346,15 @@ export interface EtatMagasinApplication {
     proofReference: string;
     proofNote?: string;
   }) => Promise<{ ok: boolean; payment?: PaiementAbonnement; error?: string }>;
+  annulerChangementAbonnementAction: (parametres?: {
+    transactionReference?: string;
+    reason?: string;
+  }) => Promise<{ ok: boolean; cancelledCount?: number; error?: string }>;
   validerPaiementAdminAction: (parametres: {
     transactionReference: string;
-    outcome: 'REUSSI' | 'ECHOUE';
+    outcome: 'REUSSI' | 'ECHOUE' | 'REMBOURSE';
     reason?: string;
+    cancelSubscription?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
   confirmerPaiementDevAction: (parametres: {
     transactionReference?: string;

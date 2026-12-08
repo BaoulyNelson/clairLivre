@@ -523,6 +523,126 @@ def est_abonnement_entreprise_verrouille(entreprise: Entreprise | None) -> tuple
 
 
 
+def _restaurer_statut_apres_annulation_attente(abonnement: AbonnementEntreprise, now) -> None:
+    """Restaure le statut cohérent de l'abonnement quand plus aucun paiement n'est en attente."""
+    autres_en_attente = abonnement.paiements.filter(
+        status__in=[
+            PaiementAbonnement.Statut.EN_ATTENTE,
+            PaiementAbonnement.Statut.EN_VERIFICATION,
+        ]
+    ).exists()
+    if autres_en_attente:
+        return
+    abonnement.pending_upgrade_plan_code = ""
+    abonnement.pending_upgrade_cycle = ""
+    if abonnement.status == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
+        if _est_forfait_gratuit(abonnement):
+            abonnement.status = AbonnementEntreprise.Statut.GRATUIT
+        elif abonnement.trial_end_at and abonnement.trial_end_at > now:
+            abonnement.status = AbonnementEntreprise.Statut.ESSAI
+        elif (
+            abonnement.modality == AbonnementEntreprise.Modalite.ACHAT
+            and abonnement.current_period_end
+            and abonnement.current_period_end > now
+            and abonnement.paiements.filter(status=PaiementAbonnement.Statut.REUSSI).exists()
+        ):
+            abonnement.status = AbonnementEntreprise.Statut.ACTIF
+        elif abonnement.trial_end_at or abonnement.current_period_end:
+            abonnement.status = AbonnementEntreprise.Statut.EXPIRE
+    abonnement.save(
+        update_fields=[
+            "pending_upgrade_plan_code",
+            "pending_upgrade_cycle",
+            "status",
+            "updated_at",
+        ]
+    )
+
+
+@transaction.atomic
+def annuler_changement_en_attente(
+    *,
+    abonnement: AbonnementEntreprise,
+    actor_user_id: str = "",
+    actor_name: str = "Propriétaire",
+    actor_role: str = "Propriétaire",
+    transaction_reference: str = "",
+    reason: str = "",
+) -> tuple[AbonnementEntreprise, list[PaiementAbonnement]]:
+    """Annule une demande de changement de forfait/fréquence (et ses paiements en attente) côté propriétaire."""
+    now = timezone.now()
+    abonnement = AbonnementEntreprise.objects.select_for_update().select_related("entreprise", "plan").get(id=abonnement.id)
+    prev_status = abonnement.status
+    prev_pending_plan = abonnement.pending_upgrade_plan_code
+    prev_pending_cycle = abonnement.pending_upgrade_cycle
+
+    qs = abonnement.paiements.select_for_update().filter(
+        status__in=[
+            PaiementAbonnement.Statut.EN_ATTENTE,
+            PaiementAbonnement.Statut.EN_VERIFICATION,
+        ]
+    )
+    if transaction_reference:
+        qs_cible = qs.filter(transaction_reference=transaction_reference)
+        if not qs_cible.exists():
+            try:
+                import uuid as _uuid
+
+                _uuid.UUID(transaction_reference)
+                qs_cible = qs.filter(id=transaction_reference)
+            except (ValueError, TypeError):
+                qs_cible = qs.none()
+        paiements_cibles = list(qs_cible)
+        if not paiements_cibles and not prev_pending_plan:
+            raise ValueError("Aucun paiement en attente correspondant à annuler.")
+    else:
+        paiements_cibles = list(qs)
+        if not paiements_cibles and not prev_pending_plan and abonnement.status != AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
+            raise ValueError("Aucune demande de changement en attente à annuler.")
+
+    motif = (reason or "").strip()[:300] or "Demande de changement de forfait/fréquence annulée par le propriétaire"
+    for p in paiements_cibles:
+        p.status = PaiementAbonnement.Statut.ECHOUE
+        p.failure_reason = motif
+        p.save(update_fields=["status", "failure_reason", "updated_at"])
+
+    _restaurer_statut_apres_annulation_attente(abonnement, now)
+
+    refs_txt = ", ".join(p.transaction_reference for p in paiements_cibles)
+    resume = f"Annulation demande ({prev_pending_plan or abonnement.plan_code} · {prev_pending_cycle or abonnement.billing_cycle})"
+    if refs_txt:
+        resume = f"{resume} — {refs_txt}"
+
+    HistoriqueAbonnement.objects.create(
+        entreprise=abonnement.entreprise,
+        abonnement=abonnement,
+        action="changement_annule",
+        previous_plan_code=prev_pending_plan or abonnement.plan_code,
+        new_plan_code=abonnement.plan_code,
+        previous_status=prev_status,
+        new_status=abonnement.status,
+        previous_cycle=prev_pending_cycle or abonnement.billing_cycle,
+        new_cycle=abonnement.billing_cycle,
+        amount_cents=sum(p.amount_cents for p in paiements_cibles),
+        currency=paiements_cibles[0].currency if paiements_cibles else abonnement.currency_snapshot,
+        actor_user_id=actor_user_id,
+        actor_name=actor_name,
+        reason=f"{motif}{f' ({refs_txt})' if refs_txt else ''}",
+    )
+    JournalAudit.enregistrer_scelle(
+        entreprise=abonnement.entreprise,
+        user_id=actor_user_id or "owner",
+        user_name=actor_name,
+        user_role=actor_role,
+        action=JournalAudit.Action.MODIFICATION,
+        entity_type="Abonnement",
+        entity_id=str(abonnement.id),
+        entity_label=refs_txt or abonnement.plan_code,
+        after_summary=resume,
+    )
+    return abonnement, paiements_cibles
+
+
 @transaction.atomic
 def appliquer_transition_paiement(
     *,
@@ -531,14 +651,22 @@ def appliquer_transition_paiement(
     provider_transaction_id: str = "",
     reason: str = "",
     actor_name: str = "Passerelle paiement",
+    cancel_subscription: bool = True,
 ) -> tuple[PaiementAbonnement, bool]:
     """Applique REUSSI / ECHOUE / REMBOURSE de manière idempotente et atomique."""
     paiement = PaiementAbonnement.objects.select_for_update().select_related("entreprise", "abonnement").get(id=paiement.id)
-    if paiement.status in {PaiementAbonnement.Statut.REUSSI, PaiementAbonnement.Statut.ECHOUE, PaiementAbonnement.Statut.REMBOURSE}:
+
+    if paiement.status == nouveau_statut:
         return paiement, True
+    if paiement.status in {PaiementAbonnement.Statut.ECHOUE, PaiementAbonnement.Statut.REMBOURSE}:
+        return paiement, True
+    if paiement.status == PaiementAbonnement.Statut.REUSSI and nouveau_statut != PaiementAbonnement.Statut.REMBOURSE:
+        return paiement, True
+    if nouveau_statut == PaiementAbonnement.Statut.REMBOURSE and paiement.status != PaiementAbonnement.Statut.REUSSI:
+        raise ValueError("Seul un paiement déjà validé (REUSSI) peut être marqué « Annulé — remboursé ».")
 
     now = timezone.now()
-    abonnement = AbonnementEntreprise.objects.select_for_update().get(id=paiement.abonnement_id)
+    abonnement = AbonnementEntreprise.objects.select_for_update().select_related("entreprise", "plan").get(id=paiement.abonnement_id)
     plan_cible = PlanAbonnement.objects.filter(code=paiement.plan_code).first() or abonnement.plan
 
     if nouveau_statut == PaiementAbonnement.Statut.REUSSI:
@@ -612,11 +740,14 @@ def appliquer_transition_paiement(
         return paiement, False
 
     if nouveau_statut == PaiementAbonnement.Statut.ECHOUE:
+        prev_status = abonnement.status
         paiement.status = PaiementAbonnement.Statut.ECHOUE
-        paiement.failure_reason = reason or "Paiement refusé ou annulé par la passerelle"
+        paiement.failure_reason = (reason or "").strip()[:300] or "Paiement refusé ou annulé"
         if provider_transaction_id:
             paiement.provider_transaction_id = provider_transaction_id
         paiement.save(update_fields=["status", "failure_reason", "provider_transaction_id", "updated_at"])
+
+        _restaurer_statut_apres_annulation_attente(abonnement, now)
 
         HistoriqueAbonnement.objects.create(
             entreprise=abonnement.entreprise,
@@ -624,7 +755,7 @@ def appliquer_transition_paiement(
             action="paiement_echoue",
             previous_plan_code=abonnement.plan_code,
             new_plan_code=abonnement.plan_code,
-            previous_status=abonnement.status,
+            previous_status=prev_status,
             new_status=abonnement.status,
             previous_cycle=abonnement.billing_cycle,
             new_cycle=abonnement.billing_cycle,
@@ -636,20 +767,61 @@ def appliquer_transition_paiement(
         return paiement, False
 
     if nouveau_statut == PaiementAbonnement.Statut.REMBOURSE:
+        prev_status = abonnement.status
+        motif_remb = (reason or "").strip()[:300] or f"Annulé — remboursé ({paiement.transaction_reference})"
         paiement.status = PaiementAbonnement.Statut.REMBOURSE
-        paiement.save(update_fields=["status", "updated_at"])
+        paiement.failure_reason = motif_remb
+        if provider_transaction_id:
+            paiement.provider_transaction_id = provider_transaction_id
+        paiement.save(update_fields=["status", "failure_reason", "provider_transaction_id", "updated_at"])
+
+        if cancel_subscription:
+            abonnement.status = AbonnementEntreprise.Statut.ANNULE
+            abonnement.auto_renew = False
+            abonnement.cancel_at_period_end = False
+            abonnement.cancelled_at = now
+            abonnement.pending_upgrade_plan_code = ""
+            abonnement.pending_upgrade_cycle = ""
+            abonnement.save(
+                update_fields=[
+                    "status",
+                    "auto_renew",
+                    "cancel_at_period_end",
+                    "cancelled_at",
+                    "pending_upgrade_plan_code",
+                    "pending_upgrade_cycle",
+                    "updated_at",
+                ]
+            )
+
         HistoriqueAbonnement.objects.create(
             entreprise=abonnement.entreprise,
             abonnement=abonnement,
-            action="remboursement",
+            action="annulation_remboursement" if cancel_subscription else "remboursement",
             previous_plan_code=abonnement.plan_code,
             new_plan_code=abonnement.plan_code,
-            previous_status=abonnement.status,
+            previous_status=prev_status,
             new_status=abonnement.status,
+            previous_cycle=abonnement.billing_cycle,
+            new_cycle=abonnement.billing_cycle,
             amount_cents=paiement.amount_cents,
             currency=paiement.currency,
             actor_name=actor_name,
-            reason=reason or f"Remboursement {paiement.transaction_reference}",
+            reason=motif_remb,
+        )
+        JournalAudit.enregistrer_scelle(
+            entreprise=abonnement.entreprise,
+            user_id=paiement.initiated_by_id or "admin",
+            user_name=actor_name,
+            user_role="Admin plateforme",
+            action=JournalAudit.Action.MODIFICATION,
+            entity_type="Paiement abonnement",
+            entity_id=str(paiement.id),
+            entity_label=paiement.transaction_reference,
+            after_summary=(
+                f"Paiement annulé — remboursé ({motif_remb})"
+                + (" · abonnement annulé" if cancel_subscription else " · statut abonnement conservé")
+            ),
         )
         return paiement, False
 

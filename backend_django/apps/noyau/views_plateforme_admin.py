@@ -25,12 +25,14 @@ from .models import (
     EspaceSnapshot,
     HistoriqueAbonnement,
     JournalAudit,
+    PaiementAbonnement,
     PlanAbonnement,
     PlateformeConfig,
 )
 from .permissions import EstSuperutilisateurPlateforme
 from .serializers import (
     AbonnementEntrepriseSerializer,
+    PaiementAbonnementSerializer,
     PlanAbonnementSerializer,
     PlateformeConfigSerializer,
 )
@@ -64,6 +66,16 @@ def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_cou
         .first()
     )
     owner = owner_membership.utilisateur if owner_membership else None
+    paiements_list = list(entreprise.paiements_abonnement.all())
+    pending_payments_count = sum(
+        1
+        for p in paiements_list
+        if p.status
+        in {
+            PaiementAbonnement.Statut.EN_ATTENTE,
+            PaiementAbonnement.Statut.EN_VERIFICATION,
+        }
+    )
     return {
         "id": str(entreprise.id),
         "name": entreprise.name,
@@ -82,6 +94,8 @@ def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_cou
         "ownerId": str(owner.id) if owner else None,
         "ownerName": owner.full_name or owner.email if owner else None,
         "ownerEmail": owner.email if owner else None,
+        "pendingPaymentsCount": int(pending_payments_count),
+        "payments": PaiementAbonnementSerializer(paiements_list[:10], many=True).data,
         "subscription": sub_data,
     }
 
@@ -120,6 +134,7 @@ class PlateformeAdminApercuView(APIView):
 
         entreprises = (
             Entreprise.objects.select_related("abonnement")
+            .prefetch_related("paiements_abonnement")
             .annotate(membres_actifs_count=Count("membres", filter=Q(membres__is_active=True)))
             .order_by("name")
         )
@@ -142,12 +157,15 @@ class PlateformeAdminApercuView(APIView):
         for e in entreprises_data:
             sub = e.get("subscription") or {}
             st = sub.get("status")
+            nb_en_attente = int(e.get("pendingPaymentsCount") or 0)
+            if nb_en_attente > 0:
+                pending_payments_count += nb_en_attente
+            elif st == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
+                pending_payments_count += 1
             if st == AbonnementEntreprise.Statut.ESSAI:
                 trials_count += 1
             elif st == AbonnementEntreprise.Statut.ACTIF:
                 active_paid_count += 1
-            elif st == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
-                pending_payments_count += 1
             elif st == AbonnementEntreprise.Statut.GRATUIT:
                 free_count += 1
             elif st in (AbonnementEntreprise.Statut.EXPIRE, AbonnementEntreprise.Statut.ANNULE):

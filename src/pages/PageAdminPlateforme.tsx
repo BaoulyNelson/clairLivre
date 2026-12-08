@@ -28,6 +28,7 @@ import {
   UserCheck,
   UserX,
   Users,
+  X,
 } from 'lucide-react';
 import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
 import {
@@ -327,6 +328,7 @@ export function PageAdminPlateforme() {
     obtenirConfigPlateforme,
     chargerApercuPlateformeAdmin,
     majAbonnementEntreprisePlateforme,
+    validerPaiementAdminAction,
     majUtilisateurPlateforme,
     reinitialiserMotDePasseUtilisateurPlateforme,
     mettreAJourTarifPlanAction,
@@ -365,6 +367,13 @@ export function PageAdminPlateforme() {
   const [extensionJoursModal, setExtensionJoursModal] = useState('');
   const [raisonModal, setRaisonModal] = useState('');
   const [savingEntreprise, setSavingEntreprise] = useState(false);
+  const [paiementActionRef, setPaiementActionRef] = useState<string | null>(null);
+  const [confirmPaiementAdmin, setConfirmPaiementAdmin] = useState<{
+    ref: string;
+    outcome: 'ECHOUE' | 'REMBOURSE';
+  } | null>(null);
+  const [motifPaiementAdmin, setMotifPaiementAdmin] = useState('');
+  const [annulerSubSurRemboursement, setAnnulerSubSurRemboursement] = useState(true);
 
   // Formulaire identité plateforme
   const inputLogoRef = useRef<HTMLInputElement | null>(null);
@@ -425,7 +434,14 @@ export function PageAdminPlateforme() {
     const q = rechercheEntreprise.trim().toLowerCase();
     return liste.filter((comp) => {
       const statut = comp.subscription?.status || 'gratuit';
-      if (filtreStatutSub !== 'tous' && statut !== filtreStatutSub) return false;
+      if (filtreStatutSub !== 'tous') {
+        if (filtreStatutSub === 'en_attente_paiement') {
+          const aAttente = statut === 'en_attente_paiement' || (comp.pendingPaymentsCount ?? 0) > 0;
+          if (!aAttente) return false;
+        } else if (statut !== filtreStatutSub) {
+          return false;
+        }
+      }
       if (!q) return true;
       return (
         comp.name.toLowerCase().includes(q) ||
@@ -435,6 +451,39 @@ export function PageAdminPlateforme() {
       );
     });
   }, [platformAdminOverview?.companies, rechercheEntreprise, filtreStatutSub]);
+
+  const entrepriseEditeeFraiche = useMemo(() => {
+    if (!entrepriseEditee) return null;
+    return (
+      platformAdminOverview?.companies.find((c) => c.id === entrepriseEditee.id) || entrepriseEditee
+    );
+  }, [entrepriseEditee, platformAdminOverview?.companies]);
+
+  const executerActionPaiementAdmin = async (
+    ref: string,
+    outcome: 'REUSSI' | 'ECHOUE' | 'REMBOURSE'
+  ) => {
+    setPaiementActionRef(ref);
+    try {
+      const res = await validerPaiementAdminAction({
+        transactionReference: ref,
+        outcome,
+        reason:
+          outcome === 'ECHOUE'
+            ? motifPaiementAdmin.trim() || ap.motifRefusDefault
+            : outcome === 'REMBOURSE'
+              ? motifPaiementAdmin.trim() || ap.btnAnnulerRembourser
+              : undefined,
+        cancelSubscription: outcome === 'REMBOURSE' ? annulerSubSurRemboursement : undefined,
+      });
+      if (res.ok) {
+        setConfirmPaiementAdmin(null);
+        setMotifPaiementAdmin('');
+      }
+    } finally {
+      setPaiementActionRef(null);
+    }
+  };
 
   const utilisateursFiltres = useMemo(() => {
     const liste = platformAdminOverview?.users || [];
@@ -799,7 +848,23 @@ export function PageAdminPlateforme() {
                                 )}
                               </td>
                               <td className="py-3 px-3">
-                                <BadgeStatut status={sub?.status || 'gratuit'} />
+                                <div className="flex flex-col items-start gap-1">
+                                  <BadgeStatut status={sub?.status || 'gratuit'} />
+                                  {(comp.pendingPaymentsCount ?? 0) > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => ouvrirModaleEntreprise(comp)}
+                                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/50 text-[10px] font-semibold text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50 whitespace-nowrap cursor-pointer"
+                                    >
+                                      {t(
+                                        (comp.pendingPaymentsCount ?? 0) > 1
+                                          ? ap.badgePaiementsAttente
+                                          : ap.badgePaiementAttente,
+                                        { count: comp.pendingPaymentsCount ?? 0 }
+                                      )}
+                                    </button>
+                                  )}
+                                </div>
                               </td>
                               <td className="py-3 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                                 {formaterDateCourte(echeance)}
@@ -1326,14 +1391,23 @@ export function PageAdminPlateforme() {
 
       {/* Modale de gestion manuelle de l'abonnement d'une entreprise */}
       <Modale
-        open={Boolean(entrepriseEditee)}
-        onClose={() => setEntrepriseEditee(null)}
-        title={entrepriseEditee ? t(ap.modaleSubTitreNom, { nom: entrepriseEditee.name }) : ap.modaleSubTitre}
+        open={Boolean(entrepriseEditeeFraiche)}
+        onClose={() => {
+          setEntrepriseEditee(null);
+          setConfirmPaiementAdmin(null);
+          setMotifPaiementAdmin('');
+        }}
+        title={
+          entrepriseEditeeFraiche
+            ? t(ap.modaleSubTitreNom, { nom: entrepriseEditeeFraiche.name })
+            : ap.modaleSubTitre
+        }
         subtitle={ap.modaleSubSousTitre}
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-2xl"
       >
-        {entrepriseEditee && (
-          <form onSubmit={sauvegarderAbonnementEntreprise} className="space-y-4 text-xs">
+        {entrepriseEditeeFraiche && (
+          <div className="space-y-5 text-xs">
+          <form onSubmit={sauvegarderAbonnementEntreprise} className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold mb-1">{ap.forfaitLabel}</label>
@@ -1411,12 +1485,195 @@ export function PageAdminPlateforme() {
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <BoutonSecondaire onClick={() => setEntrepriseEditee(null)}>{ap.annuler}</BoutonSecondaire>
+              <BoutonSecondaire
+                onClick={() => {
+                  setEntrepriseEditee(null);
+                  setConfirmPaiementAdmin(null);
+                  setMotifPaiementAdmin('');
+                }}
+              >
+                {ap.annuler}
+              </BoutonSecondaire>
               <BoutonPrincipal type="submit" disabled={savingEntreprise}>
                 {savingEntreprise ? ap.enregistrement : ap.appliquer}
               </BoutonPrincipal>
             </div>
           </form>
+
+          {/* Paiements d'abonnement récents (validation / refus / Annulé — remboursé) */}
+          <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+            <h4 className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <CreditCard className="w-3.5 h-3.5 text-slate-500" />
+              <span>{ap.sectionPaiementsTitre}</span>
+              {(entrepriseEditeeFraiche.pendingPaymentsCount ?? 0) > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono tabular-nums">
+                  {entrepriseEditeeFraiche.pendingPaymentsCount}
+                </span>
+              )}
+            </h4>
+
+            {!entrepriseEditeeFraiche.payments || entrepriseEditeeFraiche.payments.length === 0 ? (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {ap.sectionPaiementsVide}
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {entrepriseEditeeFraiche.payments.map((pay) => {
+                  const estAttente =
+                    pay.status === 'EN_ATTENTE' || pay.status === 'EN_VERIFICATION';
+                  const estReussi = pay.status === 'REUSSI';
+                  const occupe = paiementActionRef === pay.transactionReference;
+                  const enConfirm = confirmPaiementAdmin?.ref === pay.transactionReference;
+                  return (
+                    <div
+                      key={pay.id || pay.transactionReference}
+                      className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                              {pay.transactionReference}
+                            </span>
+                            <BadgeStatut status={pay.status} />
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {pay.planNameSnapshot || pay.planName || pay.planCode} ·{' '}
+                            {pay.billingCycle} ·{' '}
+                            {formaterDateCourte(pay.paidAt || pay.createdAt)}
+                            {pay.paymentMethod ? ` · ${pay.paymentMethod}` : ''}
+                          </div>
+                          {pay.proofReference && (
+                            <div className="text-[11px] text-sky-700 dark:text-sky-300 font-mono">
+                              {ap.preuveRefLabel} {pay.proofReference}
+                            </div>
+                          )}
+                          {pay.failureReason && (
+                            <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                              {pay.failureReason}
+                            </div>
+                          )}
+                        </div>
+                        <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100 shrink-0">
+                          {formaterMontantAbonnement(pay.amountCents, pay.currency)}
+                        </div>
+                      </div>
+
+                      {(estAttente || estReussi) && !enConfirm && (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1">
+                          {estAttente && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={occupe}
+                                onClick={() =>
+                                  void executerActionPaiementAdmin(
+                                    pay.transactionReference,
+                                    'REUSSI'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                <Check className="w-3 h-3" /> {ap.btnValiderPaiement}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={occupe}
+                                onClick={() => {
+                                  setConfirmPaiementAdmin({
+                                    ref: pay.transactionReference,
+                                    outcome: 'ECHOUE',
+                                  });
+                                  setMotifPaiementAdmin('');
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-red-300 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                              >
+                                <X className="w-3 h-3" /> {ap.btnRefuserPaiement}
+                              </button>
+                            </>
+                          )}
+                          {estReussi && (
+                            <button
+                              type="button"
+                              disabled={occupe}
+                              onClick={() => {
+                                setConfirmPaiementAdmin({
+                                  ref: pay.transactionReference,
+                                  outcome: 'REMBOURSE',
+                                });
+                                setMotifPaiementAdmin('');
+                                setAnnulerSubSurRemboursement(true);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-purple-200 dark:border-purple-800 bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" /> {ap.btnAnnulerRembourser}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {enConfirm && confirmPaiementAdmin && (
+                        <div className="p-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2">
+                          <input
+                            type="text"
+                            value={motifPaiementAdmin}
+                            onChange={(e) => setMotifPaiementAdmin(e.target.value)}
+                            placeholder={ap.motifRemboursementPlaceholder}
+                            maxLength={300}
+                            className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950"
+                          />
+                          {confirmPaiementAdmin.outcome === 'REMBOURSE' && (
+                            <label className="flex items-center gap-2 text-[11px] text-slate-700 dark:text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={annulerSubSurRemboursement}
+                                onChange={(e) =>
+                                  setAnnulerSubSurRemboursement(e.target.checked)
+                                }
+                                className="rounded border-slate-300 text-purple-600 focus:ring-purple-500"
+                              />
+                              <span>{ap.annulerAussiAbonnement}</span>
+                            </label>
+                          )}
+                          <div className="flex items-center justify-end gap-1.5">
+                            <BoutonSecondaire
+                              disabled={occupe}
+                              onClick={() => {
+                                setConfirmPaiementAdmin(null);
+                                setMotifPaiementAdmin('');
+                              }}
+                            >
+                              {ap.annuler}
+                            </BoutonSecondaire>
+                            <button
+                              type="button"
+                              disabled={occupe}
+                              onClick={() =>
+                                void executerActionPaiementAdmin(
+                                  pay.transactionReference,
+                                  confirmPaiementAdmin.outcome
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                confirmPaiementAdmin.outcome === 'REMBOURSE'
+                                  ? 'bg-purple-600 hover:bg-purple-700'
+                                  : 'bg-rose-600 hover:bg-rose-700'
+                              }`}
+                            >
+                              {confirmPaiementAdmin.outcome === 'REMBOURSE'
+                                ? ap.confirmRemboursementBtn
+                                : ap.confirmRefusPaiement}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          </div>
         )}
       </Modale>
 

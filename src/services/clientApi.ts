@@ -2042,10 +2042,54 @@ export const clientApi = {
     };
   },
 
+  async annulerChangementAbonnement(parametres?: {
+    transactionReference?: string;
+    paymentId?: string;
+    reason?: string;
+    companyId?: string;
+  }): Promise<{
+    ok: boolean;
+    cancelledCount?: number;
+    cancelledPayments?: PaiementAbonnement[];
+    subscription?: AbonnementEntreprise;
+    workspace?: InstantaneEspace;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      cancelledCount?: number;
+      cancelledPayments?: PaiementAbonnement[];
+      subscription?: AbonnementEntreprise;
+      workspace?: InstantaneEspace;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/abonnements/annuler-changement/', {
+      method: 'POST',
+      body: JSON.stringify(parametres || {}),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'annuler la demande de changement en attente."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      cancelledCount: res.data.cancelledCount,
+      cancelledPayments: res.data.cancelledPayments,
+      subscription: res.data.subscription,
+      workspace: res.data.workspace,
+    };
+  },
+
   async validerPaiementAdmin(parametres: {
     transactionReference: string;
-    outcome: 'REUSSI' | 'ECHOUE';
+    outcome: 'REUSSI' | 'ECHOUE' | 'REMBOURSE';
     reason?: string;
+    cancelSubscription?: boolean;
   }): Promise<{
     ok: boolean;
     idempotent?: boolean;

@@ -25,7 +25,11 @@ export function BadgeStatut({ status }: { status: string }) {
   const libelle =
     (dict.statuts as Record<string, string>)[status] ||
     (dict.communs.statutsExtra as Record<string, string>)[status] ||
-    (status === 'EN_VERIFICATION' ? 'En vérification' : status.replace(/_/g, ' '));
+    (status === 'EN_VERIFICATION'
+      ? 'En vérification'
+      : status === 'REMBOURSE'
+        ? 'Annulé — remboursé'
+        : status.replace(/_/g, ' '));
   const tonalite = (() => {
     switch (status) {
       case 'payée':
@@ -82,6 +86,8 @@ export function BadgeStatut({ status }: { status: string }) {
       case 'prospect':
       case 'EN_VERIFICATION':
         return 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70';
+      case 'REMBOURSE':
+        return 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/70';
       default:
         return 'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
     }

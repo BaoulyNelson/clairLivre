@@ -30,6 +30,7 @@ from .serializers import (
 )
 from .permissions import EstMembreEntreprise
 from .services_abonnement import (
+    annuler_changement_en_attente,
     appliquer_transition_paiement,
     assurer_forfaits_par_defaut,
     calculer_devis_souscription,
@@ -413,6 +414,45 @@ class ChangerAbonnementView(APIView):
         )
 
 
+class AnnulerChangementEnAttenteView(APIView):
+    """Permet au propriétaire d'annuler une demande de changement de forfait/fréquence en attente."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        entreprise, membre = _resoudre_entreprise_et_membre(request, body.get("companyId"))
+        if not entreprise or not membre or membre.role != MembreEntreprise.Role.PROPRIETAIRE:
+            return Response(
+                {"detail": "Seul le propriétaire de l'entreprise peut annuler un changement en attente."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        ref = str(body.get("transactionReference") or body.get("paymentId") or "").strip()[:120]
+        reason = str(body.get("reason") or "").strip()[:300]
+        try:
+            sub_maj, annules = annuler_changement_en_attente(
+                abonnement=sub,
+                actor_user_id=str(request.user.id),
+                actor_name=request.user.full_name or request.user.email,
+                actor_role=membre.role,
+                transaction_reference=ref,
+                reason=reason,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "ok": True,
+                "cancelledCount": len(annules),
+                "cancelledPayments": PaiementAbonnementSerializer(annules, many=True).data,
+                "subscription": AbonnementEntrepriseSerializer(sub_maj).data,
+            }
+        )
+
+
 class AnnulerRenouvellementView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -544,13 +584,16 @@ class WebhookPaiementAbonnementView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        paiement_maj, idempotent = appliquer_transition_paiement(
-            paiement=paiement,
-            nouveau_statut=statut_cible,
-            provider_transaction_id=str(body.get("providerTransactionId") or ""),
-            reason=str(body.get("reason") or ""),
-            actor_name=f"Webhook {passerelle.code}",
-        )
+        try:
+            paiement_maj, idempotent = appliquer_transition_paiement(
+                paiement=paiement,
+                nouveau_statut=statut_cible,
+                provider_transaction_id=str(body.get("providerTransactionId") or "")[:120],
+                reason=str(body.get("reason") or "")[:300],
+                actor_name=f"Webhook {passerelle.code}",
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {
                 "ok": True,
@@ -713,7 +756,7 @@ class SoumettrePreuvePaiementView(APIView):
 
 
 class ValiderPaiementAdminView(APIView):
-    """Validation ou refus d'une preuve de paiement manuel — réservé aux superadministrateurs plateforme."""
+    """Validation, refus ou remboursement (« Annulé — remboursé ») d'un paiement — superadmin uniquement."""
 
     permission_classes = [permissions.IsAuthenticated, EstSuperutilisateurPlateforme]
 
@@ -722,23 +765,49 @@ class ValiderPaiementAdminView(APIView):
         body = request.data if isinstance(request.data, dict) else {}
         ref = str(body.get("transactionReference") or body.get("paymentId") or "").strip()
         outcome = str(body.get("outcome") or "").strip().upper()
-        if not ref or outcome not in {"REUSSI", "ECHOUE"}:
+        if not ref or outcome not in {"REUSSI", "ECHOUE", "REMBOURSE"}:
             return Response(
-                {"detail": "Paramètres requis : transactionReference et outcome (REUSSI ou ECHOUE)."},
+                {
+                    "detail": (
+                        "Paramètres requis : transactionReference et outcome "
+                        "(REUSSI, ECHOUE ou REMBOURSE)."
+                    )
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         paiement = PaiementAbonnement.objects.filter(transaction_reference=ref).first()
         if not paiement:
+            try:
+                import uuid as _uuid
+
+                _uuid.UUID(ref)
+                paiement = PaiementAbonnement.objects.filter(id=ref).first()
+            except (ValueError, TypeError):
+                paiement = None
+        if not paiement:
             return Response({"detail": "Paiement introuvable."}, status=status.HTTP_404_NOT_FOUND)
 
-        paiement_maj, idempotent = appliquer_transition_paiement(
-            paiement=paiement,
-            nouveau_statut=outcome,
-            provider_transaction_id=str(body.get("providerTransactionId") or paiement.proof_reference or ""),
-            reason=str(body.get("reason") or ""),
-            actor_name=f"{request.user.full_name or request.user.email} (Admin plateforme)",
-        )
+        cancel_sub = body.get("cancelSubscription")
+        if cancel_sub is None:
+            cancel_sub = True
+        else:
+            cancel_sub = bool(cancel_sub)
+
+        try:
+            paiement_maj, idempotent = appliquer_transition_paiement(
+                paiement=paiement,
+                nouveau_statut=outcome,
+                provider_transaction_id=str(
+                    body.get("providerTransactionId") or paiement.proof_reference or ""
+                )[:120],
+                reason=str(body.get("reason") or "")[:300],
+                actor_name=f"{request.user.full_name or request.user.email} (Admin plateforme)",
+                cancel_subscription=cancel_sub,
+            )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
         return Response(
             {
                 "ok": True,

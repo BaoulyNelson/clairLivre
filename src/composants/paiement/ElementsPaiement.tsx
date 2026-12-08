@@ -186,7 +186,9 @@ export function GrilleMoyensPaiement({
               </div>
               <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pt-1.5 border-t border-slate-100 dark:border-slate-800">
                 <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
-                  {moyen.rateDisplay}
+                  {conv.convertedCurrency.toUpperCase() === baseCurrency.toUpperCase()
+                    ? `${conv.convertedCurrency.toUpperCase()} · Direct`
+                    : moyen.rateDisplay}
                 </span>
                 <span className="text-xs font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
                   {formaterMontantDeviseSimple(

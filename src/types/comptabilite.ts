@@ -1306,6 +1306,8 @@ export interface EntrepriseResumePlateforme {
   ownerId: string | null;
   ownerName: string | null;
   ownerEmail: string | null;
+  pendingPaymentsCount?: number;
+  payments?: PaiementAbonnement[];
   subscription: AbonnementEntreprise | null;
 }
 
