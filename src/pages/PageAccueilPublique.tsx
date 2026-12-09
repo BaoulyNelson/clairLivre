@@ -8,7 +8,6 @@ import type { CountryCode } from 'libphonenumber-js';
 import {
   ArrowRight,
   Building2,
-  Calculator,
   CheckCircle2,
   Heart,
   Info,
@@ -25,7 +24,7 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import heroBureauImg from '../assets/images/hero_clairlivre_bureau_1795441720252.jpg';
+import { ApercuProduitHero } from '../composants/accueil/ApercuProduitHero';
 import { SelecteurForfaitSouscription } from '../composants/abonnement/SelecteurForfaitSouscription';
 import { CarteConfirmationEmailEnAttente } from '../composants/authentification/VerificationEmailComposants';
 import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
@@ -218,7 +217,6 @@ export function PageAccueilPublique({
   const [utilisateurSelectionne, setUtilisateurSelectionne] = useState(
     entreprise?.users?.[0]?.id || ''
   );
-  const [erreurHeroImg, setErreurHeroImg] = useState(false);
   const [modaleLegale, setModaleLegale] = useState<'mentions' | 'confidentialite' | 'securite' | null>(null);
 
   // Onglet 1 : Connexion (mode E-mail / nom d'utilisateur OU Téléphone + OTP SMS)
@@ -1133,19 +1131,39 @@ export function PageAccueilPublique({
       className="min-h-screen w-full overflow-x-clip bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col"
     >
       {/* Barre supérieure publique : contrat strict à 3 zones sur une seule ligne */}
-      <header className="w-full sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-sm border-b border-slate-200 dark:border-slate-800">
+      <header className="w-full sticky top-0 z-30 bg-white/95 dark:bg-slate-950/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
         <div className="max-w-[1320px] mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4 lg:gap-8 min-w-0">
           <a
             href="#haut"
             className="min-w-0 flex items-center gap-2 sm:gap-2.5 font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100"
           >
-            {plateforme.logoDataUrl && (
+            {plateforme.logoDataUrl ? (
               <img
                 src={plateforme.logoDataUrl}
                 alt={plateforme.platformName}
                 referrerPolicy="no-referrer"
-                className="h-7 w-auto max-w-[36px] sm:max-w-[120px] object-contain shrink-0"
+                className="h-7 w-auto max-w-[36px] sm:max-w-[120px] object-contain shrink-0 bg-transparent mix-blend-multiply contrast-[1.08] brightness-[1.06] dark:mix-blend-normal dark:contrast-100 dark:brightness-100 dark:rounded-md"
               />
+            ) : (
+              <span
+                aria-hidden="true"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white shrink-0"
+              >
+                <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
+                  <path
+                    d="M4 5.5C4 4.67 4.67 4 5.5 4H14.5C15.33 4 16 4.67 16 5.5V14.5C16 15.33 15.33 16 14.5 16H5.5C4.67 16 4 15.33 4 14.5V5.5Z"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <path
+                    d="M7 12.2L9.2 10L11 11.6L13.5 8.2"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </span>
             )}
             <span className="truncate">{plateforme.platformName}</span>
           </a>
@@ -1227,109 +1245,93 @@ export function PageAccueilPublique({
           </div>
         )}
 
-        {/* Section Hero */}
-        <section className="max-w-[1320px] mx-auto px-4 sm:px-6 pt-12 pb-14 lg:pt-16 lg:pb-20">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-center">
-              <p className="text-xs font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">
-                {tr.hero.eyebrow}
-              </p>
-              <h1
-                className="mt-3 font-display font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08] max-w-2xl"
-                style={{ fontSize: 'clamp(2.25rem, 3.8vw, 3.4rem)', textWrap: 'balance' }}
-              >
-                {tr.hero.titre}
-              </h1>
-              <p className="mt-5 text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-[62ch]">
-                {tr.hero.sousTitre}
-              </p>
+        {/* Section Hero avec léger dégradé blanc cassé / vert sauge très pâle */}
+        <section className="relative overflow-hidden bg-gradient-to-b from-[#eff5f1] via-[#f6faf7] to-slate-50 dark:from-slate-950 dark:via-[#0b1512] dark:to-slate-950 border-b border-slate-200/80 dark:border-slate-800/80">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-0 right-0 h-[420px] w-[55%] bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.09),transparent_68%)] dark:bg-[radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.12),transparent_68%)]"
+          />
+          <div className="relative max-w-[1320px] mx-auto px-4 sm:px-6 pt-7 pb-8 sm:pt-9 lg:pt-10 lg:pb-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+              <div className="lg:col-span-5 flex flex-col justify-center">
+                <p className="text-xs font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">
+                  {tr.hero.eyebrow}
+                </p>
+                <h1 className="mt-2.5 font-display font-bold tracking-tight text-slate-900 dark:text-slate-100 leading-[1.08] text-[clamp(1.95rem,3.15vw,2.95rem)] text-balance max-w-xl">
+                  {tr.hero.titre}
+                </h1>
+                <p className="mt-4 text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-[54ch]">
+                  {tr.hero.sousTitre}
+                </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-4">
-                <BoutonPrincipal
-                  onClick={() => {
-                    if (isAuthenticated) {
-                      afficherAccueilPublic(false);
-                    } else {
-                      allerVersAcces('inscription');
-                    }
-                  }}
-                >
-                  {isAuthenticated ? tr.hero.boutonRevenir : tr.hero.boutonCreer}
-                  <ArrowRight className="w-4 h-4" />
-                </BoutonPrincipal>
-                <button
-                  type="button"
-                  onClick={() => allerVersAcces('invitation')}
-                  className="text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {tr.hero.boutonInvitation}
-                </button>
+                <div className="mt-6 flex flex-wrap items-center gap-4">
+                  <BoutonPrincipal
+                    onClick={() => {
+                      if (isAuthenticated) {
+                        afficherAccueilPublic(false);
+                      } else {
+                        allerVersAcces('inscription');
+                      }
+                    }}
+                  >
+                    {isAuthenticated ? tr.hero.boutonRevenir : tr.hero.boutonCreer}
+                    <ArrowRight className="w-4 h-4" />
+                  </BoutonPrincipal>
+                  <button
+                    type="button"
+                    onClick={() => allerVersAcces('invitation')}
+                    className="text-sm font-semibold text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 underline underline-offset-4 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {tr.hero.boutonInvitation}
+                  </button>
+                </div>
+
+                <div className="mt-5 text-xs text-slate-500 dark:text-slate-400">
+                  {tr.hero.noteDemo}
+                </div>
               </div>
 
-              <div className="mt-6 text-xs text-slate-500 dark:text-slate-400">
-                {tr.hero.noteDemo}
+              <div className="lg:col-span-7 min-w-0">
+                <ApercuProduitHero
+                  langue={langue}
+                  nomPlateforme={plateforme.platformName || 'ClairLivre'}
+                />
               </div>
             </div>
 
-            <div className="lg:col-span-6">
-              <div className="h-full min-h-[280px] sm:min-h-[360px] rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
-                {!erreurHeroImg ? (
-                  <img
-                    src={heroBureauImg}
-                    alt={tr.hero.imageAlt}
-                    referrerPolicy="no-referrer"
-                    onError={() => setErreurHeroImg(true)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <div className="w-full h-full min-h-[320px] p-8 flex flex-col justify-between bg-gradient-to-br from-slate-100 via-white to-emerald-50 dark:from-slate-900 dark:via-slate-950 dark:to-emerald-950/40">
-                    <Calculator className="w-10 h-10 text-emerald-600" />
-                    <div>
-                      <div className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
-                        {tr.hero.fallbackTitre}
-                      </div>
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                        {tr.hero.fallbackDesc}
-                      </p>
-                    </div>
-                  </div>
-                )}
+            {/* Bandeau de faits chiffrés pleine largeur (surface contrastée, police display nette) */}
+            <div className="mt-7 lg:mt-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/90 dark:border-slate-800 shadow-[0_1px_3px_rgba(15,23,42,0.04)] px-5 py-4 sm:px-6 sm:py-4 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-4 lg:gap-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800">
+              <div className="min-w-0 lg:pr-6">
+                <div className="font-display text-base sm:text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+                  {tr.faits.m1Titre}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                  {tr.faits.m1Desc}
+                </div>
               </div>
-            </div>
-          </div>
-
-          {/* Bandeau de faits chiffrés pleine largeur */}
-          <div className="mt-12 pt-8 pb-8 border-y border-slate-200 dark:border-slate-800 grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-            <div className="min-w-0">
-              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
-                {tr.faits.m1Titre}
+              <div className="min-w-0 lg:px-6">
+                <div className="font-display text-base sm:text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+                  {tr.faits.m2Titre}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                  {tr.faits.m2Desc}
+                </div>
               </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {tr.faits.m1Desc}
+              <div className="min-w-0 lg:px-6">
+                <div className="font-display text-base sm:text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+                  {tr.faits.m3Titre}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                  {tr.faits.m3Desc}
+                </div>
               </div>
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
-                {tr.faits.m2Titre}
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {tr.faits.m2Desc}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
-                {tr.faits.m3Titre}
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {tr.faits.m3Desc}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="font-display text-lg sm:text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100 break-words">
-                {tr.faits.m4Titre}
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {tr.faits.m4Desc}
+              <div className="min-w-0 lg:pl-6">
+                <div className="font-display text-base sm:text-lg font-bold tracking-tight tabular-nums text-slate-900 dark:text-slate-100">
+                  {tr.faits.m4Titre}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 leading-snug">
+                  {tr.faits.m4Desc}
+                </div>
               </div>
             </div>
           </div>
@@ -2850,13 +2852,33 @@ export function PageAccueilPublique({
             {/* Colonne 1 : Identité plateforme & logo */}
             <div className="lg:col-span-4 space-y-3">
               <div className="flex items-center gap-2.5">
-                {plateforme.logoDataUrl && (
+                {plateforme.logoDataUrl ? (
                   <img
                     src={plateforme.logoDataUrl}
                     alt={plateforme.platformName}
                     referrerPolicy="no-referrer"
-                    className="h-8 w-auto max-w-[140px] object-contain"
+                    className="h-8 w-auto max-w-[140px] object-contain bg-transparent mix-blend-multiply contrast-[1.08] brightness-[1.06] dark:mix-blend-normal dark:contrast-100 dark:brightness-100 dark:rounded-md"
                   />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-600 text-white shrink-0"
+                  >
+                    <svg viewBox="0 0 20 20" fill="none" className="w-4 h-4">
+                      <path
+                        d="M4 5.5C4 4.67 4.67 4 5.5 4H14.5C15.33 4 16 4.67 16 5.5V14.5C16 15.33 15.33 16 14.5 16H5.5C4.67 16 4 15.33 4 14.5V5.5Z"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                      />
+                      <path
+                        d="M7 12.2L9.2 10L11 11.6L13.5 8.2"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
                 )}
                 <span className="font-display font-bold text-base text-slate-900 dark:text-slate-100">
                   {plateforme.platformName}
