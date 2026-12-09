@@ -139,6 +139,10 @@ export function PageCaissePOS() {
 
   // Catalogue & recherche / scanner code-barres
   const [recherche, setRecherche] = useState('');
+  const [dernierCodeAffiche, setDernierCodeAffiche] = useState<{
+    code: string;
+    nom: string;
+  } | null>(null);
   const [typeActif, setTypeActif] = useState<'__ALL__' | 'produit' | 'service' | 'lot'>('__ALL__');
   const [categorieActive, setCategorieActive] = useState<string>('__ALL__');
   const [feedbackScan, setFeedbackScan] = useState<{
@@ -358,9 +362,18 @@ export function PageCaissePOS() {
     return () => window.clearTimeout(timer);
   }, [feedbackScan]);
 
+  useEffect(() => {
+    if (panier.length === 0) {
+      setDernierCodeAffiche(null);
+    }
+  }, [panier.length]);
+
   const ajouterProduitAuPanier = useCallback(
     (prod: Produit, depuisScan = false) => {
       const ratePct = prod.taxRateId ? taxesParId.get(prod.taxRateId) ?? 0 : 0;
+      const codePrincipal =
+        prod.barcode?.trim() || listerCodesBarresProduit(prod)[0] || prod.sku?.trim() || '';
+      setDernierCodeAffiche(codePrincipal ? { code: codePrincipal, nom: prod.name } : null);
       setPanier((prev) => {
         const idx = prev.findIndex((l) => l.productId === prod.id && l.discountPercent === 0);
         if (idx >= 0) {
@@ -1188,7 +1201,13 @@ export function PageCaissePOS() {
                 }}
                 className="relative flex-1"
               >
-                <ScanBarcode className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <ScanBarcode
+                  className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
+                    !recherche && dernierCodeAffiche
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-slate-400'
+                  }`}
+                />
                 <input
                   ref={champRechercheRef}
                   type="text"
@@ -1196,15 +1215,35 @@ export function PageCaissePOS() {
                   autoComplete="off"
                   aria-label="Scanner un code-barres ou rechercher un produit"
                   value={recherche}
-                  onChange={(e) => setRecherche(e.target.value)}
-                  placeholder={p.recherchePlaceholder}
+                  onChange={(e) => {
+                    if (dernierCodeAffiche) setDernierCodeAffiche(null);
+                    setRecherche(e.target.value);
+                  }}
+                  placeholder={dernierCodeAffiche ? '' : p.recherchePlaceholder}
                   className="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
                 />
-                {recherche && (
+                {!recherche && dernierCodeAffiche && (
+                  <div
+                    aria-live="polite"
+                    className="pointer-events-none absolute inset-y-0 left-9.5 right-9 flex items-center gap-2 overflow-hidden"
+                  >
+                    <span className="font-mono text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100 shrink-0">
+                      {dernierCodeAffiche.code}
+                    </span>
+                    <span className="hidden sm:inline text-slate-300 dark:text-slate-600 shrink-0">
+                      ·
+                    </span>
+                    <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {dernierCodeAffiche.nom}
+                    </span>
+                  </div>
+                )}
+                {(recherche || dernierCodeAffiche) && (
                   <button
                     type="button"
                     onClick={() => {
                       setRecherche('');
+                      setDernierCodeAffiche(null);
                       champRechercheRef.current?.focus();
                     }}
                     className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"

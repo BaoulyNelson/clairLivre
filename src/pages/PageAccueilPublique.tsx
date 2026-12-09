@@ -4,6 +4,7 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { CountryCode } from 'libphonenumber-js';
 import {
   ArrowRight,
@@ -23,6 +24,7 @@ import {
   Settings,
   ShieldCheck,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { ApercuProduitHero } from '../composants/accueil/ApercuProduitHero';
 import { AssistantPlateformeFlottant } from '../composants/accueil/AssistantPlateformeFlottant';
@@ -218,6 +220,7 @@ export function PageAccueilPublique({
   const [utilisateurSelectionne, setUtilisateurSelectionne] = useState(
     entreprise?.users?.[0]?.id || ''
   );
+  const [modaleConnexionOuverte, setModaleConnexionOuverte] = useState(false);
   const [modaleLegale, setModaleLegale] = useState<'mentions' | 'confidentialite' | 'securite' | null>(null);
 
   // Onglet 1 : Connexion (mode E-mail / nom d'utilisateur OU Téléphone + OTP SMS)
@@ -656,7 +659,30 @@ export function PageAccueilPublique({
     };
   }, [modaleGoogleOuverte, googleFlowActif, googleCodeInvitation, langue]);
 
+  useEffect(() => {
+    if (!modaleConnexionOuverte) return;
+    const ancienOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const surTouche = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !modaleGoogleOuverte) {
+        setModaleConnexionOuverte(false);
+      }
+    };
+    window.addEventListener('keydown', surTouche);
+    return () => {
+      document.body.style.overflow = ancienOverflow;
+      window.removeEventListener('keydown', surTouche);
+    };
+  }, [modaleConnexionOuverte, modaleGoogleOuverte]);
+
+  useEffect(() => {
+    if (isAuthenticated && modaleConnexionOuverte) {
+      setModaleConnexionOuverte(false);
+    }
+  }, [isAuthenticated, modaleConnexionOuverte]);
+
   const allerVersAcces = (onglet?: 'connexion' | 'inscription' | 'invitation') => {
+    setModaleConnexionOuverte(false);
     if (onglet) setOngletAcces(onglet);
     const cible = document.getElementById('acces-espace');
     if (cible) {
@@ -669,7 +695,64 @@ export function PageAccueilPublique({
       afficherAccueilPublic(false);
       return;
     }
-    allerVersAcces('connexion');
+    setErreurConnexion(null);
+    setModaleConnexionOuverte(true);
+  };
+
+  const basculerDepuisConnexionVers = (onglet: 'inscription' | 'invitation') => {
+    if (modaleConnexionOuverte) {
+      allerVersAcces(onglet);
+      return;
+    }
+    setOngletAcces(onglet);
+  };
+
+  const envelopperFormulaireConnexion = (contenu: React.ReactNode) => {
+    if (!modaleConnexionOuverte) return contenu;
+    if (typeof document === 'undefined') return null;
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] overflow-y-auto"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modale-connexion-titre"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setModaleConnexionOuverte(false);
+        }}
+      >
+        <div className="w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden my-auto">
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 sm:px-8 border-b border-slate-200/80 dark:border-slate-800">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>{tr.acces.badge}</span>
+              </div>
+              <h2
+                id="modale-connexion-titre"
+                className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100"
+              >
+                {tr.acces.tabConnexion}
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                {tr.acces.sousTitre}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModaleConnexionOuverte(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              aria-label={dict.actions.fermer}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="px-6 py-5 sm:px-8 sm:py-6 max-h-[82dvh] overflow-y-auto">
+            {contenu}
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
   };
 
   const gererSoumissionConnexion = async (e: React.FormEvent) => {
@@ -1449,8 +1532,12 @@ export function PageAccueilPublique({
                 </div>
 
                 {/* PARCOURS 1 : SE CONNECTER (EMAIL/USERNAME OU TÉLÉPHONE+OTP) + MOT DE PASSE OUBLIÉ + GOOGLE + ACCÈS DÉMO RAPIDE */}
-                {ongletAcces === 'connexion' && (
-                  <div className="mt-6 space-y-5">
+                {ongletAcces === 'connexion' && modaleConnexionOuverte && (
+                  <div className="mt-6 min-h-[340px]" aria-hidden="true" />
+                )}
+                {(ongletAcces === 'connexion' || modaleConnexionOuverte) &&
+                  envelopperFormulaireConnexion(
+                    <div className={modaleConnexionOuverte ? 'space-y-5' : 'mt-6 space-y-5'}>
                     {motDePasseOublieOuvert ? (
                       !resetChallenge ? (
                         <form onSubmit={gererDemandeResetMotDePasse} className="space-y-4">
@@ -1945,7 +2032,7 @@ export function PageAccueilPublique({
                                   {tr.acces.pasDeDossier}{' '}
                                   <button
                                     type="button"
-                                    onClick={() => setOngletAcces('inscription')}
+                                    onClick={() => basculerDepuisConnexionVers('inscription')}
                                     className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                                   >
                                     {tr.acces.tabInscription}
@@ -2010,7 +2097,7 @@ export function PageAccueilPublique({
                                 {tr.acces.pasDeDossier}{' '}
                                 <button
                                   type="button"
-                                  onClick={() => setOngletAcces('inscription')}
+                                  onClick={() => basculerDepuisConnexionVers('inscription')}
                                   className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                                 >
                                   {tr.acces.tabInscription}
@@ -2164,8 +2251,8 @@ export function PageAccueilPublique({
                       </div>
                     </div>
                     )}
-                  </div>
-                )}
+                    </div>
+                  )}
 
                 {/* PARCOURS 2 : CRÉER UN COMPTE (INSCRIPTION + PARAMÉTRAGE ENTREPRISE) */}
                 {ongletAcces === 'inscription' && !plateforme.allowPublicSignup && (
@@ -2936,7 +3023,7 @@ export function PageAccueilPublique({
                 <li>
                   <button
                     type="button"
-                    onClick={() => allerVersAcces('connexion')}
+                    onClick={gererConnexionSession}
                     className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 text-left cursor-pointer"
                   >
                     {tr.acces.tabConnexion}
