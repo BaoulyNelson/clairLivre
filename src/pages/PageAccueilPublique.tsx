@@ -33,7 +33,6 @@ import { CarteConfirmationEmailEnAttente } from '../composants/authentification/
 import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
 import { ChampTelephoneInternational } from '../composants/interface/ChampTelephoneInternational';
 import {
-  AvatarUtilisateur,
   BoutonPrincipal,
   BoutonSecondaire,
   Modale,
@@ -110,8 +109,6 @@ export function PageAccueilPublique({
     isAuthenticated,
     obtenirEntrepriseActive,
     obtenirConfigPlateforme,
-    changerEntreprise,
-    seConnecterEspace,
     connecterParIdentifiants,
     demanderConnexionTelephone,
     verifierOtpTelephone,
@@ -217,9 +214,6 @@ export function PageAccueilPublique({
       : plateforme.legalNotice;
 
   const [ongletAcces, setOngletAcces] = useState<'connexion' | 'inscription' | 'invitation'>('connexion');
-  const [utilisateurSelectionne, setUtilisateurSelectionne] = useState(
-    entreprise?.users?.[0]?.id || ''
-  );
   const [modaleConnexionOuverte, setModaleConnexionOuverte] = useState(false);
   const [modaleLegale, setModaleLegale] = useState<'mentions' | 'confidentialite' | 'securite' | null>(null);
 
@@ -481,11 +475,6 @@ export function PageAccueilPublique({
   }, [ongletAcces, invCodeOuEmail, correspondanceInvitation]);
 
   const invitationReconnue = correspondanceInvitation || invitationServeurApercu;
-
-  const superusersActifs = useMemo(
-    () => (workspace.platformSuperusers || []).filter((su) => su.isActive),
-    [workspace.platformSuperusers]
-  );
 
   const executerIdentiteGoogle = async (
     flow: 'login' | 'register' | 'invite',
@@ -2113,144 +2102,6 @@ export function PageAccueilPublique({
                       </>
                     )}
 
-                    {/* Raccourci bac à sable 1-clic (uniquement si fourni par le serveur en mode démo) */}
-                    {Boolean(entreprise && (listeEntreprises.length > 0 || superusersActifs.length > 0)) && (
-                    <div className="pt-5 border-t border-slate-200 dark:border-slate-800">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                        <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                          {tr.acces.demoTitre}
-                        </div>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {tr.acces.demoSousTitre}
-                        </span>
-                      </div>
-
-                      <div className="mb-3">
-                        <label
-                          htmlFor="accueil-select-entreprise"
-                          className="sr-only"
-                        >
-                          {tr.acces.demoSelectLabel}
-                        </label>
-                        <div className="relative">
-                          <Building2 className="w-4 h-4 text-emerald-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                          <select
-                            id="accueil-select-entreprise"
-                            value={entreprise.settings.id}
-                            onChange={(e) => {
-                              changerEntreprise(e.target.value);
-                              const nouvelleComp = workspace.companies[e.target.value];
-                              if (nouvelleComp?.users[0]) {
-                                setUtilisateurSelectionne(nouvelleComp.users[0].id);
-                              }
-                            }}
-                            className="w-full pl-9 pr-3 py-2 text-xs sm:text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 font-medium"
-                          >
-                            {listeEntreprises.map((comp) => (
-                              <option key={comp.settings.id} value={comp.settings.id}>
-                                {comp.settings.name} ({comp.settings.city} · {comp.settings.primaryCurrency})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden max-h-64 overflow-y-auto">
-                        {superusersActifs.map((su) => (
-                          <div
-                            key={su.id}
-                            onClick={() => {
-                              setModeConnexion('identifiant');
-                              setLoginIdentifiant(su.email);
-                              setEtape2FA(null);
-                              setErreurConnexion(null);
-                            }}
-                            className="w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/70 dark:hover:bg-amber-950/50"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              {su.avatarDataUrl ? (
-                                <AvatarUtilisateur
-                                  name={su.name}
-                                  avatarDataUrl={su.avatarDataUrl}
-                                  size="sm"
-                                />
-                              ) : (
-                                <div className="w-8 h-8 rounded-full bg-amber-600 text-white flex items-center justify-center shrink-0">
-                                  <ShieldCheck className="w-4 h-4" />
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                  {su.name}
-                                </div>
-                                <div className="text-[11px] text-amber-800 dark:text-amber-300 truncate">
-                                  {tr.acces.demoSuperuserLabel} · {su.email}
-                                </div>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                seConnecterEspace(su.id);
-                              }}
-                              className="px-2.5 py-1 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 hover:border-amber-500 text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              {tr.acces.demoConsoleBtn}
-                            </button>
-                          </div>
-                        ))}
-                        {entreprise.users.map((u) => {
-                          const selectionne = (utilisateurSelectionne || entreprise.users[0]?.id) === u.id;
-                          return (
-                            <div
-                              key={u.id}
-                              onClick={() => {
-                                setUtilisateurSelectionne(u.id);
-                                setModeConnexion('identifiant');
-                                setLoginIdentifiant(u.email);
-                                setEtape2FA(null);
-                                setErreurConnexion(null);
-                              }}
-                              className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer ${
-                                selectionne
-                                  ? 'bg-emerald-50/80 dark:bg-emerald-950/40'
-                                  : 'bg-white dark:bg-slate-950/40 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                              }`}
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <AvatarUtilisateur
-                                  name={u.name}
-                                  avatarDataUrl={u.avatarDataUrl}
-                                  size="sm"
-                                />
-                                <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                                    {u.name}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                    {u.role}
-                                    {u.username ? ` · @${u.username}` : ''} · {u.email}
-                                    {u.twoFactorEnabled ? ' · 2FA' : ''}
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  seConnecterEspace(u.id);
-                                }}
-                                className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-emerald-500 text-[11px] font-semibold text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
-                              >
-                                {tr.acces.demoOuvrirBtn}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                    )}
                     </div>
                   )}
 

@@ -855,19 +855,6 @@ export const clientApi = {
     return res.ok ? res.data : null;
   },
 
-  async connexionRapide(utilisateurId?: string): Promise<ReponseAuthApi> {
-    const res = await appelApi<ReponseAuthApi>('/api/v1/auth/connexion-rapide/', {
-      method: 'POST',
-      body: JSON.stringify({ utilisateurId }),
-    });
-    const token = res.data.sessionToken || res.data.access;
-    if (token) jetonSessionMemoire = token;
-    if (res.data.workspace?.activeCompanyId) {
-      entrepriseActiveMemoire = res.data.workspace.activeCompanyId;
-    }
-    return res.data;
-  },
-
   async connexionIdentifiants(parametres: {
     identifier?: string;
     email?: string;

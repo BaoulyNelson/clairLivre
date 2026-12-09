@@ -588,11 +588,8 @@ class ConnexionRapideView(APIView):
             return Response(
                 {
                     "ok": False,
-                    "error": (
-                        "La connexion rapide de démonstration est désactivée. "
-                        "Utilisez vos identifiants ou activez DJANGO_DEBUG=true et ALLOW_DEMO_QUICK_LOGIN=true en local."
-                    ),
-                    "detail": "Connexion rapide désactivée.",
+                    "error": "Connexion indisponible.",
+                    "detail": "Cette méthode de connexion n’est pas disponible.",
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )

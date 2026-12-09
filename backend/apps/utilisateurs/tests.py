@@ -613,3 +613,16 @@ class InvitationsEtRbacTests(APITestCase):
                 role=MembreEntreprise.Role.COMPTABLE_EXTERNE,
             ).exists()
         )
+
+    @override_settings(DEBUG=False, ALLOW_DEMO_QUICK_LOGIN=False)
+    def test_connexion_rapide_indisponible_ne_revele_pas_les_parametres_debug(self):
+        response = self.client.post(
+            "/api/v1/auth/connexion-rapide/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.data["error"], "Connexion indisponible.")
+        self.assertNotIn("DJANGO_DEBUG", response.data["error"])
+        self.assertNotIn("ALLOW_DEMO_QUICK_LOGIN", response.data["error"])

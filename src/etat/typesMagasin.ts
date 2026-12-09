@@ -164,7 +164,6 @@ export interface EtatMagasinApplication {
   changerUtilisateurConnecte: (utilisateurId: string) => void;
   definirModaleDeconnexionOuverte: (ouverte: boolean) => void;
   definirModaleNouvelleEntrepriseOuverte: (ouverte: boolean) => void;
-  seConnecterEspace: (utilisateurId?: string) => Promise<void>;
   connecterParIdentifiants: (parametres: {
     identifier?: string;
     email?: string;
