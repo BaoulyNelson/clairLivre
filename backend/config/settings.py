@@ -368,7 +368,7 @@ GEMINI_API_KEY = (
     or os.environ.get("GOOGLE_API_KEY")
     or ""
 ).strip()
-GEMINI_MODEL_ASSISTANT = (os.environ.get("GEMINI_MODEL_ASSISTANT") or "gemini-2.5-flash").strip()
+GEMINI_MODEL_ASSISTANT = (os.environ.get("GEMINI_MODEL_ASSISTANT") or "gemini-4-hydrogen").strip()
 
 # Connexion démo rapide (/api/v1/auth/connexion-rapide/) — strictement opt-in et désactivée hors DEBUG
 ALLOW_DEMO_QUICK_LOGIN = _env_bool("ALLOW_DEMO_QUICK_LOGIN", default=False) and DEBUG
@@ -379,8 +379,17 @@ ALLOW_SIMULATED_BANK_FEED = _env_bool("ALLOW_SIMULATED_BANK_FEED", default=False
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s [%(name)s]: %(message)s",
+        },
+    },
     "handlers": {
-        "console": {"class": "logging.StreamHandler"},
+        "console": {
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stderr",
+            "formatter": "standard",
+        },
     },
     "loggers": {
         "clairlivre": {

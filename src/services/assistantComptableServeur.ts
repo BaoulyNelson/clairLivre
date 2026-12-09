@@ -150,7 +150,33 @@ export function construireContexteAssistantEntreprise(parametres: {
   history?: HistoriqueMessageAssistant[];
   referenceDateIso?: string;
 }): ContexteAssistantServeur {
-  const { comp, member, question } = parametres;
+  const { comp: compBrut, member, question } = parametres;
+  const comp: DossierEntreprise = {
+    ...compBrut,
+    accounts: Array.isArray(compBrut.accounts) ? compBrut.accounts : [],
+    journalEntries: Array.isArray(compBrut.journalEntries) ? compBrut.journalEntries : [],
+    fiscalPeriods: Array.isArray(compBrut.fiscalPeriods) ? compBrut.fiscalPeriods : [],
+    taxRates: Array.isArray(compBrut.taxRates) ? compBrut.taxRates : [],
+    taxDeclarations: Array.isArray(compBrut.taxDeclarations) ? compBrut.taxDeclarations : [],
+    customers: Array.isArray(compBrut.customers) ? compBrut.customers : [],
+    vendors: Array.isArray(compBrut.vendors) ? compBrut.vendors : [],
+    products: Array.isArray(compBrut.products) ? compBrut.products : [],
+    salesDocuments: Array.isArray(compBrut.salesDocuments) ? compBrut.salesDocuments : [],
+    customerPayments: Array.isArray(compBrut.customerPayments) ? compBrut.customerPayments : [],
+    purchaseDocuments: Array.isArray(compBrut.purchaseDocuments) ? compBrut.purchaseDocuments : [],
+    vendorPayments: Array.isArray(compBrut.vendorPayments) ? compBrut.vendorPayments : [],
+    inventoryMovements: Array.isArray(compBrut.inventoryMovements) ? compBrut.inventoryMovements : [],
+    bankAccounts: Array.isArray(compBrut.bankAccounts) ? compBrut.bankAccounts : [],
+    bankTransactions: Array.isArray(compBrut.bankTransactions) ? compBrut.bankTransactions : [],
+    bankReconciliations: Array.isArray(compBrut.bankReconciliations) ? compBrut.bankReconciliations : [],
+    checks: Array.isArray(compBrut.checks) ? compBrut.checks : [],
+    fixedAssets: Array.isArray(compBrut.fixedAssets) ? compBrut.fixedAssets : [],
+    employees: Array.isArray(compBrut.employees) ? compBrut.employees : [],
+    payRuns: Array.isArray(compBrut.payRuns) ? compBrut.payRuns : [],
+    leaveRequests: Array.isArray(compBrut.leaveRequests) ? compBrut.leaveRequests : [],
+    budgets: Array.isArray(compBrut.budgets) ? compBrut.budgets : [],
+    auditLogs: Array.isArray(compBrut.auditLogs) ? compBrut.auditLogs : [],
+  };
   const history = parametres.history || [];
   const deviseBase = comp.settings.primaryCurrency || 'USD';
   const packPays = obtenirPackPays(comp.settings.countryPackCode, comp.settings.countryCode);

@@ -38,17 +38,23 @@ _MAX_QUESTION_CHARS = 4000
 _MAX_HISTORY_ITEMS = 12
 
 
-def obtenir_clef_gemini_runtime() -> str:
-    """Charge la clé au moment de la requête pour les déploiements WSGI qui ne rechargent pas .env au démarrage."""
+def _charger_dotenv_runtime() -> None:
+    """Charge les fichiers .env candidats sans écraser les variables déjà présentes."""
     candidats = [
         Path(settings.BASE_DIR).parent / ".env",
         Path(settings.BASE_DIR) / ".env",
         Path("/home/baoulynelson/clairLivre/.env"),
+        Path("/home/baoulynelson/clairLivre/backend/.env"),
         Path("/home/baoulynelson/clairLivre/backend_django/.env"),
     ]
     for chemin in candidats:
         if chemin.is_file():
             load_dotenv(chemin, override=False)
+
+
+def obtenir_clef_gemini_runtime() -> str:
+    """Charge la clé au moment de la requête pour les déploiements WSGI qui ne rechargent pas .env au démarrage."""
+    _charger_dotenv_runtime()
     cle = (
         os.environ.get("GEMINI_API_KEY")
         or os.environ.get("GOOGLE_API_KEY")
@@ -56,6 +62,25 @@ def obtenir_clef_gemini_runtime() -> str:
         or ""
     ).strip()
     return cle
+
+
+def obtenir_modele_gemini_runtime() -> str:
+    """Lit GEMINI_MODEL_ASSISTANT au moment de la requête après chargement éventuel de .env."""
+    _charger_dotenv_runtime()
+    modele = (
+        os.environ.get("GEMINI_MODEL_ASSISTANT")
+        or getattr(settings, "GEMINI_MODEL_ASSISTANT", "")
+        or "gemini-4-hydrogen"
+    ).strip()
+    return modele or "gemini-4-hydrogen"
+
+
+def _est_clef_vertex_express(api_key: str) -> bool:
+    """Détecte une clé Vertex AI Express Mode (préfixe AQ.) ou le drapeau explicite."""
+    flag = (os.environ.get("GOOGLE_GENAI_USE_VERTEXAI") or "").strip().lower()
+    if flag in {"1", "true", "yes", "oui", "on"}:
+        return True
+    return api_key.startswith("AQ.")
 
 
 def _formater_centimes(centimes: int, devise: str) -> str:
@@ -165,7 +190,10 @@ def _appeler_gemini_rest(
     if not _MODEL_PATTERN.match(model):
         raise ValueError("Nom de modèle Gemini invalide.")
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    if _est_clef_vertex_express(api_key):
+        url = f"https://aiplatform.googleapis.com/v1/publishers/google/models/{model}:generateContent"
+    else:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     contents = [
         {
             "role": "model" if item["role"] == "assistant" else "user",
@@ -347,7 +375,8 @@ class AssistantComptableView(APIView):
             f"Diagnostics : {json.dumps(diagnostics, ensure_ascii=False)}"
         )
 
-        model = (getattr(settings, "GEMINI_MODEL_ASSISTANT", "") or "gemini-2.5-flash").strip()
+        model = obtenir_modele_gemini_runtime()
+        mode_endpoint = "vertex-express" if _est_clef_vertex_express(api_key) else "gemini-dev"
         enregistrer_evenement_limite("ai_ip", ip)
         enregistrer_evenement_limite("ai_user", user_id_str)
 
@@ -391,6 +420,14 @@ class AssistantComptableView(APIView):
                     last_body = exc.read().decode("utf-8", errors="replace")[:500]
                 except Exception:
                     last_body = ""
+                logger.warning(
+                    "Erreur HTTP Gemini (tentative %d, status=%s, model=%s, endpoint=%s): %s",
+                    tentative + 1,
+                    last_status,
+                    model,
+                    mode_endpoint,
+                    last_body[:240],
+                )
                 if last_status in {500, 502, 503, 504} and tentative < 2:
                     time.sleep(0.4 * (2 ** tentative))
                     continue
@@ -407,12 +444,20 @@ class AssistantComptableView(APIView):
                     status=status.HTTP_502_BAD_GATEWAY,
                 )
 
-        if last_status in {400, 403} or "API_KEY_INVALID" in last_body or "PERMISSION_DENIED" in last_body:
+        if (
+            last_status in {400, 401, 403}
+            or "API_KEY_INVALID" in last_body
+            or "PERMISSION_DENIED" in last_body
+            or "UNAUTHENTICATED" in last_body
+        ):
             return Response(
                 {
                     "ok": False,
                     "code": "GEMINI_AUTH_ERROR",
-                    "error": "Clé API Gemini invalide ou refusée. Vérifiez GEMINI_API_KEY dans le .env à la racine du dépôt.",
+                    "error": (
+                        "Clé API Gemini invalide, expirée ou refusée. "
+                        "Utilisez une clé Google AI Studio (préfixe AIza...) ou une clé Vertex AI Express active dans .env."
+                    ),
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
@@ -430,7 +475,10 @@ class AssistantComptableView(APIView):
                 {
                     "ok": False,
                     "code": "GEMINI_MODEL_UNAVAILABLE",
-                    "error": "Le modèle Gemini configuré n'est pas disponible actuellement.",
+                    "error": (
+                        f"Le modèle Gemini configuré (« {model} ») n'est pas disponible sur ce point d'accès "
+                        f"({mode_endpoint}). Vérifiez GEMINI_MODEL_ASSISTANT et le type de clé GEMINI_API_KEY."
+                    ),
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )

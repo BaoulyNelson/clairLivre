@@ -335,7 +335,7 @@ function TiroirAssistantIntelligent() {
             status: 408,
             error: "Le serveur met trop longtemps à répondre. Vérifiez votre connexion puis réessayez.",
           });
-        }, 15_000);
+        }, 35_000);
       });
       const res = await Promise.race([
         clientApi.poserQuestionAssistant({

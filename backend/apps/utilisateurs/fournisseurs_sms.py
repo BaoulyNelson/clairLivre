@@ -59,7 +59,27 @@ class FournisseurTwilio(FournisseurSMS):
             except (UnicodeDecodeError, ValueError):
                 provider_code = None
             logger.warning("Échec Twilio HTTP %s, code fournisseur %s", exc.code, provider_code or "inconnu")
-            raise ErreurFournisseurSMS("Échec de l'envoi SMS auprès du fournisseur Twilio.") from exc
+            code_int = int(provider_code) if str(provider_code or "").isdigit() else None
+            messages_par_code = {
+                20003: "Authentification Twilio refusée (code 20003). Vérifiez TWILIO_ACCOUNT_SID et TWILIO_AUTH_TOKEN.",
+                20005: "Compte Twilio suspendu ou inactif (code 20005).",
+                20429: "Trop de requêtes envoyées à Twilio (code 20429). Réessayez dans un instant.",
+                21211: "Numéro de téléphone destinataire invalide selon Twilio (code 21211).",
+                21408: "L'envoi SMS vers ce pays n'est pas activé sur votre compte Twilio (code 21408 — activez Geo Permissions).",
+                21606: "Le numéro expéditeur TWILIO_FROM_NUMBER n'est pas autorisé pour ce compte (code 21606).",
+                21608: "Compte Twilio d'essai : ce numéro destinataire doit d'abord être vérifié dans Twilio Verified Caller IDs (code 21608).",
+                21612: "Impossible d'envoyer un SMS vers ce pays depuis ce numéro Twilio (code 21612).",
+                21614: "Ce numéro ne peut pas recevoir de SMS (code 21614).",
+                21659: "Le numéro expéditeur TWILIO_FROM_NUMBER ne correspond pas au pays ou au compte Twilio (code 21659).",
+                30034: "Numéro américain non enregistré A2P 10DLC auprès de Twilio (code 30034).",
+            }
+            if code_int in messages_par_code:
+                msg_utilisateur = messages_par_code[code_int]
+            elif code_int is not None:
+                msg_utilisateur = f"Échec de l'envoi SMS auprès du fournisseur Twilio (code {code_int})."
+            else:
+                msg_utilisateur = f"Échec de l'envoi SMS auprès du fournisseur Twilio (HTTP {exc.code})."
+            raise ErreurFournisseurSMS(msg_utilisateur) from exc
         except urllib.error.URLError as exc:
             logger.warning("Erreur réseau Twilio (%s)", type(exc.reason).__name__)
             raise ErreurFournisseurSMS("Impossible de joindre le service SMS Twilio.") from exc

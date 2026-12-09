@@ -2406,8 +2406,14 @@ async function demarrerServeur(): Promise<void> {
     if (geminiClientCache && geminiClientCache.apiKey === apiKey) {
       return geminiClientCache.client;
     }
+    const useVertexExpress =
+      apiKey.startsWith('AQ.') ||
+      ['1', 'true', 'yes', 'oui', 'on'].includes(
+        String(process.env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase()
+      );
     const client = new GoogleGenAI({
       apiKey,
+      ...(useVertexExpress ? { vertexai: true } : {}),
       httpOptions: {
         timeout: 25000,
         headers: {
@@ -2584,13 +2590,24 @@ async function demarrerServeur(): Promise<void> {
       return;
     }
 
-    const seed = await obtenirSeedModule();
-    const contexte = seed.construireContexteAssistantEntreprise({
-      comp,
-      member,
-      question,
-      history: historySanitized,
-    });
+    let contexte: ReturnType<SeedModule['construireContexteAssistantEntreprise']>;
+    try {
+      const seed = await obtenirSeedModule();
+      contexte = seed.construireContexteAssistantEntreprise({
+        comp,
+        member,
+        question,
+        history: historySanitized,
+      });
+    } catch (ctxErr: any) {
+      console.error('[assistant] Erreur de préparation du contexte entreprise:', String(ctxErr?.message || ctxErr || ''));
+      res.status(500).json({
+        ok: false,
+        code: 'ASSISTANT_CONTEXT_ERROR',
+        error: "Impossible de préparer le contexte comptable de cette entreprise pour l'assistant IA.",
+      });
+      return;
+    }
 
     const geminiHistory = historySanitized.map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
@@ -2654,7 +2671,17 @@ async function demarrerServeur(): Promise<void> {
 
     const errMsg = String((lastErr as any)?.message || lastErr || '');
     const errStatus = Number((lastErr as any)?.status || 0);
-    if (errStatus === 400 || errStatus === 403 || /API_KEY_INVALID|PERMISSION_DENIED/i.test(errMsg)) {
+    console.error('[assistant] Échec Gemini:', {
+      status: errStatus,
+      model: GEMINI_MODEL_ASSISTANT,
+      message: errMsg.slice(0, 300),
+    });
+    if (
+      errStatus === 400 ||
+      errStatus === 401 ||
+      errStatus === 403 ||
+      /API_KEY_INVALID|PERMISSION_DENIED|UNAUTHENTICATED/i.test(errMsg)
+    ) {
       res.status(502).json({
         ok: false,
         code: 'GEMINI_AUTH_ERROR',
@@ -2675,7 +2702,7 @@ async function demarrerServeur(): Promise<void> {
       res.status(502).json({
         ok: false,
         code: 'GEMINI_MODEL_UNAVAILABLE',
-        error: "Le modèle Gemini configuré n'est pas disponible actuellement.",
+        error: `Le modèle Gemini configuré (« ${GEMINI_MODEL_ASSISTANT} ») n'est pas disponible actuellement.`,
       });
       return;
     }
