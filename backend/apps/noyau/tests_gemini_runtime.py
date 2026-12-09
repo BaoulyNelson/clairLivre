@@ -37,3 +37,21 @@ class GeminiRuntimeAssistantTests(APITestCase):
         self.assertTrue(response.data["ok"])
         self.assertEqual(response.data["answer"], "Réponse Gemini test")
         self.assertTrue(mock_call.called)
+
+    @patch("apps.noyau.views_assistant._appeler_gemini_rest", return_value="Repons an kreyòl")
+    def test_assistant_uses_current_interface_language(self, mock_call):
+        self.owner.preferred_language = "fr"
+        self.owner.save(update_fields=["preferred_language"])
+        response = self.client.post(
+            "/api/v1/assistant/question/",
+            {
+                "question": "Ou pa pale kreyòl?",
+                "history": [],
+                "language": "ht",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["answer"], "Repons an kreyòl")
+        self.assertIn("kreyòl ayisyen", mock_call.call_args.kwargs["system_instruction"])

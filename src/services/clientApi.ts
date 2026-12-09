@@ -2443,6 +2443,7 @@ export const clientApi = {
     question: string;
     history?: { role: 'user' | 'assistant'; text: string }[];
     companyId?: string;
+    language: CodeLangue;
   }): Promise<{
     ok: boolean;
     status?: number;
@@ -2518,6 +2519,65 @@ export const clientApi = {
       diagnostics: res.data.diagnostics,
       generatedAt: res.data.generatedAt,
     };
+  },
+
+  async poserQuestionAssistantPlateforme(parametres: {
+    question: string;
+    history?: { role: 'user' | 'assistant'; text: string }[];
+    language: CodeLangue;
+  }): Promise<{ ok: boolean; status?: number; answer?: string; error?: string; code?: string }> {
+    let reponse: Response;
+    try {
+      reponse = await fetch(`${BASE_API}/api/v1/assistant/plateforme/`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'omit',
+        cache: 'no-store',
+        body: JSON.stringify(parametres),
+      });
+    } catch {
+      return {
+        ok: false,
+        status: 0,
+        error: 'Impossible de joindre le serveur ClairLivre. Vérifiez votre connexion puis réessayez.',
+      };
+    }
+
+    let texte = '';
+    try {
+      texte = await reponse.text();
+    } catch {
+      return {
+        ok: false,
+        status: reponse.status,
+        error: 'La réponse du serveur est illisible. Veuillez réessayer.',
+      };
+    }
+
+    let data: { ok?: boolean; answer?: string; error?: string; detail?: string; code?: string } = {};
+    if (texte) {
+      try {
+        data = JSON.parse(texte) as typeof data;
+      } catch {
+        return {
+          ok: false,
+          status: reponse.status,
+          error: `Réponse inattendue du serveur (${reponse.status}). Veuillez réessayer.`,
+        };
+      }
+    }
+    if (!reponse.ok || !data.ok || !data.answer) {
+      return {
+        ok: false,
+        status: reponse.status,
+        code: data.code,
+        error: data.error || data.detail || `Impossible d’obtenir une réponse (${reponse.status}).`,
+      };
+    }
+    return { ok: true, status: reponse.status, answer: data.answer };
   },
 
   async soumettreDemandePresentation(parametres: {

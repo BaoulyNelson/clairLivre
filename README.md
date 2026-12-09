@@ -129,7 +129,7 @@ Les variables à définir dépendent des fonctionnalités activées :
 | **Bootstrap admin** | `DJANGO_BOOTSTRAP_SUPERUSER_EMAIL`, `DJANGO_BOOTSTRAP_SUPERUSER_NAME`, `DJANGO_BOOTSTRAP_SUPERUSER_PASSWORD`, `DJANGO_BOOTSTRAP_SUPERUSER_RESET_PASSWORD` |
 | **Régionalisation** | `DEFAULT_PHONE_REGION`, `DEFAULT_PLATFORM_CURRENCY` |
 | **Google OAuth** | `GOOGLE_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_ID` |
-| **Assistant IA Gemini** | `GEMINI_API_KEY`, `GEMINI_MODEL_ASSISTANT` (défaut : `gemini-2.5-flash`, strictement côté serveur) |
+| **Assistant IA Gemini** | `GEMINI_API_KEY`, `GEMINI_MODEL_ASSISTANT` (défaut : `gemini-4-hydrogen`, strictement côté serveur) |
 | **Options dev uniquement** | `ALLOW_DEMO_QUICK_LOGIN`, `ALLOW_SIMULATED_BANK_FEED`, `ALLOW_DEV_PAYMENT_SIMULATION` (toutes désactivées hors `DJANGO_DEBUG=true`) |
 | **OTP SMS** | `SMS_PROVIDER` (`console` en dev, `twilio`, `vonage`, `webhook`), `OTP_HMAC_SECRET`, `TWILIO_*`, `VONAGE_*`, `SMS_WEBHOOK_*` |
 | **E-mails SMTP** | `EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` |
@@ -146,6 +146,7 @@ Les variables à définir dépendent des fonctionnalités activées :
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/sante/` | État de santé de l'API Django |
 | `GET` | `/api/v1/geo-defaults/` | Valeurs régionales initiales détectées (pays, devise, fuseau, langue, pack pays) |
+| `POST` | `/api/v1/assistant/plateforme/` | Assistant public anonyme : questions générales uniquement, sans accès ni enregistrement des données d’entreprise, limité par IP |
 | `POST` | `/api/v1/assistant/question/` | Assistant comptable IA (authentifié, isolé par entreprise, limité par fréquence) |
 | `GET` | `/api/v1/schema/` | Schéma OpenAPI 3 |
 | `GET` | `/api/v1/docs/` | Interface interactive Swagger UI |

@@ -25,6 +25,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { ApercuProduitHero } from '../composants/accueil/ApercuProduitHero';
+import { AssistantPlateformeFlottant } from '../composants/accueil/AssistantPlateformeFlottant';
 import { SelecteurForfaitSouscription } from '../composants/abonnement/SelecteurForfaitSouscription';
 import { CarteConfirmationEmailEnAttente } from '../composants/authentification/VerificationEmailComposants';
 import { ChampMotDePasse } from '../composants/interface/ChampMotDePasse';
@@ -3161,6 +3162,7 @@ export function PageAccueilPublique({
         onClose={() => setModaleDonOuverte(false)}
         platformName={plateforme.platformName || 'ClairLivre'}
       />
+      <AssistantPlateformeFlottant />
     </div>
   );
 }

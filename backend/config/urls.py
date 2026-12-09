@@ -10,7 +10,7 @@ from django.urls import include, path, re_path
 from django.views.decorators.cache import never_cache
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.noyau.views import DemandeContactView, GeoDefaultsView
-from apps.noyau.views_assistant import AssistantComptableView
+from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
 
 
 admin.site.site_header = "ClairLivre — Administration"
@@ -105,6 +105,11 @@ urlpatterns = [
     path("api/v1/sante/", sante_api, name="sante-api"),
     path("api/v1/geo-defaults/", GeoDefaultsView.as_view(), name="geo-defaults"),
     path("api/v1/contact/demandes/", DemandeContactView.as_view(), name="contact-demandes"),
+    path(
+        "api/v1/assistant/plateforme/",
+        AssistantPlateformePubliqueView.as_view(),
+        name="assistant-plateforme",
+    ),
     path("api/v1/assistant/question/", AssistantComptableView.as_view(), name="assistant-question"),
     path("api/v1/noyau/", include("apps.noyau.urls")),
     path("api/v1/abonnements/", include("apps.noyau.urls_abonnement")),

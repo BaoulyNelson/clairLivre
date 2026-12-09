@@ -263,7 +263,7 @@ function rendreLigneAvecGras(ligne: string): React.ReactNode {
 }
 
 function TiroirAssistantIntelligent() {
-  const { dict, t } = utiliserTraduction();
+  const { dict, langue, t } = utiliserTraduction();
   const { assistantOpen, definirAssistantOuvert, obtenirEntrepriseActive, currentUserRole } =
     utiliserMagasinApplication();
   const entreprise = obtenirEntrepriseActive();
@@ -342,6 +342,7 @@ function TiroirAssistantIntelligent() {
           question: texteQuestion,
           history: historiqueEnvoye,
           companyId,
+          language: langue,
         }),
         delai,
       ]);
