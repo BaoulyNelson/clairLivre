@@ -2406,11 +2406,9 @@ async function demarrerServeur(): Promise<void> {
     if (geminiClientCache && geminiClientCache.apiKey === apiKey) {
       return geminiClientCache.client;
     }
-    const useVertexExpress =
-      apiKey.startsWith('AQ.') ||
-      ['1', 'true', 'yes', 'oui', 'on'].includes(
-        String(process.env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase()
-      );
+    const useVertexExpress = ['1', 'true', 'yes', 'oui', 'on'].includes(
+      String(process.env.GOOGLE_GENAI_USE_VERTEXAI || '').trim().toLowerCase()
+    );
     const client = new GoogleGenAI({
       apiKey,
       ...(useVertexExpress ? { vertexai: true } : {}),
