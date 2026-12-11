@@ -215,6 +215,7 @@ export function PageAccueilPublique({
 
   const [ongletAcces, setOngletAcces] = useState<'connexion' | 'inscription' | 'invitation'>('connexion');
   const [modaleConnexionOuverte, setModaleConnexionOuverte] = useState(false);
+  const [modaleInscriptionOuverte, setModaleInscriptionOuverte] = useState(false);
   const [modaleLegale, setModaleLegale] = useState<'mentions' | 'confidentialite' | 'securite' | null>(null);
 
   // Onglet 1 : Connexion (mode E-mail / nom d'utilisateur OU Téléphone + OTP SMS)
@@ -649,12 +650,13 @@ export function PageAccueilPublique({
   }, [modaleGoogleOuverte, googleFlowActif, googleCodeInvitation, langue]);
 
   useEffect(() => {
-    if (!modaleConnexionOuverte) return;
+    if (!modaleConnexionOuverte && !modaleInscriptionOuverte) return;
     const ancienOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const surTouche = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !modaleGoogleOuverte) {
         setModaleConnexionOuverte(false);
+        setModaleInscriptionOuverte(false);
       }
     };
     window.addEventListener('keydown', surTouche);
@@ -662,16 +664,18 @@ export function PageAccueilPublique({
       document.body.style.overflow = ancienOverflow;
       window.removeEventListener('keydown', surTouche);
     };
-  }, [modaleConnexionOuverte, modaleGoogleOuverte]);
+  }, [modaleConnexionOuverte, modaleInscriptionOuverte, modaleGoogleOuverte]);
 
   useEffect(() => {
-    if (isAuthenticated && modaleConnexionOuverte) {
-      setModaleConnexionOuverte(false);
+    if (isAuthenticated) {
+      if (modaleConnexionOuverte) setModaleConnexionOuverte(false);
+      if (modaleInscriptionOuverte) setModaleInscriptionOuverte(false);
     }
-  }, [isAuthenticated, modaleConnexionOuverte]);
+  }, [isAuthenticated, modaleConnexionOuverte, modaleInscriptionOuverte]);
 
   const allerVersAcces = (onglet?: 'connexion' | 'inscription' | 'invitation') => {
     setModaleConnexionOuverte(false);
+    setModaleInscriptionOuverte(false);
     if (onglet) setOngletAcces(onglet);
     const cible = document.getElementById('acces-espace');
     if (cible) {
@@ -684,12 +688,27 @@ export function PageAccueilPublique({
       afficherAccueilPublic(false);
       return;
     }
+    setModaleInscriptionOuverte(false);
     setErreurConnexion(null);
     setModaleConnexionOuverte(true);
   };
 
+  const gererInscriptionCompte = () => {
+    if (isAuthenticated) {
+      afficherAccueilPublic(false);
+      return;
+    }
+    setModaleConnexionOuverte(false);
+    setErreurInscription(null);
+    setModaleInscriptionOuverte(true);
+  };
+
   const basculerDepuisConnexionVers = (onglet: 'inscription' | 'invitation') => {
     if (modaleConnexionOuverte) {
+      if (onglet === 'inscription') {
+        gererInscriptionCompte();
+        return;
+      }
       allerVersAcces(onglet);
       return;
     }
@@ -729,6 +748,54 @@ export function PageAccueilPublique({
             <button
               type="button"
               onClick={() => setModaleConnexionOuverte(false)}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+              aria-label={dict.actions.fermer}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+          <div className="px-6 py-5 sm:px-8 sm:py-6 max-h-[82dvh] overflow-y-auto">
+            {contenu}
+          </div>
+        </div>
+      </div>,
+      document.body
+    );
+  };
+
+  const envelopperFormulaireInscription = (contenu: React.ReactNode) => {
+    if (!modaleInscriptionOuverte) return contenu;
+    if (typeof document === 'undefined') return null;
+    return createPortal(
+      <div
+        className="fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] overflow-y-auto"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modale-inscription-titre"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setModaleInscriptionOuverte(false);
+        }}
+      >
+        <div className="w-full max-w-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-2xl overflow-hidden my-auto">
+          <div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4 sm:px-8 border-b border-slate-200/80 dark:border-slate-800">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>{tr.acces.badge}</span>
+              </div>
+              <h2
+                id="modale-inscription-titre"
+                className="mt-1.5 font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100"
+              >
+                {tr.acces.tabInscription}
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                {tr.acces.sousTitre}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModaleInscriptionOuverte(false)}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
               aria-label={dict.actions.fermer}
             >
@@ -1338,15 +1405,7 @@ export function PageAccueilPublique({
                 </p>
 
                 <div className="mt-6 flex flex-wrap items-center gap-4">
-                  <BoutonPrincipal
-                    onClick={() => {
-                      if (isAuthenticated) {
-                        afficherAccueilPublic(false);
-                      } else {
-                        allerVersAcces('inscription');
-                      }
-                    }}
-                  >
+                  <BoutonPrincipal onClick={gererInscriptionCompte}>
                     {isAuthenticated ? tr.hero.boutonRevenir : tr.hero.boutonCreer}
                     <ArrowRight className="w-4 h-4" />
                   </BoutonPrincipal>
@@ -2106,19 +2165,30 @@ export function PageAccueilPublique({
                   )}
 
                 {/* PARCOURS 2 : CRÉER UN COMPTE (INSCRIPTION + PARAMÉTRAGE ENTREPRISE) */}
-                {ongletAcces === 'inscription' && !plateforme.allowPublicSignup && (
-                  <div className="mt-6 p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300 space-y-2">
-                    <div className="font-bold text-slate-900 dark:text-slate-100">
-                      {tr.acces.insPubDesactiveeTitre}
-                    </div>
-                    <p>
-                      {t('accueil.acces.insPubDesactiveeDesc1', undefined, { nom: plateforme.platformName })}{' '}
-                      <strong>{tr.acces.tabInvitation}</strong> {tr.acces.insPubDesactiveeDesc2}
-                    </p>
-                  </div>
+                {ongletAcces === 'inscription' && modaleInscriptionOuverte && (
+                  <div className="mt-6 min-h-[340px]" aria-hidden="true" />
                 )}
-                {ongletAcces === 'inscription' && plateforme.allowPublicSignup && (
-                  <form onSubmit={gererSoumissionInscription} className="mt-6 space-y-4">
+                {(ongletAcces === 'inscription' || modaleInscriptionOuverte) &&
+                  envelopperFormulaireInscription(
+                    !plateforme.allowPublicSignup ? (
+                      <div
+                        className={`${
+                          modaleInscriptionOuverte ? '' : 'mt-6 '
+                        }p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-xs text-slate-600 dark:text-slate-300 space-y-2`}
+                      >
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {tr.acces.insPubDesactiveeTitre}
+                        </div>
+                        <p>
+                          {t('accueil.acces.insPubDesactiveeDesc1', undefined, { nom: plateforme.platformName })}{' '}
+                          <strong>{tr.acces.tabInvitation}</strong> {tr.acces.insPubDesactiveeDesc2}
+                        </p>
+                      </div>
+                    ) : (
+                      <form
+                        onSubmit={gererSoumissionInscription}
+                        className={modaleInscriptionOuverte ? 'space-y-4' : 'mt-6 space-y-4'}
+                      >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
                       <div className="flex items-center gap-2">
                         <UserPlus className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -2467,7 +2537,12 @@ export function PageAccueilPublique({
                           setErreurConnexion(null);
                           setEmailNonVerifieConnexion(null);
                           setAttenteVerifEmailInscription(null);
-                          setOngletAcces('connexion');
+                          if (modaleInscriptionOuverte) {
+                            setModaleInscriptionOuverte(false);
+                            setModaleConnexionOuverte(true);
+                          } else {
+                            setOngletAcces('connexion');
+                          }
                         }}
                       />
                     ) : (
@@ -2495,8 +2570,9 @@ export function PageAccueilPublique({
                         </BoutonPrincipal>
                       </div>
                     )}
-                  </form>
-                )}
+                      </form>
+                    )
+                  )}
 
                 {/* PARCOURS 3 : REJOINDRE UN DOSSIER SUR INVITATION */}
                 {ongletAcces === 'invitation' && (
@@ -2884,7 +2960,7 @@ export function PageAccueilPublique({
                   <li>
                     <button
                       type="button"
-                      onClick={() => allerVersAcces('inscription')}
+                      onClick={gererInscriptionCompte}
                       className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4 text-left cursor-pointer"
                     >
                       {tr.acces.tabInscription}
