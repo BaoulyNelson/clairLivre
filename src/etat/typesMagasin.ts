@@ -639,7 +639,9 @@ export interface EtatMagasinApplication {
     endingBalanceCents: number;
   }) => void;
   mettreAJourTauxChange: (devise: CodeDevise, tauxVersBase: number) => void;
-  enregistrerTauxTaxe: (taxe: TauxTaxe) => void;
+  enregistrerTauxTaxe: (
+    taxe: TauxTaxe
+  ) => Promise<{ ok: boolean; error?: string; taxRate?: TauxTaxe }>;
   creerDeclarationTaxe: (dateDebut: string, dateFin: string, libelle: string) => void;
   payerDeclarationTaxe: (
     declarationId: string,

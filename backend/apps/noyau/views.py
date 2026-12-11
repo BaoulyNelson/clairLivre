@@ -1078,6 +1078,277 @@ class TauxTaxeViewSet(BaseEntrepriseViewSet):
     serializer_class = TauxTaxeSerializer
     roles_autorises = ROLES_COMPTABILITE
 
+    @staticmethod
+    def _resoudre_compte_taxe(company: dict, raw_id: str, raw_code: str, fallback_code: str) -> tuple[str, str]:
+        accounts = company.get("accounts") if isinstance(company, dict) else []
+        if not isinstance(accounts, list):
+            accounts = []
+        code_resolu = (raw_code or "").strip()[:20]
+        id_resolu = (raw_id or "").strip()[:80]
+        if id_resolu:
+            match = next(
+                (a for a in accounts if isinstance(a, dict) and str(a.get("id") or "") == id_resolu),
+                None,
+            )
+            if match and not code_resolu:
+                code_resolu = str(match.get("code") or "").strip()[:20]
+            elif not code_resolu and id_resolu.startswith("acc_") and len(id_resolu) > 4:
+                code_resolu = id_resolu[4:24]
+        if code_resolu and not id_resolu:
+            match = next(
+                (a for a in accounts if isinstance(a, dict) and str(a.get("code") or "").strip() == code_resolu),
+                None,
+            )
+            id_resolu = str(match.get("id")) if match else f"acc_{code_resolu}"
+        if not code_resolu:
+            code_resolu = fallback_code
+        if not id_resolu:
+            id_resolu = f"acc_{code_resolu}"
+        return id_resolu, code_resolu
+
+    @action(detail=False, methods=["post"], url_path="enregistrer")
+    @transaction.atomic
+    def enregistrer(self, request):
+        membre = getattr(request, "membre_entreprise", None)
+        if not membre:
+            return Response(
+                {"ok": False, "detail": "Entreprise active introuvable."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        entreprise = membre.entreprise
+        data = request.data if isinstance(request.data, dict) else {}
+
+        raw_id = str(data.get("id") or "").strip()[:80]
+        code = str(data.get("code") or "").strip().upper()[:32]
+        name = str(data.get("name") or "").strip()[:120]
+        if not code or not name:
+            return Response(
+                {"ok": False, "detail": "Le code et le nom de la taxe sont obligatoires."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_rate = data.get("ratePercent", data.get("rate_percent", 0))
+        try:
+            rate_percent = decimal.Decimal(str(raw_rate).replace(",", "."))
+        except (decimal.InvalidOperation, TypeError, ValueError):
+            return Response(
+                {"ok": False, "detail": "Le taux (%) indiqué est invalide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not rate_percent.is_finite() or rate_percent < 0 or rate_percent > 100:
+            return Response(
+                {"ok": False, "detail": "Le taux (%) doit être compris entre 0 et 100."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        rate_percent = rate_percent.quantize(decimal.Decimal("0.001"))
+
+        is_withholding = bool(data.get("isWithholding", data.get("is_withholding", False)))
+        is_compound = bool(data.get("isCompound", data.get("is_compound", False)))
+        is_active = bool(data.get("isActive", data.get("is_active", True)))
+
+        scope = str(data.get("scope") or TauxTaxe.Portee.LES_DEUX).strip()
+        if scope not in TauxTaxe.Portee.values:
+            return Response(
+                {"ok": False, "detail": "La portée du taux de taxe est invalide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        default_cat = TauxTaxe.Categorie.RETENUE if is_withholding else TauxTaxe.Categorie.TCA
+        category = str(data.get("category") or default_cat).strip()
+        if category not in TauxTaxe.Categorie.values:
+            return Response(
+                {"ok": False, "detail": "La catégorie de taxe est invalide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        snapshot, _ = EspaceSnapshot.objects.select_for_update().get_or_create(
+            id=1,
+            defaults={"payload": {"version": 3, "schemaVersion": 3, "companies": {}}},
+        )
+        payload = deepcopy(snapshot.payload) if isinstance(snapshot.payload, dict) else {}
+        companies = payload.get("companies")
+        if not isinstance(companies, dict):
+            companies = {}
+            payload["companies"] = companies
+        cid = str(entreprise.id)
+        company = companies.get(cid)
+        if not isinstance(company, dict):
+            company = {"settings": {"id": cid, "name": entreprise.name}, "taxRates": [], "auditLogs": []}
+            companies[cid] = company
+        tax_rates = company.get("taxRates")
+        if not isinstance(tax_rates, list):
+            tax_rates = []
+            company["taxRates"] = tax_rates
+
+        snap_idx = None
+        snap_existing = None
+        if raw_id:
+            for idx, item in enumerate(tax_rates):
+                if isinstance(item, dict) and str(item.get("id") or "") == raw_id:
+                    snap_idx = idx
+                    snap_existing = item
+                    break
+
+        taux_sql = None
+        if raw_id:
+            try:
+                uid = uuid.UUID(raw_id)
+                taux_sql = TauxTaxe.objects.filter(entreprise=entreprise, id=uid).first()
+            except (ValueError, TypeError, AttributeError):
+                taux_sql = None
+        if taux_sql is None and isinstance(snap_existing, dict):
+            ancien_code = str(snap_existing.get("code") or "").strip()
+            if ancien_code:
+                taux_sql = TauxTaxe.objects.filter(entreprise=entreprise, code__iexact=ancien_code).first()
+
+        est_creation = snap_existing is None and taux_sql is None
+
+        existing_snap_id = str(snap_existing.get("id")) if isinstance(snap_existing, dict) else ""
+        conflit_snapshot = any(
+            isinstance(item, dict)
+            and str(item.get("code") or "").strip().upper() == code
+            and (est_creation or str(item.get("id") or "") != existing_snap_id)
+            for item in tax_rates
+        )
+        conflit_sql_qs = TauxTaxe.objects.filter(entreprise=entreprise, code__iexact=code)
+        if taux_sql is not None:
+            conflit_sql_qs = conflit_sql_qs.exclude(id=taux_sql.id)
+        if conflit_snapshot or conflit_sql_qs.exists():
+            return Response(
+                {"ok": False, "detail": f"Un taux de taxe avec le code « {code} » existe déjà."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        fallback_col = "2420" if is_withholding else "2410"
+        fallback_ded = "1420" if is_withholding else "1410"
+        raw_col_id = str(
+            data.get("collectedAccountId")
+            or (snap_existing.get("collectedAccountId") if isinstance(snap_existing, dict) else "")
+            or ""
+        )
+        raw_ded_id = str(
+            data.get("deductibleAccountId")
+            or (snap_existing.get("deductibleAccountId") if isinstance(snap_existing, dict) else "")
+            or ""
+        )
+        raw_col_code = str(data.get("collectedAccountCode") or data.get("collected_account_code") or "")
+        raw_ded_code = str(data.get("deductibleAccountCode") or data.get("deductible_account_code") or "")
+        collected_account_id, collected_account_code = self._resoudre_compte_taxe(
+            company, raw_col_id, raw_col_code, fallback_col
+        )
+        deductible_account_id, deductible_account_code = self._resoudre_compte_taxe(
+            company, raw_ded_id, raw_ded_code, fallback_ded
+        )
+
+        avant_valeurs = self._valeurs_json_sures(model_to_dict(taux_sql)) if taux_sql is not None else (
+            deepcopy(snap_existing) if isinstance(snap_existing, dict) else {}
+        )
+
+        if taux_sql is not None:
+            taux_sql.code = code
+            taux_sql.name = name
+            taux_sql.rate_percent = rate_percent
+            taux_sql.scope = scope
+            taux_sql.category = category
+            taux_sql.is_compound = is_compound
+            taux_sql.is_withholding = is_withholding
+            taux_sql.collected_account_code = collected_account_code
+            taux_sql.deductible_account_code = deductible_account_code
+            taux_sql.is_active = is_active
+            taux_sql.save()
+        else:
+            taux_sql = TauxTaxe.objects.create(
+                entreprise=entreprise,
+                code=code,
+                name=name,
+                rate_percent=rate_percent,
+                scope=scope,
+                category=category,
+                is_compound=is_compound,
+                is_withholding=is_withholding,
+                collected_account_code=collected_account_code,
+                deductible_account_code=deductible_account_code,
+                is_active=is_active,
+            )
+
+        rate_clean = (
+            int(rate_percent)
+            if rate_percent == rate_percent.to_integral_value()
+            else float(rate_percent)
+        )
+        snap_id_final = existing_snap_id if existing_snap_id else str(taux_sql.id)
+        tax_rate_obj = {
+            "id": snap_id_final,
+            "code": taux_sql.code,
+            "name": taux_sql.name,
+            "ratePercent": rate_clean,
+            "scope": taux_sql.scope,
+            "category": taux_sql.category,
+            "isCompound": taux_sql.is_compound,
+            "isWithholding": taux_sql.is_withholding,
+            "collectedAccountId": collected_account_id,
+            "deductibleAccountId": deductible_account_id,
+            "isActive": taux_sql.is_active,
+        }
+        if snap_idx is not None:
+            tax_rates[snap_idx] = tax_rate_obj
+        else:
+            tax_rates.append(tax_rate_obj)
+
+        now_iso = timezone.now().isoformat()
+        action_audit = JournalAudit.Action.CREATION if est_creation else JournalAudit.Action.MODIFICATION
+        statut_label = "actif" if taux_sql.is_active else "inactif"
+        resume_apres = f"{rate_clean} % · {taux_sql.scope} · {statut_label}"
+
+        JournalAudit.enregistrer_scelle(
+            entreprise=entreprise,
+            user_id=str(request.user.id),
+            user_name=request.user.full_name or request.user.email,
+            user_role=membre.role,
+            action=action_audit,
+            entity_type="Taux de taxe",
+            entity_id=str(taux_sql.id),
+            entity_label=f"{taux_sql.code} — {taux_sql.name}",
+            before_summary="Avant configuration taxe" if not est_creation else "",
+            after_summary=resume_apres,
+            before_values_json=avant_valeurs,
+            after_values_json=self._valeurs_json_sures(model_to_dict(taux_sql)),
+            ip_address=extraire_ip_cliente(request),
+            user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+        )
+
+        audit_snap_entry = {
+            "id": f"aud_{uuid.uuid4().hex[:10]}",
+            "timestamp": now_iso,
+            "userId": str(request.user.id),
+            "userName": request.user.full_name or request.user.email,
+            "userRole": membre.role,
+            "action": action_audit,
+            "entityType": "Taux de taxe",
+            "entityId": snap_id_final,
+            "entityLabel": f"{taux_sql.code} — {taux_sql.name}",
+            "afterSummary": resume_apres,
+        }
+        audit_logs = company.get("auditLogs")
+        if not isinstance(audit_logs, list):
+            audit_logs = []
+        audit_logs.insert(0, audit_snap_entry)
+        company["auditLogs"] = audit_logs
+        companies[cid] = company
+        payload["companies"] = companies
+        snapshot.payload = payload
+        snapshot.save(update_fields=["payload", "updated_at"])
+
+        return Response(
+            {
+                "ok": True,
+                "created": est_creation,
+                "taxRate": tax_rate_obj,
+                "auditLog": audit_snap_entry,
+            },
+            status=status.HTTP_201_CREATED if est_creation else status.HTTP_200_OK,
+        )
+
 
 class DeclarationTaxeViewSet(BaseEntrepriseViewSet):
     queryset = DeclarationTaxe.objects.all()

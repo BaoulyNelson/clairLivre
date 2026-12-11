@@ -15,8 +15,10 @@ import type {
   ChequeEmis,
   LigneEcriture,
   RapprochementBancaire,
+  TauxTaxe,
   TransactionBancaire,
 } from '../../types/comptabilite';
+import { clientApi } from '../../services/clientApi';
 import { verifierAccesFonctionnalite } from '../../services/serviceAbonnement';
 import { obtenirDictionnaire, traduire } from '../../traductions';
 import { convertirCentimesVersBase } from '../../utilitaires/monnaie';
@@ -872,18 +874,55 @@ export function creerActionsBanqueEtTaxes(ctx: ContexteActionsMagasin): ActionsB
       });
     },
 
-    enregistrerTauxTaxe: (taxe) => {
-      ctx.modifierEntrepriseActive((c) => {
-        const existe = c.taxRates.some((t) => t.id === taxe.id);
+    enregistrerTauxTaxe: async (taxe: TauxTaxe) => {
+      const etat = ctx.lireEtat();
+      const entreprise = etat.obtenirEntrepriseActive();
+      const resultat = await clientApi.enregistrerTauxTaxeServeur(taxe, entreprise.accounts);
+      if (!resultat.ok || !resultat.taxRate) {
+        const message = resultat.error || obtenirDictionnaire().notifications.actionImpossible;
+        etat.afficherNotification({
+          title: obtenirDictionnaire().notifications.validationRefusee,
+          description: message,
+          variant: 'erreur',
+        });
+        return { ok: false, error: message };
+      }
+      const taxRateEnregistre = resultat.taxRate;
+      ctx.ecrireEtat((s) => {
+        const comp = s.workspace.companies[s.workspace.activeCompanyId];
+        if (!comp) return s;
+        const existe = comp.taxRates.some(
+          (t) => t.id === taxe.id || t.id === taxRateEnregistre.id
+        );
+        const taxRatesMaj = existe
+          ? comp.taxRates.map((t) =>
+              t.id === taxe.id || t.id === taxRateEnregistre.id ? taxRateEnregistre : t
+            )
+          : [...comp.taxRates, taxRateEnregistre];
+        const auditLogsMaj = resultat.auditLog
+          ? [resultat.auditLog, ...comp.auditLogs]
+          : comp.auditLogs;
         return {
-          ...c,
-          taxRates: existe ? c.taxRates.map((t) => (t.id === taxe.id ? taxe : t)) : [...c.taxRates, taxe],
+          ...s,
+          saveError: null,
+          workspace: {
+            ...s.workspace,
+            companies: {
+              ...s.workspace.companies,
+              [s.workspace.activeCompanyId]: {
+                ...comp,
+                taxRates: taxRatesMaj,
+                auditLogs: auditLogsMaj,
+              },
+            },
+          },
         };
       });
       ctx.lireEtat().afficherNotification({
-        title: traduire('notifications.taxeEnregistree', { nom: taxe.name }),
+        title: traduire('notifications.taxeEnregistree', { nom: taxRateEnregistre.name }),
         variant: 'succes',
       });
+      return { ok: true, taxRate: taxRateEnregistre };
     },
 
     creerDeclarationTaxe: (dateDebut, dateFin, libelle) => {

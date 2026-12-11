@@ -10,6 +10,7 @@ import type {
   ApercuAdminPlateforme,
   CodeDevise,
   CodeLangue,
+  CompteComptable,
   ConfigPlateforme,
   CyclePaie,
   DevisSouscription,
@@ -20,12 +21,14 @@ import type {
   HistoriqueAbonnement,
   IntegrationExterne,
   InvitationUtilisateur,
+  JournalAudit,
   ModaliteSouscription,
   PaiementAbonnement,
   ParametresEntreprise,
   PlanAbonnement,
   Produit,
   SourceCodeBarre,
+  TauxTaxe,
   TypeCodeBarre,
   TypeRole,
   UtilisateurResumePlateforme,
@@ -874,6 +877,76 @@ export const clientApi = {
       };
     }
     return { ok: true, isLocked: Boolean(res.data.is_locked) };
+  },
+
+  async enregistrerTauxTaxeServeur(
+    taxe: TauxTaxe,
+    baseAccounts?: CompteComptable[]
+  ): Promise<{
+    ok: boolean;
+    created?: boolean;
+    taxRate?: TauxTaxe;
+    auditLog?: JournalAudit;
+    error?: string;
+    offline?: boolean;
+  }> {
+    const trouverCodeCompte = (accId?: string, fallback?: string): string | undefined => {
+      if (!accId) return fallback;
+      const found = baseAccounts?.find((a) => a.id === accId);
+      if (found?.code) return found.code;
+      if (accId.startsWith('acc_') && accId.length > 4) return accId.slice(4);
+      return fallback;
+    };
+    const res = await appelApi<{
+      ok?: boolean;
+      created?: boolean;
+      taxRate?: TauxTaxe;
+      auditLog?: JournalAudit;
+      detail?: string;
+      error?: string;
+      offline?: boolean;
+    }>('/api/v1/noyau/taxes/enregistrer/', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: taxe.id,
+        code: taxe.code,
+        name: taxe.name,
+        ratePercent: taxe.ratePercent,
+        scope: taxe.scope,
+        category: taxe.category,
+        isCompound: taxe.isCompound,
+        isWithholding: taxe.isWithholding,
+        collectedAccountId: taxe.collectedAccountId,
+        deductibleAccountId: taxe.deductibleAccountId,
+        collectedAccountCode: trouverCodeCompte(
+          taxe.collectedAccountId,
+          taxe.isWithholding ? '2420' : '2410'
+        ),
+        deductibleAccountCode: trouverCodeCompte(
+          taxe.deductibleAccountId,
+          taxe.isWithholding ? '1420' : '1410'
+        ),
+        isActive: taxe.isActive,
+      }),
+    });
+    if (!res.ok || !res.data?.taxRate) {
+      return {
+        ok: false,
+        offline: Boolean(res.data?.offline || res.status === 0),
+        error: extraireMessageErreurApi(
+          res.data,
+          res.status === 403
+            ? 'Accès refusé : droits comptables requis pour configurer les taxes.'
+            : "Impossible d'enregistrer le taux de taxe sur le serveur."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      created: Boolean(res.data.created),
+      taxRate: res.data.taxRate,
+      auditLog: res.data.auditLog,
+    };
   },
 
   async reinitialiserEspace(): Promise<ReponseEspaceApi> {

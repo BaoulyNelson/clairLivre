@@ -428,5 +428,162 @@ class ConcurrentInvoiceSequenceTransactionTests(TransactionTestCase):
         self.assertEqual(len(numbers), len(set(numbers)))
         sequences = sorted(int(number.rsplit("-", 1)[1]) for number in numbers)
         self.assertEqual(sequences, list(range(1, 51)))
+
+
+@override_settings(ALLOWED_HOSTS=["localhost", "127.0.0.1", "testserver"])
+class TauxTaxeEnregistrementTests(APITestCase):
+    def setUp(self):
+        from apps.noyau.models import TauxTaxe
+
+        self.ent_a = Entreprise.objects.create(name="QA Taxes Alpha", primary_currency="HTG")
+        self.owner_a = Utilisateur.objects.create_user(
+            email="owner.taxes@qa.test", password="OwnerPass3!2026", full_name="Owner Taxes"
+        )
+        self.reader_a = Utilisateur.objects.create_user(
+            email="reader.taxes@qa.test", password="ReaderPass3!2026", full_name="Reader Taxes"
+        )
+        MembreEntreprise.objects.create(
+            utilisateur=self.owner_a,
+            entreprise=self.ent_a,
+            role=MembreEntreprise.Role.PROPRIETAIRE,
+            is_active=True,
+        )
+        MembreEntreprise.objects.create(
+            utilisateur=self.reader_a,
+            entreprise=self.ent_a,
+            role=MembreEntreprise.Role.LECTURE_SEULE,
+            is_active=True,
+        )
+        TauxTaxe.objects.create(
+            entreprise=self.ent_a,
+            code="TCA10",
+            name="TCA 10 % (Standard)",
+            rate_percent=10,
+            scope="les_deux",
+            category="tca",
+            is_withholding=False,
+            is_active=True,
+        )
+        EspaceSnapshot.objects.create(
+            id=1,
+            payload={
+                "version": 3,
+                "schemaVersion": 3,
+                "activeCompanyId": str(self.ent_a.id),
+                "companies": {
+                    str(self.ent_a.id): {
+                        "settings": {"id": str(self.ent_a.id), "name": self.ent_a.name},
+                        "accounts": [
+                            {"id": "acc_2410", "code": "2410", "name": "TCA collectée"},
+                            {"id": "acc_1410", "code": "1410", "name": "TCA déductible"},
+                        ],
+                        "taxRates": [
+                            {
+                                "id": "tax_tca10",
+                                "code": "TCA10",
+                                "name": "TCA 10 % (Standard)",
+                                "ratePercent": 10,
+                                "scope": "les_deux",
+                                "category": "tca",
+                                "isCompound": False,
+                                "isWithholding": False,
+                                "collectedAccountId": "acc_2410",
+                                "deductibleAccountId": "acc_1410",
+                                "isActive": True,
+                            }
+                        ],
+                        "auditLogs": [],
+                    }
+                },
+            },
+        )
+        self.client_owner = APIClient()
+        self.client_owner.force_authenticate(user=self.owner_a)
+        self.client_reader = APIClient()
+        self.client_reader.force_authenticate(user=self.reader_a)
+        self.headers = {"HTTP_X_COMPANY_ID": str(self.ent_a.id), "REMOTE_ADDR": "203.0.113.30"}
+
+    def test_creer_modifier_et_verifier_rbac_taux_taxe(self):
+        from apps.noyau.models import TauxTaxe
+
+        # 1. Edition d'un taux existant en conservant son ID legacy dans le snapshot + MAJ SQL
+        resp_edit = self.client_owner.post(
+            "/api/v1/noyau/taxes/enregistrer/",
+            {
+                "id": "tax_tca10",
+                "code": "TCA12",
+                "name": "TCA révisée 12 %",
+                "ratePercent": 12,
+                "scope": "ventes",
+                "category": "tca",
+                "isWithholding": False,
+                "collectedAccountId": "acc_2410",
+                "deductibleAccountId": "acc_1410",
+                "isActive": False,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resp_edit.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_edit.data["taxRate"]["id"], "tax_tca10")
+        self.assertEqual(resp_edit.data["taxRate"]["ratePercent"], 12)
+        self.assertFalse(resp_edit.data["taxRate"]["isActive"])
+
+        sql_tca = TauxTaxe.objects.get(entreprise=self.ent_a, code="TCA12")
+        self.assertEqual(float(sql_tca.rate_percent), 12.0)
+        self.assertEqual(sql_tca.scope, "ventes")
+        self.assertFalse(sql_tca.is_active)
+
+        snap = EspaceSnapshot.objects.get(pk=1)
+        snap_rates = snap.payload["companies"][str(self.ent_a.id)]["taxRates"]
+        self.assertEqual(len(snap_rates), 1)
+        self.assertEqual(snap_rates[0]["code"], "TCA12")
+
+        # 2. Création d'un nouveau taux personnalisé
+        resp_create = self.client_owner.post(
+            "/api/v1/noyau/taxes/enregistrer/",
+            {
+                "id": "tax_new_custom",
+                "code": "TVA5",
+                "name": "Taxe locale 5 %",
+                "ratePercent": 5,
+                "scope": "les_deux",
+                "category": "taxe_vente",
+                "isWithholding": False,
+                "isActive": True,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resp_create.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(TauxTaxe.objects.filter(entreprise=self.ent_a).count(), 2)
+
+        # 3. Rejet de code en doublon
+        resp_dup = self.client_owner.post(
+            "/api/v1/noyau/taxes/enregistrer/",
+            {
+                "id": "tax_other_dup",
+                "code": "TVA5",
+                "name": "Doublon",
+                "ratePercent": 5,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resp_dup.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. RBAC Lecture seule bloqué
+        resp_rbac = self.client_reader.post(
+            "/api/v1/noyau/taxes/enregistrer/",
+            {
+                "code": "LECT1",
+                "name": "Interdit",
+                "ratePercent": 1,
+            },
+            format="json",
+            **self.headers,
+        )
+        self.assertEqual(resp_rbac.status_code, status.HTTP_403_FORBIDDEN)
 from datetime import date
 from concurrent.futures import ThreadPoolExecutor
+

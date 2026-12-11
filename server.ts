@@ -4183,6 +4183,160 @@ async function demarrerServeur(): Promise<void> {
       });
     });
 
+    app.post('/api/v1/noyau/taxes/enregistrer/', async (req: Request, res: Response) => {
+      const session = extraireSession(req);
+      if (!session) {
+        res.status(401).json({ ok: false, detail: 'Authentification requise.' });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      const seed = await obtenirSeedModule();
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const compId = String(body.companyId || req.headers['x-company-id'] || ws.activeCompanyId || '').trim();
+      const info = trouverEntrepriseEtMembrePourSession(ws, session, compId);
+      if (!info) {
+        res.status(403).json({ ok: false, detail: "Accès refusé à cette entreprise." });
+        return;
+      }
+      const rolesComptabilite = new Set(['Propriétaire', 'Administrateur', 'Comptable']);
+      if (!session.isSuperuser && !rolesComptabilite.has(String(info.member.role || ''))) {
+        res.status(403).json({
+          ok: false,
+          detail: 'Accès refusé : seuls les propriétaires, administrateurs et comptables peuvent configurer les taxes.',
+        });
+        return;
+      }
+      if (info.comp.subscription) {
+        const ev = seed.evaluerExpirationAbonnement({ subscription: info.comp.subscription });
+        if (ev.changed) {
+          info.comp.subscription = ev.subscription;
+          if (ev.historyEntry) {
+            info.comp.subscriptionHistory = [ev.historyEntry, ...(info.comp.subscriptionHistory || [])];
+          }
+          await sauvegarderEspaceServeur(ws);
+        }
+        if (seed.estAbonnementVerrouille(info.comp.subscription)) {
+          res.status(402).json(
+            construireErreur402Abonnement(
+              info.comp.subscription,
+              info.comp.subscription.status === 'en_attente_paiement'
+                ? 'Finalisez le paiement de votre abonnement pour configurer les taxes.'
+                : 'Votre abonnement est arrivé à échéance. Renouvelez votre forfait pour configurer les taxes.'
+            )
+          );
+          return;
+        }
+      }
+
+      const rawId = String(body.id || '').trim().slice(0, 80);
+      const code = String(body.code || '').trim().toUpperCase().slice(0, 32);
+      const name = String(body.name || '').trim().slice(0, 120);
+      if (!code || !name) {
+        res.status(400).json({ ok: false, detail: 'Le code et le nom de la taxe sont obligatoires.' });
+        return;
+      }
+
+      const rawRate = Number(String(body.ratePercent ?? body.rate_percent ?? 0).replace(',', '.'));
+      if (!Number.isFinite(rawRate) || rawRate < 0 || rawRate > 100) {
+        res.status(400).json({ ok: false, detail: 'Le taux (%) doit être compris entre 0 et 100.' });
+        return;
+      }
+      const ratePercent = Math.round(rawRate * 1000) / 1000;
+
+      const isWithholding = Boolean(body.isWithholding ?? body.is_withholding ?? false);
+      const isCompound = Boolean(body.isCompound ?? body.is_compound ?? false);
+      const isActive =
+        body.isActive !== undefined
+          ? Boolean(body.isActive)
+          : body.is_active !== undefined
+            ? Boolean(body.is_active)
+            : true;
+
+      const scopesValides = new Set(['ventes', 'achats', 'les_deux']);
+      const scope = String(body.scope || 'les_deux').trim();
+      if (!scopesValides.has(scope)) {
+        res.status(400).json({ ok: false, detail: 'La portée du taux de taxe est invalide.' });
+        return;
+      }
+
+      const categoriesValides = new Set(['tva', 'tca', 'taxe_vente', 'itbis', 'retenue_source', 'acompte', 'exonere']);
+      const category = String(body.category || (isWithholding ? 'retenue_source' : 'tca')).trim();
+      if (!categoriesValides.has(category)) {
+        res.status(400).json({ ok: false, detail: 'La catégorie de taxe est invalide.' });
+        return;
+      }
+
+      info.comp.taxRates = Array.isArray(info.comp.taxRates) ? info.comp.taxRates : [];
+      const existingIdx = rawId
+        ? info.comp.taxRates.findIndex((t: any) => String(t?.id || '') === rawId)
+        : -1;
+      const existing = existingIdx >= 0 ? info.comp.taxRates[existingIdx] : null;
+      const estCreation = existing === null;
+
+      const conflitCode = info.comp.taxRates.some(
+        (t: any) =>
+          String(t?.code || '').trim().toUpperCase() === code &&
+          (estCreation || String(t?.id || '') !== String(existing.id))
+      );
+      if (conflitCode) {
+        res.status(400).json({ ok: false, detail: `Un taux de taxe avec le code « ${code} » existe déjà.` });
+        return;
+      }
+
+      const collectedAccountId = String(
+        body.collectedAccountId ||
+          existing?.collectedAccountId ||
+          (isWithholding ? 'acc_2420' : 'acc_2410')
+      ).trim();
+      const deductibleAccountId = String(
+        body.deductibleAccountId ||
+          existing?.deductibleAccountId ||
+          (isWithholding ? 'acc_1420' : 'acc_1410')
+      ).trim();
+
+      const taxRateObj = {
+        id: existing ? String(existing.id) : rawId || seed.identifiantSuivantMoteur('tax'),
+        code,
+        name,
+        ratePercent,
+        scope,
+        category,
+        isCompound,
+        isWithholding,
+        collectedAccountId,
+        deductibleAccountId,
+        isActive,
+      };
+
+      if (existingIdx >= 0) {
+        info.comp.taxRates[existingIdx] = taxRateObj;
+      } else {
+        info.comp.taxRates.push(taxRateObj);
+      }
+
+      const nowIso = new Date().toISOString();
+      info.comp.auditLogs = seed.ajouterJournalAuditScelle(info.comp.auditLogs || [], {
+        id: seed.identifiantSuivantMoteur('aud'),
+        timestamp: nowIso,
+        userId: session.userId,
+        userName: info.member.name || session.userName,
+        userRole: info.member.role,
+        action: estCreation ? 'création' : 'modification',
+        entityType: 'Taux de taxe',
+        entityId: taxRateObj.id,
+        entityLabel: `${taxRateObj.code} — ${taxRateObj.name}`,
+        afterSummary: `${taxRateObj.ratePercent} % · ${taxRateObj.scope} · ${taxRateObj.isActive ? 'actif' : 'inactif'}`,
+      });
+
+      await sauvegarderEspaceServeur(ws);
+      res.status(estCreation ? 201 : 200).json({
+        ok: true,
+        created: estCreation,
+        taxRate: taxRateObj,
+        auditLog: info.comp.auditLogs[0],
+      });
+    });
+
     app.post('/api/v1/noyau/integrations/configurer/', async (req: Request, res: Response) => {
       const session = extraireSession(req);
       if (!session) {
