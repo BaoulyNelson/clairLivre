@@ -177,6 +177,7 @@ export function ModaleEditeurVente({
   const [estRecurrente, setEstRecurrente] = useState(Boolean(initialDoc?.isRecurring));
   const [etablissementId, setEtablissementId] = useState(initialDoc?.locationId || entreprise.locations?.[0]?.id || '');
   const [champsPersonnalises, setChampsPersonnalises] = useState<Record<string, string>>(initialDoc?.customFields || {});
+  const champsDescriptionLigneRef = useRef<Record<string, HTMLInputElement | null>>({});
 
   const [lignes, setLignes] = useState<
     {
@@ -199,7 +200,10 @@ export function ModaleEditeurVente({
         quantity: l.quantity,
         unitPrice: String(depuisCentimes(l.unitPriceCents, initialDoc.currency)),
         discountPercent: l.discountPercent,
-        taxRateId: l.taxRateId,
+        taxRateId:
+          entreprise.taxRates.find((taux) => taux.id === l.taxRateId)?.id ||
+          entreprise.taxRates.find((taux) => taux.code === l.taxRateCode)?.id ||
+          l.taxRateId,
         accountId: l.accountId,
         costCenterId: l.costCenterId || '',
       }));
@@ -232,10 +236,11 @@ export function ModaleEditeurVente({
 
   const ajouterLigneVide = () => {
     const cptProduit = entreprise.accounts.find((a) => a.code === '4100') || entreprise.accounts[0];
+    const ligneId = identifiantSuivantMoteur('sl');
     setLignes((prev) => [
       ...prev,
       {
-        id: identifiantSuivantMoteur('sl'),
+        id: ligneId,
         productId: '',
         description: '',
         quantity: 1,
@@ -246,6 +251,7 @@ export function ModaleEditeurVente({
         costCenterId: entreprise.costCenters[0]?.id || '',
       },
     ]);
+    window.setTimeout(() => champsDescriptionLigneRef.current[ligneId]?.focus(), 0);
   };
 
   const gererSelectionProduit = (ligneId: string, prodId: string) => {
@@ -305,6 +311,10 @@ export function ModaleEditeurVente({
   const sousTotalCentimes = lignesCalculees.reduce((s, l) => s + l.subtotalCents, 0);
   const totalTaxesCentimes = lignesCalculees.reduce((s, l) => s + l.taxCents, 0);
   const totalRetenueCentimes = lignesCalculees.reduce((s, l) => s + l.withholdingCents, 0);
+  const remiseTotaleCentimes = lignesCalculees.reduce(
+    (s, l) => s + Math.round(l.unitPriceCents * l.quantity) - l.subtotalCents,
+    0
+  );
   const livraisonCentimes = versCentimes(parseFloat(fraisLivraison) || 0, devise);
   const totalCentimes = sousTotalCentimes + totalTaxesCentimes + livraisonCentimes;
   const netARecevoirCentimes = Math.max(0, totalCentimes - totalRetenueCentimes);
@@ -319,9 +329,18 @@ export function ModaleEditeurVente({
     bon_livraison: 'BL',
   };
 
+  const prefixNumero = `${prefixes[typeDoc]}-${date.slice(0, 4)}-`;
+  const prochaineSequenceFacture =
+    entreprise.salesDocuments.reduce((maximum, document) => {
+      if (!document.number.startsWith(prefixNumero)) return maximum;
+      const sequence = Number(document.number.slice(prefixNumero.length));
+      return Number.isInteger(sequence) ? Math.max(maximum, sequence) : maximum;
+    }, 0) + 1;
   const numeroDoc =
     initialDoc?.number ||
-    `${prefixes[typeDoc]}-${date.slice(0, 4)}-${String(entreprise.salesDocuments.length + 1).padStart(4, '0')}`;
+    (typeDoc === 'facture'
+      ? `${prefixNumero}${String(prochaineSequenceFacture).padStart(4, '0')}`
+      : `${prefixes[typeDoc]}-${date.slice(0, 4)}-${String(entreprise.salesDocuments.length + 1).padStart(4, '0')}`);
 
   const gererSauvegarde = async (validerEtComptabiliser: boolean) => {
     if (!client) {
@@ -374,7 +393,7 @@ export function ModaleEditeurVente({
       shippingCents: livraisonCentimes,
       depositAppliedCents: 0,
       subtotalCents: sousTotalCentimes,
-      discountTotalCents: 0,
+      discountTotalCents: remiseTotaleCentimes,
       taxTotalCents: totalTaxesCentimes,
       withholdingCents: totalRetenueCentimes,
       totalCents: totalCentimes,
@@ -642,6 +661,9 @@ export function ModaleEditeurVente({
                           </select>
                           <input
                             type="text"
+                            ref={(element) => {
+                              champsDescriptionLigneRef.current[l.id] = element;
+                            }}
                             value={l.description}
                             onChange={(e) =>
                               setLignes((prev) =>

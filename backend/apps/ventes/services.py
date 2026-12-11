@@ -3,6 +3,8 @@ import re
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
+from apps.noyau.models import TauxTaxe
+
 
 def selectionner_prochain_numero_libre(prefixe: str, annee: int, numeros_existants: Iterable[str]) -> str:
     """Calcule le prochain numéro de document libre sans dépendre de count() + 1."""
@@ -98,3 +100,70 @@ def generer_prochain_numero_document_vente(entreprise, prefixe: str | None = Non
             number = f"{pref}-{an}-{sequence.last_sequence:04d}"
         sequence.save(update_fields=["last_sequence"])
         return number
+
+
+def construire_projection_document_vente(document) -> dict:
+    """Construit la représentation camelCase d'un document pour l'espace frontend."""
+    lignes = list(document.lines.all())
+    taux_taxes = {
+        str(taux.id): taux.code
+        for taux in TauxTaxe.objects.filter(
+            entreprise_id=document.entreprise_id,
+            id__in=[ligne.tax_rate_id for ligne in lignes if ligne.tax_rate_id],
+        )
+    }
+    return {
+        "id": str(document.id),
+        "type": document.type,
+        "number": document.number,
+        "customerId": str(document.customer_id),
+        "date": document.date.isoformat(),
+        "dueDate": document.due_date.isoformat(),
+        "currency": document.currency,
+        "exchangeRate": float(document.exchange_rate),
+        "lines": [
+            {
+                "id": str(ligne.id),
+                "productId": str(ligne.product_id) if ligne.product_id else None,
+                "description": ligne.description,
+                "quantity": float(ligne.quantity),
+                "unitPriceCents": ligne.unit_price_cents,
+                "discountPercent": float(ligne.discount_percent),
+                "taxRateId": str(ligne.tax_rate_id) if ligne.tax_rate_id else "",
+                "taxRateCode": taux_taxes.get(str(ligne.tax_rate_id), ""),
+                "accountId": str(ligne.account_id) if ligne.account_id else "",
+                "costCenterId": str(ligne.cost_center_id) if ligne.cost_center_id else None,
+                "locationId": str(ligne.location_id) if ligne.location_id else None,
+                "projectId": str(ligne.project_id) if ligne.project_id else None,
+                "billableCustomerId": str(ligne.billable_customer_id) if ligne.billable_customer_id else None,
+                "subtotalCents": ligne.subtotal_cents,
+                "taxCents": ligne.tax_cents,
+                "totalCents": ligne.total_cents,
+            }
+            for ligne in lignes
+        ],
+        "shippingCents": document.shipping_cents,
+        "depositAppliedCents": document.deposit_applied_cents,
+        "subtotalCents": document.subtotal_cents,
+        "discountTotalCents": document.discount_total_cents,
+        "taxTotalCents": document.tax_total_cents,
+        "withholdingCents": document.withholding_cents,
+        "totalCents": document.total_cents,
+        "paidCents": document.paid_cents,
+        "status": document.status,
+        "notes": document.notes,
+        "legalMentions": document.legal_mentions,
+        "templateStyle": document.template_style,
+        "locationId": str(document.location_id) if document.location_id else None,
+        "costCenterId": str(document.cost_center_id) if document.cost_center_id else None,
+        "customFields": document.custom_fields or {},
+        "isRecurring": document.is_recurring,
+        "recurringInterval": document.recurring_interval or None,
+        "nextRecurringDate": document.next_recurring_date.isoformat() if document.next_recurring_date else None,
+        "convertedFromId": str(document.converted_from_id) if document.converted_from_id else None,
+        "shareToken": str(document.share_token),
+        "sentAt": document.sent_at.isoformat() if document.sent_at else None,
+        "viewedAt": document.viewed_at.isoformat() if document.viewed_at else None,
+        "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
+        "createdAt": document.created_at.isoformat(),
+    }

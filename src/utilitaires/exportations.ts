@@ -195,12 +195,14 @@ export function genererPdfDocumentVente(parametres: {
   ecrireTextePdf(pdf, `${company.address} · ${company.city}, ${company.country}`, decalageLogoX, 28);
   const libelleIdFiscal = company.taxIdLabel || d.idFiscalDefaut;
   const libelleTaxe = company.indirectTaxLabel || d.taxeDefaut;
-  ecrireTextePdf(
-    pdf,
-    `${d.telCourt} ${company.phone} · ${company.email} · ${libelleIdFiscal} : ${company.nif}`,
-    decalageLogoX,
-    33
-  );
+  const coordonneesEntreprise = [
+    company.phone?.trim() ? `${d.telCourt} ${company.phone.trim()}` : '',
+    company.email?.trim() ? `${d.courrielCourt} ${company.email.trim()}` : '',
+    company.nif?.trim() ? `${libelleIdFiscal} : ${company.nif.trim()}` : '',
+  ].filter(Boolean);
+  if (coordonneesEntreprise.length > 0) {
+    ecrireTextePdf(pdf, coordonneesEntreprise.join(' · '), decalageLogoX, 33);
+  }
 
   const libellesType: Record<DocumentVente['type'], string> = {
     facture: d.typesVente.facture,
@@ -394,6 +396,9 @@ export function genererPdfTicketThermique(
   const fontTitle = largeurMm === 58 ? 9.5 : 10.8;
   const fontGrand = largeurMm === 58 ? 8.8 : 9.8;
   const pasLigne = largeurMm === 58 ? 3.5 : 3.9;
+  const logo = ticket.companyLogoDataUrl?.startsWith('data:image/')
+    ? ticket.companyLogoDataUrl
+    : '';
 
   const dateAff = (() => {
     const dt = new Date(ticket.occurredAt);
@@ -412,6 +417,7 @@ export function genererPdfTicketThermique(
   }
   const lignesEntete =
     2 +
+    (logo ? 4 : 0) +
     (ticket.companyAddress ? 1.5 : 0) +
     (ticket.companyPhone ? 1 : 0) +
     (ticket.companyNif ? 1 : 0);
@@ -444,6 +450,21 @@ export function genererPdfTicketThermique(
   };
 
   // En-tête entreprise
+  if (logo) {
+    try {
+      const format = logo.startsWith('data:image/jpeg') ? 'JPEG' : 'PNG';
+      const proprietes = pdf.getImageProperties(logo);
+      const largeurMax = largeurMm === 58 ? 20 : 26;
+      const hauteurMax = 12;
+      const ratio = Math.min(largeurMax / proprietes.width, hauteurMax / proprietes.height);
+      const largeurLogo = proprietes.width * ratio;
+      const hauteurLogo = proprietes.height * ratio;
+      pdf.addImage(logo, format, xCentre - largeurLogo / 2, y, largeurLogo, hauteurLogo);
+      y += hauteurLogo + 1.5;
+    } catch {
+      // An absent or invalid optional logo must not prevent the receipt from being downloaded.
+    }
+  }
   pdf.setFont('courier', 'bold');
   pdf.setFontSize(fontTitle);
   const nomLignes = pdf.splitTextToSize(normaliserTextePdf(ticket.companyName), largeurUtile) as string[];

@@ -46,6 +46,7 @@ export interface TicketPosDonnees {
   occurredAt: string;
   date: string;
   companyName: string;
+  companyLogoDataUrl?: string;
   companyAddress?: string;
   companyPhone?: string;
   companyNif?: string;
@@ -266,6 +267,9 @@ export function genererHtmlTicketThermique(
 ): string {
   const largeurContenu = largeurMm === 58 ? '54mm' : '74mm';
   const taillePolice = largeurMm === 58 ? '10px' : '11.5px';
+  const logo = ticket.companyLogoDataUrl?.startsWith('data:image/')
+    ? ticket.companyLogoDataUrl
+    : '';
   const devise = ticket.currency as CodeDevise;
   const dateAff = (() => {
     const d = new Date(ticket.occurredAt);
@@ -310,6 +314,7 @@ export function genererHtmlTicketThermique(
   .center { text-align: center; }
   .bold { font-weight: 700; }
   .title { font-size: ${largeurMm === 58 ? '12.5px' : '14px'}; font-weight: 700; letter-spacing: 0.3px; }
+  .logo { display: block; max-width: 34mm; max-height: 14mm; object-fit: contain; margin: 0 auto 3px; }
   .muted { font-size: ${largeurMm === 58 ? '9px' : '10px'}; }
   .sep { border-top: 1px dashed #000; margin: 5px 0; }
   .sep-solid { border-top: 1.5px solid #000; margin: 5px 0; }
@@ -331,6 +336,7 @@ export function genererHtmlTicketThermique(
 </head>
 <body>
   <div class="center">
+    ${logo ? `<img class="logo" src="${echapperHtml(logo)}" alt="${echapperHtml(ticket.companyName)}" />` : ''}
     <div class="title">${echapperHtml(ticket.companyName)}</div>
     ${ticket.companyAddress ? `<div class="muted">${echapperHtml(ticket.companyAddress)}</div>` : ''}
     ${ticket.companyPhone ? `<div class="muted">${echapperHtml(ticket.companyPhone)}</div>` : ''}
@@ -565,6 +571,7 @@ function monterEtImprimerNoeudThermique(
         #${ID_HOTE_IMPRESSION} .cl-center { text-align: center; }
         #${ID_HOTE_IMPRESSION} .cl-bold { font-weight: 700; }
         #${ID_HOTE_IMPRESSION} .cl-title { font-size: ${tailleTitre}; font-weight: 700; letter-spacing: 0.3px; }
+        #${ID_HOTE_IMPRESSION} .cl-logo { display: block; max-width: 34mm; max-height: 14mm; object-fit: contain; margin: 0 auto 3px; }
         #${ID_HOTE_IMPRESSION} .cl-muted { font-size: ${tailleMuted}; }
         #${ID_HOTE_IMPRESSION} .cl-sep { border-top: 1px dashed #000; margin: 5px 0; }
         #${ID_HOTE_IMPRESSION} .cl-sep-solid { border-top: 1.5px solid #000; margin: 5px 0; }
@@ -640,6 +647,12 @@ export function imprimerTicketThermique(
   const racine = creerEl('div');
 
   const entete = creerEl('div', 'cl-center');
+  if (ticket.companyLogoDataUrl?.startsWith('data:image/')) {
+    const logo = creerEl('img', 'cl-logo');
+    logo.src = ticket.companyLogoDataUrl;
+    logo.alt = ticket.companyName;
+    entete.appendChild(logo);
+  }
   entete.appendChild(creerEl('div', 'cl-title', ticket.companyName));
   if (ticket.companyAddress) entete.appendChild(creerEl('div', 'cl-muted', ticket.companyAddress));
   if (ticket.companyPhone) entete.appendChild(creerEl('div', 'cl-muted', ticket.companyPhone));

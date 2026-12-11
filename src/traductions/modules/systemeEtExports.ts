@@ -8,6 +8,7 @@ const fr = {
     idFiscalDefaut: 'ID fiscal',
     taxeDefaut: 'Taxe',
     telCourt: 'Tél :',
+    courrielCourt: 'Courriel :',
     typesVente: {
       facture: 'FACTURE',
       prefacture: 'PRÉFACTURE / PROFORMA',
@@ -466,6 +467,7 @@ const en: typeof fr = {
     idFiscalDefaut: 'Tax ID',
     taxeDefaut: 'Tax',
     telCourt: 'Phone:',
+    courrielCourt: 'Email:',
     typesVente: {
       facture: 'INVOICE',
       prefacture: 'PROFORMA INVOICE',
@@ -917,6 +919,7 @@ const ht: typeof fr = {
     idFiscalDefaut: 'ID fiskal',
     taxeDefaut: 'Taks',
     telCourt: 'Tel :',
+    courrielCourt: 'Imèl :',
     typesVente: {
       facture: 'FAKTI',
       prefacture: 'PREFAKTI / PWOFÒMA',
@@ -1368,6 +1371,7 @@ const es: typeof fr = {
     idFiscalDefaut: 'ID fiscal',
     taxeDefaut: 'Impuesto',
     telCourt: 'Tel.:',
+    courrielCourt: 'Correo:',
     typesVente: {
       facture: 'FACTURA',
       prefacture: 'PREFACTURA / PROFORMA',

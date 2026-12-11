@@ -585,6 +585,13 @@ export const clientApi = {
     paidCents: number;
     status: string;
     notes: string;
+    legalMentions?: string;
+    templateStyle?: string;
+    locationId?: string;
+    customFields?: Record<string, string>;
+    isRecurring?: boolean;
+    recurringInterval?: string;
+    validerEtComptabiliser?: boolean;
     lines: Array<{
       productId?: string;
       description: string;
@@ -601,49 +608,59 @@ export const clientApi = {
       taxCents: number;
       totalCents: number;
     }>;
-  }): Promise<{ ok: boolean; status?: number; error?: string }> {
+  }): Promise<{ ok: boolean; status?: number; error?: string; number?: string }> {
     const uuidOrNull = (value?: string) =>
       value && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
         ? value
         : null;
-    const res = await appelApi<{ detail?: string; error?: string }>(
-      '/api/v1/ventes/documents/',
+    const idExistant = uuidOrNull(document.id);
+    const validerBrouillonExistant =
+      Boolean(idExistant) && Boolean(document.validerEtComptabiliser) && document.type === 'facture';
+    const payload = {
+      type: document.type,
+      number: document.number,
+      customer: document.customerId,
+      date: document.date,
+      due_date: document.dueDate,
+      currency: document.currency,
+      exchange_rate: document.exchangeRate,
+      shipping_cents: document.shippingCents,
+      deposit_applied_cents: document.depositAppliedCents,
+      subtotal_cents: document.subtotalCents,
+      discount_total_cents: document.discountTotalCents,
+      tax_total_cents: document.taxTotalCents,
+      withholding_cents: document.withholdingCents,
+      total_cents: document.totalCents,
+      status: validerBrouillonExistant ? 'brouillon' : document.status,
+      notes: document.notes,
+      legal_mentions: document.legalMentions || '',
+      template_style: document.templateStyle || 'moderne',
+      location_id: uuidOrNull(document.locationId),
+      custom_fields: document.customFields || {},
+      is_recurring: Boolean(document.isRecurring),
+      recurring_interval: document.recurringInterval || '',
+      lines: document.lines.map((line) => ({
+        product: line.productId || null,
+        description: line.description,
+        quantity: line.quantity,
+        unit_price_cents: line.unitPriceCents,
+        discount_percent: line.discountPercent,
+        tax_rate_id: line.taxRateId || null,
+        account_id: uuidOrNull(line.accountId),
+        cost_center_id: uuidOrNull(line.costCenterId),
+        location_id: uuidOrNull(line.locationId),
+        project_id: uuidOrNull(line.projectId),
+        billable_customer_id: uuidOrNull(line.billableCustomerId),
+        subtotal_cents: line.subtotalCents,
+        tax_cents: line.taxCents,
+        total_cents: line.totalCents,
+      })),
+    };
+    const res = await appelApi<{ detail?: string; error?: string; number?: string }>(
+      idExistant ? `/api/v1/ventes/documents/${idExistant}/` : '/api/v1/ventes/documents/',
       {
-        method: 'POST',
-        body: JSON.stringify({
-          type: document.type,
-          number: document.number,
-          customer: document.customerId,
-          date: document.date,
-          due_date: document.dueDate,
-          currency: document.currency,
-          exchange_rate: document.exchangeRate,
-          shipping_cents: document.shippingCents,
-          deposit_applied_cents: document.depositAppliedCents,
-          subtotal_cents: document.subtotalCents,
-          discount_total_cents: document.discountTotalCents,
-          tax_total_cents: document.taxTotalCents,
-          withholding_cents: document.withholdingCents,
-          total_cents: document.totalCents,
-          status: document.status,
-          notes: document.notes,
-          lines: document.lines.map((line) => ({
-            product: line.productId || null,
-            description: line.description,
-            quantity: line.quantity,
-            unit_price_cents: line.unitPriceCents,
-            discount_percent: line.discountPercent,
-            tax_rate_id: line.taxRateId || null,
-            account_id: uuidOrNull(line.accountId),
-            cost_center_id: uuidOrNull(line.costCenterId),
-            location_id: uuidOrNull(line.locationId),
-            project_id: uuidOrNull(line.projectId),
-            billable_customer_id: uuidOrNull(line.billableCustomerId),
-            subtotal_cents: line.subtotalCents,
-            tax_cents: line.taxCents,
-            total_cents: line.totalCents,
-          })),
-        }),
+        method: idExistant ? 'PATCH' : 'POST',
+        body: JSON.stringify(payload),
       }
     );
     if (!res.ok) {
@@ -653,7 +670,27 @@ export const clientApi = {
         error: extraireMessageErreurApi(res.data, 'Impossible de créer le document de vente sur le serveur.'),
       };
     }
-    return { ok: true, status: res.status };
+    if (validerBrouillonExistant && idExistant) {
+      const validation = await appelApi<{ detail?: string; error?: string; number?: string }>(
+        `/api/v1/ventes/documents/${idExistant}/valider/`,
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      if (!validation.ok) {
+        return {
+          ok: false,
+          status: validation.status,
+          error: extraireMessageErreurApi(
+            validation.data,
+            'Impossible de valider et comptabiliser la facture.'
+          ),
+        };
+      }
+    }
+    return {
+      ok: true,
+      status: res.status,
+      number: typeof res.data.number === 'string' ? res.data.number : undefined,
+    };
   },
 
   async encaisserVentePOS(payload: {

@@ -278,6 +278,7 @@ export interface LigneDocument {
   unitPriceCents: number;
   discountPercent: number;
   taxRateId: string;
+  taxRateCode?: string;
   accountId: string;
   costCenterId?: string;
   locationId?: string;
@@ -1311,6 +1312,7 @@ export type RouteApplication =
 export interface EntrepriseResumePlateforme {
   id: string;
   name: string;
+  logoDataUrl?: string;
   sector: ParametresEntreprise['sector'] | string;
   country: string;
   city: string;

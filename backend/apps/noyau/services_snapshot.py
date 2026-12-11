@@ -523,28 +523,12 @@ def assurer_entreprises_utilisateur_dans_snapshot(
                 companies[cid] = comp
                 modifie = True
             from apps.ventes.models import DocumentVente
+            from apps.ventes.services import construire_projection_document_vente
             sales_sql = [
-                {
-                    "id": str(document.id),
-                    "type": document.type,
-                    "number": document.number,
-                    "customerId": str(document.customer_id),
-                    "date": document.date.isoformat(),
-                    "dueDate": document.due_date.isoformat(),
-                    "currency": document.currency,
-                    "exchangeRate": float(document.exchange_rate),
-                    "subtotalCents": document.subtotal_cents,
-                    "discountTotalCents": document.discount_total_cents,
-                    "taxTotalCents": document.tax_total_cents,
-                    "withholdingCents": document.withholding_cents,
-                    "shippingCents": document.shipping_cents,
-                    "totalCents": document.total_cents,
-                    "paidCents": document.paid_cents,
-                    "status": document.status,
-                    "notes": document.notes,
-                    "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
-                }
-                for document in DocumentVente.objects.filter(entreprise=m.entreprise).order_by("-date", "-created_at")
+                construire_projection_document_vente(document)
+                for document in DocumentVente.objects.filter(entreprise=m.entreprise)
+                .prefetch_related("lines")
+                .order_by("-date", "-created_at")
             ]
             if comp.get("salesDocuments") != sales_sql:
                 comp["salesDocuments"] = sales_sql

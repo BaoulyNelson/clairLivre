@@ -1,7 +1,9 @@
 """Vues DRF ventes : clients, produits, stocks, facturation et conversion devis -> facture."""
 from copy import deepcopy
+from decimal import Decimal, InvalidOperation
 import re
 import uuid
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import status
@@ -10,7 +12,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit
+from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit, TauxTaxe
 from apps.utilisateurs.services_telephone import extraire_ip_cliente
 from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.views import BaseEntrepriseViewSet
@@ -33,7 +35,7 @@ from .permissions import (
     PeutGererProduits,
     PeutGererVentes,
 )
-from .services import generer_prochain_numero_document_vente
+from .services import construire_projection_document_vente, generer_prochain_numero_document_vente
 from .services_codes_barres import (
     ErreurCodeBarre,
     PREFIXE_EAN13_INTERNE,
@@ -87,6 +89,18 @@ def _parse_bool_param(valeur, defaut: bool = False) -> bool:
     if valeur is None:
         return defaut
     return str(valeur).strip().lower() in ("1", "true", "oui", "yes", "on")
+
+
+def _remplacer_references_client_snapshot(valeur, ancien_id: str, nouvel_id: str) -> None:
+    if isinstance(valeur, dict):
+        for cle, contenu in valeur.items():
+            if cle in {"customerId", "billableCustomerId"} and str(contenu) == ancien_id:
+                valeur[cle] = nouvel_id
+            else:
+                _remplacer_references_client_snapshot(contenu, ancien_id, nouvel_id)
+    elif isinstance(valeur, list):
+        for contenu in valeur:
+            _remplacer_references_client_snapshot(contenu, ancien_id, nouvel_id)
 
 
 class ClientViewSet(BaseEntrepriseViewSet):
@@ -642,11 +656,343 @@ class DocumentVenteViewSet(BaseEntrepriseViewSet):
     filterset_fields = ["type", "status", "customer", "currency"]
     search_fields = ["number", "customer__name"]
 
+    def _mettre_a_jour_projection_snapshot(self, document):
+        snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
+        if not isinstance(snap.payload, dict):
+            return
+        payload = deepcopy(snap.payload)
+        companies = payload.get("companies")
+        company = (
+            dict(companies.get(str(document.entreprise_id)) or {})
+            if isinstance(companies, dict)
+            else {}
+        )
+        projection = construire_projection_document_vente(document)
+        documents = list(company.get("salesDocuments") or [])
+        documents = [
+            item
+            for item in documents
+            if not (
+                isinstance(item, dict)
+                and (item.get("id") == str(document.id) or item.get("number") == document.number)
+            )
+        ]
+        documents.insert(0, projection)
+        company["salesDocuments"] = documents
+        if isinstance(companies, dict):
+            companies[str(document.entreprise_id)] = company
+        else:
+            payload["companies"] = {str(document.entreprise_id): company}
+        snap.payload = payload
+        snap.save(update_fields=["payload", "updated_at"])
+
+    def _resoudre_client_legacy(self, identifiant, entreprise):
+        if identifiant in (None, ""):
+            return identifiant
+        try:
+            return str(uuid.UUID(str(identifiant)))
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+        ancien_id = str(identifiant)
+        snap = EspaceSnapshot.objects.select_for_update().filter(pk=1).first()
+        payload = snap.payload if snap and isinstance(snap.payload, dict) else {}
+        companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+        company = companies.get(str(entreprise.id))
+        clients = company.get("customers") if isinstance(company, dict) else None
+        client_snapshot = next(
+            (
+                item
+                for item in clients or []
+                if isinstance(item, dict) and str(item.get("id") or "") == ancien_id
+            ),
+            None,
+        )
+        if client_snapshot is None:
+            raise ValidationError(
+                {"customer": "Ce client n'a pas été trouvé dans l'espace actif. Actualisez la page puis réessayez."}
+            )
+
+        code = str(client_snapshot.get("code") or "").strip().upper()
+        if not code:
+            legacy_key = f"{entreprise.id}:{ancien_id}"
+            code = f"LEG-{uuid.uuid5(uuid.NAMESPACE_URL, legacy_key).hex[:12].upper()}"
+        client = Client.objects.filter(entreprise=entreprise, code__iexact=code).first()
+        if client is None:
+            category = str(client_snapshot.get("category") or "")
+            if category not in Client.Categorie.values:
+                category = Client.Categorie.COMMERCE
+            try:
+                payment_terms_days = int(client_snapshot.get("paymentTermsDays") or 30)
+            except (TypeError, ValueError):
+                payment_terms_days = 30
+            payment_terms_days = min(max(payment_terms_days, 0), 32767)
+            devise = str(client_snapshot.get("currency") or entreprise.primary_currency or "USD").upper()
+            if len(devise) != 3 or not devise.isalpha():
+                devise = entreprise.primary_currency or "USD"
+            client = Client.objects.create(
+                entreprise=entreprise,
+                code=code[:32],
+                name=str(client_snapshot.get("name") or client_snapshot.get("email") or code)[:180],
+                company_name=str(client_snapshot.get("companyName") or "")[:180],
+                email=str(client_snapshot.get("email") or "")[:254],
+                phone=str(client_snapshot.get("phone") or "")[:60],
+                address=str(client_snapshot.get("address") or ""),
+                city=str(client_snapshot.get("city") or "")[:80],
+                nif=str(client_snapshot.get("nif") or "")[:60],
+                payment_terms_days=payment_terms_days,
+                currency=devise,
+                category=category,
+                notes=str(client_snapshot.get("notes") or ""),
+                custom_fields=(
+                    client_snapshot.get("customFields")
+                    if isinstance(client_snapshot.get("customFields"), dict)
+                    else {}
+                ),
+                is_active=bool(client_snapshot.get("isActive", True)),
+            )
+
+        if snap and isinstance(company, dict):
+            payload = deepcopy(payload)
+            company = dict(payload["companies"][str(entreprise.id)])
+            customers = []
+            for item in company.get("customers") or []:
+                if isinstance(item, dict) and str(item.get("id") or "") == ancien_id:
+                    customers.append({**item, "id": str(client.id)})
+                else:
+                    customers.append(item)
+            company["customers"] = customers
+            _remplacer_references_client_snapshot(company, ancien_id, str(client.id))
+            payload["companies"][str(entreprise.id)] = company
+            snap.payload = payload
+            snap.save(update_fields=["payload", "updated_at"])
+
+        return str(client.id)
+
+    def _resoudre_taux_legacy(self, identifiant, entreprise, taux_snapshot):
+        if identifiant in (None, ""):
+            return None
+        try:
+            return str(uuid.UUID(str(identifiant)))
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+        identifiant_legacy = str(identifiant)
+        taux = next(
+            (
+                item
+                for item in taux_snapshot
+                if isinstance(item, dict) and str(item.get("id") or "") == identifiant_legacy
+            ),
+            None,
+        )
+        if taux is None:
+            raise ValidationError(
+                {"lines": f"Le taux de taxe « {identifiant_legacy} » est absent de l'espace actif."}
+            )
+
+        code = str(taux.get("code") or "").strip()[:32]
+        name = str(taux.get("name") or "").strip()[:120]
+        if not code or not name:
+            raise ValidationError({"lines": f"Le taux de taxe « {identifiant_legacy} » est incomplet."})
+
+        taux_sql = TauxTaxe.objects.filter(entreprise=entreprise, code__iexact=code).first()
+        if taux_sql is not None:
+            return str(taux_sql.id)
+
+        try:
+            rate_percent = Decimal(str(taux.get("ratePercent")))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValidationError({"lines": f"Le pourcentage du taux « {code} » est invalide."}) from exc
+        scope = str(taux.get("scope") or TauxTaxe.Portee.LES_DEUX)
+        category = str(taux.get("category") or "")
+        if not rate_percent.is_finite() or rate_percent < 0 or rate_percent > 100:
+            raise ValidationError({"lines": f"Le pourcentage du taux « {code} » doit être compris entre 0 et 100."})
+        if scope not in TauxTaxe.Portee.values:
+            raise ValidationError({"lines": f"La portée du taux « {code} » est invalide."})
+        if category not in TauxTaxe.Categorie.values:
+            raise ValidationError({"lines": f"La catégorie du taux « {code} » est invalide."})
+
+        taux_sql, _ = TauxTaxe.objects.get_or_create(
+            entreprise=entreprise,
+            code=code,
+            defaults={
+                "name": name,
+                "rate_percent": rate_percent,
+                "scope": scope,
+                "category": category,
+                "is_compound": bool(taux.get("isCompound", False)),
+                "is_withholding": bool(taux.get("isWithholding", False)),
+                "collected_account_code": str(taux.get("collectedAccountCode") or "2410")[:20],
+                "deductible_account_code": str(taux.get("deductibleAccountCode") or "1410")[:20],
+                "is_active": bool(taux.get("isActive", True)),
+            },
+        )
+        return str(taux_sql.id)
+
+    def _resoudre_produit_legacy(self, identifiant, entreprise, produits_snapshot, taux_snapshot):
+        if identifiant in (None, ""):
+            return None
+        try:
+            return str(uuid.UUID(str(identifiant)))
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+        identifiant_legacy = str(identifiant)
+        produit_snapshot = next(
+            (
+                item
+                for item in produits_snapshot
+                if isinstance(item, dict) and str(item.get("id") or "") == identifiant_legacy
+            ),
+            None,
+        )
+        if produit_snapshot is None:
+            raise ValidationError(
+                {"lines": f"Le produit « {identifiant_legacy} » est absent de l'espace actif."}
+            )
+
+        sku = str(produit_snapshot.get("sku") or "").strip()[:48]
+        name = str(produit_snapshot.get("name") or "").strip()[:180]
+        if not sku or not name:
+            raise ValidationError({"lines": f"Le produit « {identifiant_legacy} » est incomplet."})
+
+        produit_sql = Produit.objects.filter(entreprise=entreprise, sku__iexact=sku).first()
+        if produit_sql is not None:
+            return str(produit_sql.id)
+
+        product_type = str(produit_snapshot.get("type") or Produit.TypeProduit.PRODUIT)
+        if product_type not in Produit.TypeProduit.values:
+            raise ValidationError({"lines": f"Le type du produit « {sku} » est invalide."})
+        try:
+            sale_price_cents = int(produit_snapshot.get("salePriceCents") or 0)
+            purchase_cost_cents = int(produit_snapshot.get("purchaseCostCents") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValidationError({"lines": f"Les prix du produit « {sku} » sont invalides."}) from exc
+        if sale_price_cents < 0 or purchase_cost_cents < 0:
+            raise ValidationError({"lines": f"Les prix du produit « {sku} » ne peuvent pas être négatifs."})
+
+        tax_rate_id = self._resoudre_taux_legacy(
+            produit_snapshot.get("taxRateId"),
+            entreprise,
+            taux_snapshot,
+        )
+        produit_sql, _ = Produit.objects.get_or_create(
+            entreprise=entreprise,
+            sku=sku,
+            defaults={
+                "name": name,
+                "description": str(produit_snapshot.get("description") or ""),
+                "type": product_type,
+                "category": str(produit_snapshot.get("category") or "Général")[:80],
+                "unit": str(produit_snapshot.get("unit") or "Unité")[:32],
+                "sale_price_cents": sale_price_cents,
+                "purchase_cost_cents": purchase_cost_cents,
+                "tax_rate_id": tax_rate_id,
+                "track_inventory": bool(produit_snapshot.get("trackInventory", True)),
+                "is_active": bool(produit_snapshot.get("isActive", True)),
+            },
+        )
+        return str(produit_sql.id)
+
+    def _resoudre_references_lignes_legacy(self, lignes, entreprise):
+        if not isinstance(lignes, list):
+            return lignes
+
+        snapshot = EspaceSnapshot.objects.select_for_update().filter(pk=1).first()
+        payload = snapshot.payload if snapshot and isinstance(snapshot.payload, dict) else {}
+        companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+        company = companies.get(str(entreprise.id))
+        company = company if isinstance(company, dict) else {}
+        produits_snapshot = company.get("products") if isinstance(company.get("products"), list) else []
+        taux_snapshot = company.get("taxRates") if isinstance(company.get("taxRates"), list) else []
+
+        lignes_resolues = []
+        for ligne in lignes:
+            if not isinstance(ligne, dict):
+                lignes_resolues.append(ligne)
+                continue
+            ligne_resolue = dict(ligne)
+            if ligne_resolue.get("tax_rate_id") not in (None, ""):
+                ligne_resolue["tax_rate_id"] = self._resoudre_taux_legacy(
+                    ligne_resolue["tax_rate_id"],
+                    entreprise,
+                    taux_snapshot,
+                )
+            if ligne_resolue.get("product") not in (None, ""):
+                ligne_resolue["product"] = self._resoudre_produit_legacy(
+                    ligne_resolue["product"],
+                    entreprise,
+                    produits_snapshot,
+                    taux_snapshot,
+                )
+            lignes_resolues.append(ligne_resolue)
+        return lignes_resolues
+
+    def _resoudre_references_document_legacy(self, donnees, entreprise):
+        donnees = donnees.copy()
+        if "customer" in donnees:
+            donnees["customer"] = self._resoudre_client_legacy(donnees["customer"], entreprise)
+        if "lines" in donnees:
+            donnees["lines"] = self._resoudre_references_lignes_legacy(donnees["lines"], entreprise)
+        return donnees
+
+    def _resoudre_compte_comptable(self, entreprise, codes):
+        for code in codes:
+            compte = CompteComptable.objects.filter(entreprise=entreprise, code=code).first()
+            if compte is not None:
+                return compte
+
+        snapshot = EspaceSnapshot.objects.select_for_update().filter(pk=1).first()
+        payload = snapshot.payload if snapshot and isinstance(snapshot.payload, dict) else {}
+        companies = payload.get("companies") if isinstance(payload.get("companies"), dict) else {}
+        company = companies.get(str(entreprise.id))
+        comptes_snapshot = company.get("accounts") if isinstance(company, dict) else None
+        if not isinstance(comptes_snapshot, list):
+            return None
+
+        compte_snapshot = next(
+            (
+                item
+                for item in comptes_snapshot
+                if isinstance(item, dict) and str(item.get("code") or "").strip() in codes
+            ),
+            None,
+        )
+        if compte_snapshot is None:
+            return None
+
+        code = str(compte_snapshot.get("code") or "").strip()[:20]
+        name = str(compte_snapshot.get("name") or "").strip()[:160]
+        account_type = str(compte_snapshot.get("type") or "").strip()[:32]
+        nature = str(compte_snapshot.get("nature") or "")
+        normal_balance = str(compte_snapshot.get("normalBalance") or "debit")
+        if not code or not name or not account_type or nature not in CompteComptable.Nature.values:
+            raise ValidationError({"detail": f"Le compte « {code or codes[0]} » est incomplet dans l'espace actif."})
+        if normal_balance not in ("debit", "credit"):
+            raise ValidationError({"detail": f"Le solde normal du compte « {code} » est invalide."})
+
+        compte, _ = CompteComptable.objects.get_or_create(
+            entreprise=entreprise,
+            code=code,
+            defaults={
+                "name": name,
+                "type": account_type,
+                "nature": nature,
+                "normal_balance": normal_balance,
+                "currency": entreprise.primary_currency,
+                "is_active": bool(compte_snapshot.get("isActive", True)),
+                "description": str(compte_snapshot.get("description") or ""),
+            },
+        )
+        return compte
+
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
+        entreprise = Entreprise.objects.select_for_update().get(pk=request.membre_entreprise.entreprise_id)
+        donnees = self._resoudre_references_document_legacy(request.data, entreprise)
+        serializer = self.get_serializer(data=donnees)
         serializer.is_valid(raise_exception=True)
-        Entreprise.objects.select_for_update().get(pk=request.membre_entreprise.entreprise_id)
         from .services import generer_prochain_numero_document_vente
         requested_number = str(serializer.validated_data.get("number") or "").strip()
         if serializer.validated_data.get("type") == DocumentVente.TypeDocument.FACTURE:
@@ -666,72 +1012,139 @@ class DocumentVenteViewSet(BaseEntrepriseViewSet):
                 {"detail": "Une pièce validée ne peut pas être créée directement avec un statut payé, annulé ou partiel."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        document = serializer.save(entreprise=request.membre_entreprise.entreprise)
+        document = serializer.save(entreprise=entreprise)
 
         if document.status != DocumentVente.Statut.BROUILLON:
-            entreprise = document.entreprise
-            compte_clients = CompteComptable.objects.filter(
-                entreprise=entreprise,
-                code__in=("1200", "P4-1200"),
-            ).order_by("-code").first()
-            compte_ventes = CompteComptable.objects.filter(
-                entreprise=entreprise,
-                code__in=("4100", "P4-4100"),
-            ).order_by("-code").first()
-            compte_taxes = CompteComptable.objects.filter(
-                entreprise=entreprise,
-                code__in=("2410", "P4-2410"),
-            ).order_by("-code").first()
-            if not compte_clients or not compte_ventes:
-                return Response(
-                    {"detail": "Comptes clients ou ventes non configurés pour la comptabilisation."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            self._comptabiliser_document(document, request)
 
-            lines = [
+        self._mettre_a_jour_projection_snapshot(document)
+
+        headers = self.get_success_headers(serializer.data)
+        return Response(DocumentVenteSerializer(document).data, status=status.HTTP_201_CREATED, headers=headers)
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop("partial", False)
+        instance = self.get_object()
+        entreprise = Entreprise.objects.select_for_update().get(pk=instance.entreprise_id)
+        instance = DocumentVente.objects.select_for_update().get(pk=instance.pk)
+        donnees = self._resoudre_references_document_legacy(request.data, entreprise)
+        serializer = self.get_serializer(instance, data=donnees, partial=partial)
+        serializer.is_valid(raise_exception=True)
+        self.perform_update(serializer)
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache = {}
+        return Response(serializer.data)
+
+    def _comptabiliser_document(self, document, request):
+        entreprise = document.entreprise
+        compte_clients = self._resoudre_compte_comptable(entreprise, ("1200", "P4-1200"))
+        compte_ventes = self._resoudre_compte_comptable(entreprise, ("4100", "P4-4100"))
+        compte_taxes = (
+            self._resoudre_compte_comptable(entreprise, ("2410", "P4-2410"))
+            if document.tax_total_cents
+            else None
+        )
+        compte_retenues = (
+            self._resoudre_compte_comptable(entreprise, ("1420", "P4-1420", "1410", "P4-1410"))
+            if document.withholding_cents
+            else None
+        )
+        compte_port = compte_ventes
+        if document.shipping_cents:
+            compte_port = (
+                self._resoudre_compte_comptable(entreprise, ("4150", "P4-4150"))
+                or compte_ventes
+            )
+
+        if not compte_clients or not compte_ventes:
+            raise ValidationError("Comptes clients ou ventes non configurés pour la comptabilisation.")
+        if document.tax_total_cents and not compte_taxes:
+            raise ValidationError("Le compte de taxes collectées n'est pas configuré.")
+        if document.withholding_cents and not compte_retenues:
+            raise ValidationError("Le compte de retenues à la source n'est pas configuré.")
+        if document.shipping_cents and not compte_port:
+            raise ValidationError("Le compte de produits de ventes n'est pas configuré.")
+
+        montant_client = document.total_cents - document.withholding_cents
+        lines = [
+            {
+                "account": compte_clients,
+                "account_code": compte_clients.code,
+                "account_name": compte_clients.name,
+                "description": f"Créance client {document.number}",
+                "debit_cents": montant_client,
+                "credit_cents": 0,
+                "currency": document.currency,
+                "foreign_amount_cents": montant_client,
+                "exchange_rate": document.exchange_rate,
+                "contact_id": str(document.customer_id),
+                "contact_name": document.customer.name,
+            },
+            {
+                "account": compte_ventes,
+                "account_code": compte_ventes.code,
+                "account_name": compte_ventes.name,
+                "description": f"Produit des ventes {document.number}",
+                "debit_cents": 0,
+                "credit_cents": document.subtotal_cents,
+                "currency": document.currency,
+                "foreign_amount_cents": document.subtotal_cents,
+                "exchange_rate": document.exchange_rate,
+                "contact_id": str(document.customer_id),
+                "contact_name": document.customer.name,
+            },
+        ]
+        if document.withholding_cents:
+            lines.append(
                 {
-                    "account": compte_clients,
-                    "account_code": compte_clients.code,
-                    "account_name": compte_clients.name,
-                    "description": f"Créance client {document.number}",
-                    "debit_cents": document.total_cents - document.withholding_cents,
+                    "account": compte_retenues,
+                    "account_code": compte_retenues.code,
+                    "account_name": compte_retenues.name,
+                    "description": f"Retenue à la source client {document.number}",
+                    "debit_cents": document.withholding_cents,
                     "credit_cents": 0,
                     "currency": document.currency,
-                    "foreign_amount_cents": document.total_cents - document.withholding_cents,
+                    "foreign_amount_cents": document.withholding_cents,
                     "exchange_rate": document.exchange_rate,
                     "contact_id": str(document.customer_id),
                     "contact_name": document.customer.name,
-                },
+                }
+            )
+        if document.tax_total_cents:
+            lines.append(
                 {
-                    "account": compte_ventes,
-                    "account_code": compte_ventes.code,
-                    "account_name": compte_ventes.name,
-                    "description": f"Produit des ventes {document.number}",
+                    "account": compte_taxes,
+                    "account_code": compte_taxes.code,
+                    "account_name": compte_taxes.name,
+                    "description": f"Taxe collectée {document.number}",
                     "debit_cents": 0,
-                    "credit_cents": document.subtotal_cents - document.discount_total_cents,
+                    "credit_cents": document.tax_total_cents,
                     "currency": document.currency,
-                    "foreign_amount_cents": document.subtotal_cents - document.discount_total_cents,
+                    "foreign_amount_cents": document.tax_total_cents,
                     "exchange_rate": document.exchange_rate,
                     "contact_id": str(document.customer_id),
                     "contact_name": document.customer.name,
-                },
-            ]
-            if document.tax_total_cents and compte_taxes:
-                lines.append(
-                    {
-                        "account": compte_taxes,
-                        "account_code": compte_taxes.code,
-                        "account_name": compte_taxes.name,
-                        "description": f"Taxe collectée {document.number}",
-                        "debit_cents": 0,
-                        "credit_cents": document.tax_total_cents,
-                        "currency": document.currency,
-                        "foreign_amount_cents": document.tax_total_cents,
-                        "exchange_rate": document.exchange_rate,
-                        "contact_id": str(document.customer_id),
-                        "contact_name": document.customer.name,
-                    }
-                )
+                }
+            )
+        if document.shipping_cents:
+            lines.append(
+                {
+                    "account": compte_port,
+                    "account_code": compte_port.code,
+                    "account_name": compte_port.name,
+                    "description": f"Frais de livraison {document.number}",
+                    "debit_cents": 0,
+                    "credit_cents": document.shipping_cents,
+                    "currency": document.currency,
+                    "foreign_amount_cents": document.shipping_cents,
+                    "exchange_rate": document.exchange_rate,
+                    "contact_id": str(document.customer_id),
+                    "contact_name": document.customer.name,
+                }
+            )
+
+        try:
             entry = EcritureComptable.comptabiliser_avec_lignes(
                 entreprise=entreprise,
                 entry_number=f"VE-{document.number}",
@@ -744,65 +1157,46 @@ class DocumentVenteViewSet(BaseEntrepriseViewSet):
                 created_by=request.user.full_name or request.user.email,
                 lignes_data=lines,
             )
-            document.journal_entry_id = entry.id
-            document.save(update_fields=["journal_entry_id"])
-            JournalAudit.enregistrer_scelle(
-                entreprise=entreprise,
-                user_id=str(request.user.id),
-                user_name=request.user.full_name or request.user.email,
-                user_role=request.membre_entreprise.role,
-                action=JournalAudit.Action.VALIDATION,
-                entity_type="Document de vente",
-                entity_id=str(document.id),
-                entity_label=document.number,
-                before_summary="Brouillon",
-                after_summary=f"Validée; écriture {entry.entry_number}",
-                ip_address=extraire_ip_cliente(request),
-                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.messages) from exc
+        document.journal_entry_id = entry.id
+        document.save(update_fields=["journal_entry_id"])
+        JournalAudit.enregistrer_scelle(
+            entreprise=entreprise,
+            user_id=str(request.user.id),
+            user_name=request.user.full_name or request.user.email,
+            user_role=request.membre_entreprise.role,
+            action=JournalAudit.Action.VALIDATION,
+            entity_type="Document de vente",
+            entity_id=str(document.id),
+            entity_label=document.number,
+            before_summary="Brouillon",
+            after_summary=f"Validée; écriture {entry.entry_number}",
+            ip_address=extraire_ip_cliente(request),
+            user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+        )
+
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def valider(self, request, pk=None):
+        Entreprise.objects.select_for_update().get(pk=request.membre_entreprise.entreprise_id)
+        document = DocumentVente.objects.select_for_update().get(pk=self.get_object().pk)
+        if document.type != DocumentVente.TypeDocument.FACTURE:
+            return Response(
+                {"detail": "Seules les factures client peuvent être validées depuis cette action."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if document.status != DocumentVente.Statut.BROUILLON or document.journal_entry_id is not None:
+            return Response(
+                {"detail": "Seul un brouillon non comptabilisé peut être validé."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        snap, _ = EspaceSnapshot.objects.get_or_create(id=1)
-        if isinstance(snap.payload, dict):
-            payload = deepcopy(snap.payload)
-            companies = payload.get("companies")
-            company = (
-                dict(companies.get(str(document.entreprise_id)) or {})
-                if isinstance(companies, dict)
-                else {}
-            )
-            documents = list(company.get("salesDocuments") or [])
-            projection = {
-                "id": str(document.id),
-                "type": document.type,
-                "number": document.number,
-                "customerId": str(document.customer_id),
-                "date": document.date.isoformat(),
-                "dueDate": document.due_date.isoformat(),
-                "currency": document.currency,
-                "exchangeRate": float(document.exchange_rate),
-                "subtotalCents": document.subtotal_cents,
-                "discountTotalCents": document.discount_total_cents,
-                "taxTotalCents": document.tax_total_cents,
-                "withholdingCents": document.withholding_cents,
-                "shippingCents": document.shipping_cents,
-                "totalCents": document.total_cents,
-                "paidCents": document.paid_cents,
-                "status": document.status,
-                "notes": document.notes,
-                "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
-            }
-            documents = [item for item in documents if not (isinstance(item, dict) and item.get("number") == document.number)]
-            documents.insert(0, projection)
-            company["salesDocuments"] = documents
-            if isinstance(companies, dict):
-                companies[str(document.entreprise_id)] = company
-            else:
-                payload["companies"] = {str(document.entreprise_id): company}
-            snap.payload = payload
-            snap.save(update_fields=["payload", "updated_at"])
-
-        headers = self.get_success_headers(serializer.data)
-        return Response(DocumentVenteSerializer(document).data, status=status.HTTP_201_CREATED, headers=headers)
+        self._comptabiliser_document(document, request)
+        document.status = DocumentVente.Statut.ENVOYEE
+        document.save(update_fields=["status"])
+        self._mettre_a_jour_projection_snapshot(document)
+        return Response(DocumentVenteSerializer(document).data)
 
     def perform_update(self, serializer):
         instance = self.get_object()

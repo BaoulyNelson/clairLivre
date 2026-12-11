@@ -52,7 +52,24 @@ STATUTS_ADMIN_AUTORISES = {
 }
 
 
-def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_count: int) -> dict:
+def _charger_entreprises_snapshot() -> dict:
+    payload = EspaceSnapshot.objects.filter(id=1).values_list("payload", flat=True).first()
+    entreprises = payload.get("companies") if isinstance(payload, dict) else None
+    return entreprises if isinstance(entreprises, dict) else {}
+
+
+def _logo_entreprise_snapshot(entreprise: Entreprise, entreprises_snapshot: dict) -> str:
+    dossier = entreprises_snapshot.get(str(entreprise.id))
+    settings = dossier.get("settings") if isinstance(dossier, dict) else None
+    logo = settings.get("logoDataUrl") if isinstance(settings, dict) else None
+    return logo if isinstance(logo, str) else ""
+
+
+def _serialiser_entreprise_plateforme(
+    entreprise: Entreprise,
+    membres_actifs_count: int,
+    logo_data_url: str = "",
+) -> dict:
     abonnement = getattr(entreprise, "abonnement", None)
     if abonnement is not None:
         abonnement = synchroniser_expiration_abonnement(abonnement)
@@ -79,6 +96,7 @@ def _serialiser_entreprise_plateforme(entreprise: Entreprise, membres_actifs_cou
     return {
         "id": str(entreprise.id),
         "name": entreprise.name,
+        "logoDataUrl": entreprise.logo_data_url or logo_data_url or "",
         "sector": entreprise.sector,
         "countryCode": entreprise.country_code,
         "country": entreprise.country,
@@ -138,8 +156,13 @@ class PlateformeAdminApercuView(APIView):
             .annotate(membres_actifs_count=Count("membres", filter=Q(membres__is_active=True)))
             .order_by("name")
         )
+        entreprises_snapshot = _charger_entreprises_snapshot()
         entreprises_data = [
-            _serialiser_entreprise_plateforme(e, getattr(e, "membres_actifs_count", 0))
+            _serialiser_entreprise_plateforme(
+                e,
+                getattr(e, "membres_actifs_count", 0),
+                _logo_entreprise_snapshot(e, entreprises_snapshot),
+            )
             for e in entreprises
         ]
 
@@ -331,10 +354,15 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
         )
 
         membres_actifs = MembreEntreprise.objects.filter(entreprise=entreprise, is_active=True).count()
+        entreprises_snapshot = _charger_entreprises_snapshot()
         return Response(
             {
                 "ok": True,
-                "company": _serialiser_entreprise_plateforme(entreprise, membres_actifs),
+                "company": _serialiser_entreprise_plateforme(
+                    entreprise,
+                    membres_actifs,
+                    _logo_entreprise_snapshot(entreprise, entreprises_snapshot),
+                ),
             }
         )
 

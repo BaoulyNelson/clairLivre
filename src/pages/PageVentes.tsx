@@ -210,6 +210,36 @@ export function PageVentes() {
     else exporterVersCsv('factures_ventes.csv', rows);
   };
 
+  const handleExportCustomers = (format: 'excel' | 'csv') => {
+    const customFieldNames = Array.from(
+      new Set(company.customers.flatMap((customer) => Object.keys(customer.customFields || {})))
+    ).sort((a, b) => a.localeCompare(b));
+    const rows = company.customers.map((customer) => ({
+      [vt.colCode]: customer.code,
+      [vt.colRaisonSociale]: customer.name,
+      [vt.expClientCompany]: customer.companyName || '',
+      [vt.expClientEmail]: customer.email,
+      [vt.expClientPhone]: customer.phone,
+      [vt.expClientAddress]: customer.address,
+      [vt.colVille]: customer.city,
+      [vt.expClientNif]: customer.nif || '',
+      [vt.expClientPaymentTerms]: customer.paymentTermsDays,
+      [vt.colDevise]: customer.currency,
+      [vt.expClientCategory]: customer.category,
+      [vt.expClientNotes]: customer.notes || '',
+      [vt.expClientActive]: customer.isActive,
+      [vt.expClientCreatedAt]: customer.createdAt ? formaterDateFr(customer.createdAt) : '',
+      ...Object.fromEntries(
+        customFieldNames.map((fieldName) => [
+          `${vt.expClientCustomField} - ${fieldName}`,
+          customer.customFields?.[fieldName] || '',
+        ])
+      ),
+    }));
+    if (format === 'excel') exporterVersExcel('clients.xlsx', vt.expClientsSheet, rows);
+    else exporterVersCsv('clients.csv', rows);
+  };
+
   return (
     <div className="space-y-6">
       <EntetePage
@@ -718,7 +748,19 @@ export function PageVentes() {
       {/* ONGLET 3 : CLIENTS */}
       {tab === 'clients' && (
         <div className="space-y-4">
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
+            <BoutonSecondaire
+              onClick={() => handleExportCustomers('csv')}
+              disabled={company.customers.length === 0}
+            >
+              <Download className="w-3.5 h-3.5" /> {vt.exporterTousLesClients} · {vt.csv}
+            </BoutonSecondaire>
+            <BoutonSecondaire
+              onClick={() => handleExportCustomers('excel')}
+              disabled={company.customers.length === 0}
+            >
+              <Download className="w-3.5 h-3.5" /> {vt.exporterTousLesClients} · {vt.excel}
+            </BoutonSecondaire>
             <BoutonSecondaire onClick={() => definirModaleRapide('customer')}>
               <Plus className="w-4 h-4" /> {vt.nouveauClient}
             </BoutonSecondaire>

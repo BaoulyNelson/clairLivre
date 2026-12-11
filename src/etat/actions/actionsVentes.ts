@@ -6,7 +6,6 @@ import { avancerDateRecurrente, comptabiliserImputationAcompte } from '../../mot
 import {
   ajouterEcritureScellee,
   ajouterJournalAuditScelle,
-  comptabiliserDocumentVente,
   comptabiliserEncaissementClient,
   construireEcritureValidee,
   creerEcritureExtourne,
@@ -111,26 +110,13 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       if (!client) return { ok: false, error: obtenirDictionnaire().notifications.clientIntrouvable };
 
       try {
-        let nouvelleEcriture = null;
-        if (
+        const doitComptabiliser =
           validerEtComptabiliser &&
-          (doc.type === 'facture' || doc.type === 'note_credit' || doc.type === 'recu_vente')
-        ) {
-          nouvelleEcriture = comptabiliserDocumentVente({
-            doc,
-            customerName: client.name,
-            accounts: entreprise.accounts,
-            taxRates: entreprise.taxRates,
-            products: entreprise.products,
-            periods: entreprise.fiscalPeriods,
-            entryNumber: `VE-${doc.date.slice(0, 4)}-${String(entreprise.journalEntries.length + 1).padStart(4, '0')}`,
-            createdBy: etat.currentUserName,
-          });
-        }
+          (doc.type === 'facture' || doc.type === 'note_credit' || doc.type === 'recu_vente');
 
         const docAEnregistrer: DocumentVente = {
           ...doc,
-          journalEntryId: nouvelleEcriture ? nouvelleEcriture.id : doc.journalEntryId,
+          journalEntryId: doc.journalEntryId,
           sentAt: doc.status === 'envoyée' ? new Date().toISOString() : doc.sentAt,
         };
 
@@ -153,6 +139,13 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           paidCents: docAEnregistrer.paidCents,
           status: docAEnregistrer.status,
           notes: docAEnregistrer.notes || '',
+          legalMentions: docAEnregistrer.legalMentions,
+          templateStyle: docAEnregistrer.templateStyle,
+          locationId: docAEnregistrer.locationId,
+          customFields: docAEnregistrer.customFields,
+          isRecurring: docAEnregistrer.isRecurring,
+          recurringInterval: docAEnregistrer.recurringInterval,
+          validerEtComptabiliser,
           lines: docAEnregistrer.lines.map((line) => ({
             productId: line.productId,
             description: line.description,
@@ -171,13 +164,21 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           })),
         });
         if (!resultatServeur.ok) {
-          return { ok: false, error: resultatServeur.error };
+          const message = resultatServeur.error || obtenirDictionnaire().notifications.erreurComptable;
+          ctx.lireEtat().afficherNotification({
+            title: obtenirDictionnaire().notifications.validationRefusee,
+            description: message,
+            variant: 'erreur',
+          });
+          return { ok: false, error: message };
         }
         await etat.initialiserDepuisApi();
         const notifDict = obtenirDictionnaire().notifications;
         ctx.lireEtat().afficherNotification({
-          title: traduire('notifications.docEnregistre', { num: docAEnregistrer.number }),
-          description: nouvelleEcriture
+          title: traduire('notifications.docEnregistre', {
+            num: resultatServeur.number || docAEnregistrer.number,
+          }),
+          description: doitComptabiliser
             ? notifDict.ecritureGenereeEquilibree
             : notifDict.enregistreEnBrouillon,
           variant: 'succes',

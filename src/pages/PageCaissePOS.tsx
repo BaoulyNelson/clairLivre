@@ -769,6 +769,7 @@ export function PageCaissePOS() {
       occurredAt: nowIso,
       date: dateJour,
       companyName: entreprise.settings.name,
+      companyLogoDataUrl: entreprise.settings.logoDataUrl || undefined,
       companyAddress: [entreprise.settings.address, entreprise.settings.city]
         .filter(Boolean)
         .join(', '),
@@ -957,6 +958,7 @@ export function PageCaissePOS() {
           occurredAt: d.createdAt || `${d.date}T12:00:00.000Z`,
           date: d.date,
           companyName: entreprise.settings.name,
+          companyLogoDataUrl: entreprise.settings.logoDataUrl || undefined,
           companyAddress: [entreprise.settings.address, entreprise.settings.city]
             .filter(Boolean)
             .join(', '),
@@ -990,7 +992,10 @@ export function PageCaissePOS() {
 
     const locaux = fileAttente
       .filter((v) => v.ticket.date === dateAujourdhui)
-      .map((v) => v.ticket);
+      .map((v) => ({
+        ...v.ticket,
+        companyLogoDataUrl: v.ticket.companyLogoDataUrl || entreprise.settings.logoDataUrl || undefined,
+      }));
 
     return [...locaux, ...synchronises];
   }, [
@@ -1001,6 +1006,7 @@ export function PageCaissePOS() {
     entreprise.salesDocuments,
     entreprise.settings.address,
     entreprise.settings.city,
+    entreprise.settings.logoDataUrl,
     entreprise.settings.name,
     entreprise.settings.nif,
     entreprise.settings.phone,
@@ -2159,6 +2165,13 @@ export function PageCaissePOS() {
               }`}
             >
               <div className="text-center space-y-0.5">
+                {ticketAffiche.companyLogoDataUrl?.startsWith('data:image/') && (
+                  <img
+                    src={ticketAffiche.companyLogoDataUrl}
+                    alt={ticketAffiche.companyName}
+                    className="mx-auto max-h-12 max-w-[80px] object-contain"
+                  />
+                )}
                 <div className="font-bold text-sm">{ticketAffiche.companyName}</div>
                 {ticketAffiche.companyAddress && (
                   <div className="text-[10px] text-slate-600">{ticketAffiche.companyAddress}</div>

@@ -809,7 +809,18 @@ export function PageAdminPlateforme() {
                             >
                               <td className="py-3 pr-4">
                                 <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  <span className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 overflow-hidden">
+                                    {comp.logoDataUrl ? (
+                                      <img
+                                        src={comp.logoDataUrl}
+                                        alt=""
+                                        loading="lazy"
+                                        className="w-full h-full object-contain"
+                                      />
+                                    ) : (
+                                      <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                                    )}
+                                  </span>
                                   <span>{comp.name}</span>
                                 </div>
                                 <div className="mt-0.5 text-[11px] text-slate-500">
