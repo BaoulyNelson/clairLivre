@@ -1341,6 +1341,7 @@ export interface UtilisateurResumePlateforme {
   authProvider?: string;
   hasUsablePassword?: boolean;
   mustChangePassword?: boolean;
+  createdAt?: string | null;
   lastLogin: string | null;
   companiesCount: number;
   rolesSummary: string;

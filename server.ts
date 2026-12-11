@@ -534,6 +534,7 @@ function assurerSuperutilisateurPlateforme(ws: any): boolean {
         isStaff: true,
         isActive: true,
         authProvider: 'google',
+        createdAt: new Date().toISOString(),
       });
       modifie = true;
     }
@@ -549,6 +550,7 @@ function assurerSuperutilisateurPlateforme(ws: any): boolean {
       isStaff: true,
       isActive: true,
       authProvider: 'google',
+      createdAt: new Date().toISOString(),
     });
     modifie = true;
   }
@@ -1811,6 +1813,20 @@ function rechercherUtilisateurParIdentifiantReinitialisation(
   return null;
 }
 
+function comparerDatesChronoDescServeur(
+  dateA?: string | null,
+  dateB?: string | null,
+  fallback = 0
+): number {
+  const tsA = dateA ? Date.parse(dateA) : Number.NaN;
+  const tsB = dateB ? Date.parse(dateB) : Number.NaN;
+  const okA = Number.isFinite(tsA);
+  const okB = Number.isFinite(tsB);
+  if (okA && okB && tsA !== tsB) return tsB - tsA;
+  if (okA !== okB) return okB ? 1 : -1;
+  return fallback;
+}
+
 function construireResumeEntreprisePlateforme(comp: any, seed: SeedModule, plans: any[]) {
   let sub = comp.subscription;
   if (sub) {
@@ -1839,7 +1855,7 @@ function construireResumeEntreprisePlateforme(comp: any, seed: SeedModule, plans
     timezone: comp.settings.timezone || 'UTC',
     language: comp.settings.language || 'fr',
     nif: comp.settings.nif || '',
-    createdAt: sub?.startedAt || null,
+    createdAt: comp.createdAt || comp.settings?.createdAt || sub?.startedAt || null,
     membersCount: usersActifs.length,
     ownerId: owner ? owner.id : null,
     ownerName: owner ? owner.name || owner.email : null,
@@ -1852,7 +1868,8 @@ function construireResumeEntreprisePlateforme(comp: any, seed: SeedModule, plans
 
 function construireUtilisateursGlobauxPlateforme(ws: any) {
   const parId = new Map<string, any>();
-  const enregistrer = (u: any, roleEntreprise?: string) => {
+  const enregistrer = (u: any, roleEntreprise?: string, compCreatedAt?: string | null) => {
+    const dateCreation = u.createdAt || u.joinedAt || compCreatedAt || u.lastLoginAt || null;
     const existant = parId.get(u.id);
     if (!existant) {
       parId.set(u.id, {
@@ -1866,6 +1883,7 @@ function construireUtilisateursGlobauxPlateforme(ws: any) {
         isStaff: Boolean(u.isStaff || u.isSuperuser),
         isSuperuser: Boolean(u.isSuperuser),
         authProvider: u.authProvider || 'local',
+        createdAt: dateCreation,
         lastLogin: u.lastLoginAt || null,
         companiesCount: roleEntreprise && u.isActive ? 1 : 0,
         roles: roleEntreprise ? new Set([roleEntreprise]) : new Set<string>(),
@@ -1874,6 +1892,18 @@ function construireUtilisateursGlobauxPlateforme(ws: any) {
       if (roleEntreprise && u.isActive) {
         existant.companiesCount += 1;
         existant.roles.add(roleEntreprise);
+      }
+      if (!existant.createdAt && dateCreation) {
+        existant.createdAt = dateCreation;
+      } else if (existant.createdAt && dateCreation) {
+        const tsEx = Date.parse(existant.createdAt);
+        const tsNew = Date.parse(dateCreation);
+        if (Number.isFinite(tsNew) && (!Number.isFinite(tsEx) || tsNew < tsEx)) {
+          existant.createdAt = dateCreation;
+        }
+      }
+      if (!existant.lastLogin && u.lastLoginAt) {
+        existant.lastLogin = u.lastLoginAt;
       }
       existant.isSuperuser = existant.isSuperuser || Boolean(u.isSuperuser);
       existant.isStaff = existant.isStaff || Boolean(u.isStaff || u.isSuperuser);
@@ -1884,8 +1914,9 @@ function construireUtilisateursGlobauxPlateforme(ws: any) {
     enregistrer(su);
   }
   for (const comp of Object.values(ws.companies || {}) as any[]) {
+    const compCreatedAt = comp.createdAt || comp.settings?.createdAt || comp.subscription?.startedAt || null;
     for (const u of comp.users || []) {
-      enregistrer(u, u.role);
+      enregistrer(u, u.role, compCreatedAt);
     }
   }
 
@@ -1903,6 +1934,7 @@ function construireUtilisateursGlobauxPlateforme(ws: any) {
         isStaff: u.isStaff,
         isSuperuser: u.isSuperuser,
         authProvider: u.authProvider,
+        createdAt: u.createdAt,
         lastLogin: u.lastLogin,
         companiesCount: u.companiesCount,
         rolesSummary:
@@ -1913,7 +1945,13 @@ function construireUtilisateursGlobauxPlateforme(ws: any) {
               : 'Aucun dossier',
       };
     })
-    .sort((a, b) => Number(b.isSuperuser) - Number(a.isSuperuser) || a.email.localeCompare(b.email));
+    .sort((a, b) =>
+      comparerDatesChronoDescServeur(
+        a.createdAt || a.lastLogin,
+        b.createdAt || b.lastLogin,
+        a.email.localeCompare(b.email)
+      )
+    );
 }
 
 function construireEntetesProxyDjango(
@@ -2866,7 +2904,9 @@ async function demarrerServeur(): Promise<void> {
       const plans = seed.obtenirCataloguePlans(ws.plans);
       const companies = (Object.values(ws.companies || {}) as any[])
         .map((c) => construireResumeEntreprisePlateforme(c, seed, plans))
-        .sort((a, b) => a.name.localeCompare(b.name));
+        .sort((a, b) =>
+          comparerDatesChronoDescServeur(a.createdAt, b.createdAt, a.name.localeCompare(b.name))
+        );
       const users = construireUtilisateursGlobauxPlateforme(ws);
 
       let trialsCount = 0;
@@ -3510,6 +3550,14 @@ async function demarrerServeur(): Promise<void> {
         },
       });
 
+      const nowCompIso = new Date().toISOString();
+      (jeuDonnees as any).createdAt = nowCompIso;
+      if (Array.isArray(jeuDonnees.users)) {
+        jeuDonnees.users = jeuDonnees.users.map((u: any) => ({
+          ...u,
+          createdAt: u.createdAt || nowCompIso,
+        }));
+      }
       ws.companies[compId] = jeuDonnees;
       ws.activeCompanyId = compId;
       sauvegarderEspaceServeur(ws);
@@ -5900,10 +5948,15 @@ async function demarrerServeur(): Promise<void> {
           preferredLanguage: normaliserLangueServeur(p.language || packInsc.defaultLanguage || geoInsc.language),
         },
       });
-      if (REQUIRE_EMAIL_VERIFICATION && Array.isArray(jeuDonnees.users)) {
-        jeuDonnees.users = jeuDonnees.users.map((u: any) =>
-          u.id === ownerId ? { ...u, emailVerified: false, emailVerifiedAt: null } : u
-        );
+      (jeuDonnees as any).createdAt = nowIso;
+      if (Array.isArray(jeuDonnees.users)) {
+        jeuDonnees.users = jeuDonnees.users.map((u: any) => ({
+          ...u,
+          createdAt: nowIso,
+          ...(REQUIRE_EMAIL_VERIFICATION && u.id === ownerId
+            ? { emailVerified: false, emailVerifiedAt: null }
+            : {}),
+        }));
       }
       ws.activeCompanyId = compId;
       ws.companies[compId] = jeuDonnees;
@@ -7407,6 +7460,13 @@ async function demarrerServeur(): Promise<void> {
             preferredLanguage: normaliserLangueServeur(p.language || packGoogle.defaultLanguage || geoGoogleReg.language),
           },
         });
+        (jeuDonnees as any).createdAt = nowIso;
+        if (Array.isArray(jeuDonnees.users)) {
+          jeuDonnees.users = jeuDonnees.users.map((u: any) => ({
+            ...u,
+            createdAt: nowIso,
+          }));
+        }
         ws.activeCompanyId = compId;
         ws.companies[compId] = jeuDonnees;
         sauvegarderEspaceServeur(ws);
@@ -8050,6 +8110,7 @@ async function demarrerServeur(): Promise<void> {
         ...(usernamePropre ? { username: usernamePropre } : {}),
         role,
         twoFactorEnabled: false,
+        createdAt: maintenant,
         lastLoginAt: maintenant,
         isActive: true,
         passwordHash: hacherMotDePasseScrypt(tempPassword),

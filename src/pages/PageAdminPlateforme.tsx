@@ -69,6 +69,29 @@ function formaterDateCourte(iso?: string | null): string {
   return formaterDateLongue(iso);
 }
 
+function horodatageChrono(iso?: string | null): number | null {
+  if (!iso) return null;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+function comparerChronologie(
+  ordre: 'desc' | 'asc',
+  dateA?: string | null,
+  dateB?: string | null,
+  fallback = 0
+): number {
+  const ta = horodatageChrono(dateA);
+  const tb = horodatageChrono(dateB);
+  if (ta !== null && tb !== null && ta !== tb) {
+    return ordre === 'desc' ? tb - ta : ta - tb;
+  }
+  if ((ta !== null) !== (tb !== null)) {
+    return tb !== null ? 1 : -1;
+  }
+  return fallback;
+}
+
 function EditeurPlanPlateforme({
   plan,
   platformDefaultCurrency,
@@ -357,8 +380,10 @@ export function PageAdminPlateforme() {
   const [onglet, setOnglet] = useState<'entreprises' | 'forfaits' | 'utilisateurs' | 'plateforme'>('entreprises');
   const [rechercheEntreprise, setRechercheEntreprise] = useState('');
   const [filtreStatutSub, setFiltreStatutSub] = useState<string>('tous');
+  const [triEntreprises, setTriEntreprises] = useState<'desc' | 'asc'>('desc');
   const [rechercheUtilisateur, setRechercheUtilisateur] = useState('');
   const [filtreTypeUtilisateur, setFiltreTypeUtilisateur] = useState<'tous' | 'superusers' | 'staff' | 'actifs' | 'inactifs'>('tous');
+  const [triUtilisateurs, setTriUtilisateurs] = useState<'desc' | 'asc'>('desc');
 
   // Modale gestion abonnement entreprise
   const [entrepriseEditee, setEntrepriseEditee] = useState<EntrepriseResumePlateforme | null>(null);
@@ -432,25 +457,34 @@ export function PageAdminPlateforme() {
   const entreprisesFiltrees = useMemo(() => {
     const liste = platformAdminOverview?.companies || [];
     const q = rechercheEntreprise.trim().toLowerCase();
-    return liste.filter((comp) => {
-      const statut = comp.subscription?.status || 'gratuit';
-      if (filtreStatutSub !== 'tous') {
-        if (filtreStatutSub === 'en_attente_paiement') {
-          const aAttente = statut === 'en_attente_paiement' || (comp.pendingPaymentsCount ?? 0) > 0;
-          if (!aAttente) return false;
-        } else if (statut !== filtreStatutSub) {
-          return false;
+    return liste
+      .filter((comp) => {
+        const statut = comp.subscription?.status || 'gratuit';
+        if (filtreStatutSub !== 'tous') {
+          if (filtreStatutSub === 'en_attente_paiement') {
+            const aAttente = statut === 'en_attente_paiement' || (comp.pendingPaymentsCount ?? 0) > 0;
+            if (!aAttente) return false;
+          } else if (statut !== filtreStatutSub) {
+            return false;
+          }
         }
-      }
-      if (!q) return true;
-      return (
-        comp.name.toLowerCase().includes(q) ||
-        comp.city.toLowerCase().includes(q) ||
-        comp.country.toLowerCase().includes(q) ||
-        comp.nif.toLowerCase().includes(q)
+        if (!q) return true;
+        return (
+          comp.name.toLowerCase().includes(q) ||
+          comp.city.toLowerCase().includes(q) ||
+          comp.country.toLowerCase().includes(q) ||
+          comp.nif.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        comparerChronologie(
+          triEntreprises,
+          a.createdAt || a.subscription?.startedAt,
+          b.createdAt || b.subscription?.startedAt,
+          a.name.localeCompare(b.name)
+        )
       );
-    });
-  }, [platformAdminOverview?.companies, rechercheEntreprise, filtreStatutSub]);
+  }, [platformAdminOverview?.companies, rechercheEntreprise, filtreStatutSub, triEntreprises]);
 
   const entrepriseEditeeFraiche = useMemo(() => {
     if (!entrepriseEditee) return null;
@@ -488,21 +522,30 @@ export function PageAdminPlateforme() {
   const utilisateursFiltres = useMemo(() => {
     const liste = platformAdminOverview?.users || [];
     const q = rechercheUtilisateur.trim().toLowerCase();
-    return liste.filter((u) => {
-      if (filtreTypeUtilisateur === 'superusers' && !u.isSuperuser) return false;
-      if (filtreTypeUtilisateur === 'staff' && !u.isStaff) return false;
-      if (filtreTypeUtilisateur === 'actifs' && !u.isActive) return false;
-      if (filtreTypeUtilisateur === 'inactifs' && u.isActive) return false;
-      if (!q) return true;
-      return (
-        u.fullName.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        (u.username || '').toLowerCase().includes(q) ||
-        (u.phoneE164 || '').toLowerCase().includes(q) ||
-        u.rolesSummary.toLowerCase().includes(q)
+    return liste
+      .filter((u) => {
+        if (filtreTypeUtilisateur === 'superusers' && !u.isSuperuser) return false;
+        if (filtreTypeUtilisateur === 'staff' && !u.isStaff) return false;
+        if (filtreTypeUtilisateur === 'actifs' && !u.isActive) return false;
+        if (filtreTypeUtilisateur === 'inactifs' && u.isActive) return false;
+        if (!q) return true;
+        return (
+          u.fullName.toLowerCase().includes(q) ||
+          u.email.toLowerCase().includes(q) ||
+          (u.username || '').toLowerCase().includes(q) ||
+          (u.phoneE164 || '').toLowerCase().includes(q) ||
+          u.rolesSummary.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) =>
+        comparerChronologie(
+          triUtilisateurs,
+          a.createdAt || a.lastLogin,
+          b.createdAt || b.lastLogin,
+          a.email.localeCompare(b.email)
+        )
       );
-    });
-  }, [platformAdminOverview?.users, rechercheUtilisateur, filtreTypeUtilisateur]);
+  }, [platformAdminOverview?.users, rechercheUtilisateur, filtreTypeUtilisateur, triUtilisateurs]);
 
   if (!isSuperuser) {
     return (
@@ -759,24 +802,43 @@ export function PageAdminPlateforme() {
                       className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                     />
                   </div>
-                  <div className="flex items-center gap-2">
-                    <label htmlFor="filtre-statut-sub" className="text-xs text-slate-500 whitespace-nowrap">
-                      {ap.statutFiltreLabel}
-                    </label>
-                    <select
-                      id="filtre-statut-sub"
-                      value={filtreStatutSub}
-                      onChange={(e) => setFiltreStatutSub(e.target.value)}
-                      className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      <option value="tous">{ap.statutTous}</option>
-                      <option value="essai">{ap.statutEssai}</option>
-                      <option value="actif">{ap.statutActifPayant}</option>
-                      <option value="gratuit">{ap.statutGratuit}</option>
-                      <option value="en_attente_paiement">{ap.statutAttentePaiement}</option>
-                      <option value="expire">{ap.statutExpire}</option>
-                      <option value="annule">{ap.statutAnnule}</option>
-                    </select>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="flex items-center gap-2">
+                      <label
+                        htmlFor="tri-chrono-entreprises"
+                        className="text-xs text-slate-500 whitespace-nowrap"
+                      >
+                        {ap.triChronoLabel}
+                      </label>
+                      <select
+                        id="tri-chrono-entreprises"
+                        value={triEntreprises}
+                        onChange={(e) => setTriEntreprises(e.target.value as 'desc' | 'asc')}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 whitespace-nowrap"
+                      >
+                        <option value="desc">{ap.triDecroissant}</option>
+                        <option value="asc">{ap.triCroissant}</option>
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label htmlFor="filtre-statut-sub" className="text-xs text-slate-500 whitespace-nowrap">
+                        {ap.statutFiltreLabel}
+                      </label>
+                      <select
+                        id="filtre-statut-sub"
+                        value={filtreStatutSub}
+                        onChange={(e) => setFiltreStatutSub(e.target.value)}
+                        className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 whitespace-nowrap"
+                      >
+                        <option value="tous">{ap.statutTous}</option>
+                        <option value="essai">{ap.statutEssai}</option>
+                        <option value="actif">{ap.statutActifPayant}</option>
+                        <option value="gratuit">{ap.statutGratuit}</option>
+                        <option value="en_attente_paiement">{ap.statutAttentePaiement}</option>
+                        <option value="expire">{ap.statutExpire}</option>
+                        <option value="annule">{ap.statutAnnule}</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
@@ -828,6 +890,13 @@ export function PageAdminPlateforme() {
                                   {comp.country || '—'} · {comp.primaryCurrency}
                                   {comp.nif ? t(ap.idFiscalInline, { nif: comp.nif }) : ''}
                                 </div>
+                                {(comp.createdAt || comp.subscription?.startedAt) && (
+                                  <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums">
+                                    {t(ap.creeLePrefix, {
+                                      date: formaterDateCourte(comp.createdAt || comp.subscription?.startedAt),
+                                    })}
+                                  </div>
+                                )}
                               </td>
                               <td className="py-3 px-3">
                                 {comp.ownerName ? (
@@ -930,26 +999,45 @@ export function PageAdminPlateforme() {
                     className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                   />
                 </div>
-                <div className="flex items-center gap-2">
-                  <label htmlFor="filtre-type-usr" className="text-xs text-slate-500 whitespace-nowrap">
-                    {ap.filtreLabel}
-                  </label>
-                  <select
-                    id="filtre-type-usr"
-                    value={filtreTypeUtilisateur}
-                    onChange={(e) =>
-                      setFiltreTypeUtilisateur(
-                        e.target.value as 'tous' | 'superusers' | 'staff' | 'actifs' | 'inactifs'
-                      )
-                    }
-                    className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  >
-                    <option value="tous">{ap.filtreTousComptes}</option>
-                    <option value="superusers">{ap.filtreSuperusers}</option>
-                    <option value="staff">{ap.filtreStaff}</option>
-                    <option value="actifs">{ap.filtreActifs}</option>
-                    <option value="inactifs">{ap.filtreInactifs}</option>
-                  </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <label
+                      htmlFor="tri-chrono-utilisateurs"
+                      className="text-xs text-slate-500 whitespace-nowrap"
+                    >
+                      {ap.triChronoLabel}
+                    </label>
+                    <select
+                      id="tri-chrono-utilisateurs"
+                      value={triUtilisateurs}
+                      onChange={(e) => setTriUtilisateurs(e.target.value as 'desc' | 'asc')}
+                      className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 whitespace-nowrap"
+                    >
+                      <option value="desc">{ap.triDecroissant}</option>
+                      <option value="asc">{ap.triCroissant}</option>
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="filtre-type-usr" className="text-xs text-slate-500 whitespace-nowrap">
+                      {ap.filtreLabel}
+                    </label>
+                    <select
+                      id="filtre-type-usr"
+                      value={filtreTypeUtilisateur}
+                      onChange={(e) =>
+                        setFiltreTypeUtilisateur(
+                          e.target.value as 'tous' | 'superusers' | 'staff' | 'actifs' | 'inactifs'
+                        )
+                      }
+                      className="px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 whitespace-nowrap"
+                    >
+                      <option value="tous">{ap.filtreTousComptes}</option>
+                      <option value="superusers">{ap.filtreSuperusers}</option>
+                      <option value="staff">{ap.filtreStaff}</option>
+                      <option value="actifs">{ap.filtreActifs}</option>
+                      <option value="inactifs">{ap.filtreInactifs}</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -992,6 +1080,11 @@ export function PageAdminPlateforme() {
                                 {u.email}
                                 {u.username ? ` · @${u.username}` : ''}
                               </div>
+                              {u.createdAt && (
+                                <div className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 font-mono tabular-nums">
+                                  {t(ap.inscritLePrefix, { date: formaterDateCourte(u.createdAt) })}
+                                </div>
+                              )}
                             </td>
                             <td className="py-3 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300">
                               {u.phoneE164 ? (

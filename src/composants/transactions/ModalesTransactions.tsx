@@ -34,6 +34,7 @@ import type {
   LigneEcriture,
   Produit,
   SourceCodeBarre,
+  TauxTaxe,
   TypeCodeBarre,
   TypeDocumentAchat,
   TypeDocumentVente,
@@ -70,6 +71,38 @@ function ajouterJoursIso(dateIso: string, jours: number): string {
   const [y, m, d] = dateIso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, (m || 1) - 1, (d || 1) + jours));
   return dt.toISOString().slice(0, 10);
+}
+
+function resoudreTaxRateIdDisponible(
+  taxRates: TauxTaxe[],
+  candidatId: string | undefined | null,
+  scopeExclu: 'achats' | 'ventes',
+  codeCandidat?: string | null
+): string {
+  if (candidatId) {
+    const exact = taxRates.find((t) => t.id === candidatId && t.scope !== scopeExclu);
+    if (exact) return exact.id;
+  }
+  if (codeCandidat) {
+    const parCode = taxRates.find((t) => t.code === codeCandidat && t.scope !== scopeExclu);
+    if (parCode) return parCode.id;
+  }
+  if (candidatId === 'tax_exonere' || candidatId === 'tax_exo') {
+    const exo = taxRates.find(
+      (t) =>
+        t.isActive !== false &&
+        t.scope !== scopeExclu &&
+        (t.category === 'exonere' || t.ratePercent === 0)
+    );
+    if (exo) return exo.id;
+  }
+  return (
+    taxRates.find((t) => t.isActive !== false && !t.isWithholding && t.scope !== scopeExclu)?.id ||
+    taxRates.find((t) => t.isActive !== false && t.scope !== scopeExclu)?.id ||
+    taxRates.find((t) => t.isActive !== false)?.id ||
+    taxRates[0]?.id ||
+    ''
+  );
 }
 import {
   ModaleBonCommande,
@@ -154,12 +187,7 @@ export function ModaleEditeurVente({
   const pack = obtenirPackPays(entreprise.settings.countryPackCode || entreprise.settings.countryCode);
   const taxLabel = entreprise.settings.indirectTaxLabel || pack.indirectTaxName;
   const taxIdLabel = entreprise.settings.taxIdLabel || pack.taxIdLabel;
-  const defaultTaxId =
-    entreprise.taxRates.find(
-      (tx) => tx.isActive !== false && !tx.isWithholding && tx.scope !== 'achats'
-    )?.id ||
-    entreprise.taxRates.find((tx) => tx.isActive !== false)?.id ||
-    'tax_exonere';
+  const defaultTaxId = resoudreTaxRateIdDisponible(entreprise.taxRates, undefined, 'achats');
 
   const [typeDoc, setTypeDoc] = useState<TypeDocumentVente>(initialDoc?.type || typeInitial);
   const [clientId, setClientId] = useState<string>(
@@ -205,10 +233,12 @@ export function ModaleEditeurVente({
         quantity: l.quantity,
         unitPrice: String(depuisCentimes(l.unitPriceCents, initialDoc.currency)),
         discountPercent: l.discountPercent,
-        taxRateId:
-          entreprise.taxRates.find((taux) => taux.id === l.taxRateId)?.id ||
-          entreprise.taxRates.find((taux) => taux.code === l.taxRateCode)?.id ||
+        taxRateId: resoudreTaxRateIdDisponible(
+          entreprise.taxRates,
           l.taxRateId,
+          'achats',
+          l.taxRateCode
+        ),
         accountId: l.accountId,
         costCenterId: l.costCenterId || '',
       }));
@@ -222,7 +252,11 @@ export function ModaleEditeurVente({
         quantity: 1,
         unitPrice: premierProd ? String(depuisCentimes(premierProd.salePriceCents, baseCurrency)) : '10000',
         discountPercent: 0,
-        taxRateId: premierProd?.taxRateId || defaultTaxId,
+        taxRateId: resoudreTaxRateIdDisponible(
+          entreprise.taxRates,
+          premierProd?.taxRateId || defaultTaxId,
+          'achats'
+        ),
         accountId: premierProd?.salesAccountId || 'acc_4100',
         costCenterId: entreprise.costCenters[0]?.id || '',
       },
@@ -251,7 +285,11 @@ export function ModaleEditeurVente({
         quantity: 1,
         unitPrice: '0',
         discountPercent: 0,
-        taxRateId: client?.defaultTaxId || defaultTaxId,
+        taxRateId: resoudreTaxRateIdDisponible(
+          entreprise.taxRates,
+          client?.defaultTaxId || defaultTaxId,
+          'achats'
+        ),
         accountId: cptProduit.id,
         costCenterId: entreprise.costCenters[0]?.id || '',
       },
@@ -267,6 +305,11 @@ export function ModaleEditeurVente({
       devise === baseCurrency
         ? prod.salePriceCents
         : versCentimes(montantBaseUnite / (tauxChange || 1), devise);
+    const taxRateIdResolu = resoudreTaxRateIdDisponible(
+      entreprise.taxRates,
+      prod.taxRateId,
+      'achats'
+    );
     setLignes((prev) =>
       prev.map((l) =>
         l.id === ligneId
@@ -275,7 +318,7 @@ export function ModaleEditeurVente({
               productId: prod.id,
               description: prod.name,
               unitPrice: String(depuisCentimes(prixDansDeviseDocCents, devise)),
-              taxRateId: prod.taxRateId,
+              taxRateId: taxRateIdResolu,
               accountId: prod.salesAccountId,
             }
           : l
@@ -285,7 +328,13 @@ export function ModaleEditeurVente({
 
   const lignesCalculees: (LigneDocument & { withholdingCents: number })[] = useMemo(() => {
     return lignes.map((l) => {
-      const tr = entreprise.taxRates.find((t) => t.id === l.taxRateId);
+      const optionsLigne = entreprise.taxRates.filter(
+        (t) => (t.isActive !== false && t.scope !== 'achats') || t.id === l.taxRateId
+      );
+      const taxRateIdEffectif = optionsLigne.some((t) => t.id === l.taxRateId)
+        ? l.taxRateId
+        : optionsLigne[0]?.id || '';
+      const tr = entreprise.taxRates.find((t) => t.id === taxRateIdEffectif);
       const unitCents = versCentimes(parseFloat(l.unitPrice) || 0, devise);
       const quantiteValide = Number(l.quantity) > 0 ? Number(l.quantity) : 0;
       const calc = calculerLigneDocument({
@@ -302,7 +351,7 @@ export function ModaleEditeurVente({
         quantity: quantiteValide,
         unitPriceCents: unitCents,
         discountPercent: Number(l.discountPercent) || 0,
-        taxRateId: l.taxRateId,
+        taxRateId: taxRateIdEffectif,
         accountId: l.accountId,
         costCenterId: l.costCenterId || undefined,
         subtotalCents: calc.subtotalCents,
@@ -641,7 +690,7 @@ export function ModaleEditeurVente({
                     <th className="px-2 py-2 text-right w-16">{dict.modalesTx.vente.colQte}</th>
                     <th className="px-2 py-2 text-right w-24">{dict.modalesTx.vente.colPuHt}</th>
                     <th className="px-2 py-2 text-right w-16">{dict.modalesTx.vente.colRemisePct}</th>
-                    <th className="px-2 py-2 text-left w-28">{dict.modalesTx.vente.colTaxe}</th>
+                    <th className="px-2 py-2 text-left w-36">{dict.modalesTx.vente.colTaxe}</th>
                     <th className="px-2 py-2 text-right w-24">{dict.modalesTx.vente.colTotal}</th>
                     <th className="px-2 py-2 w-8" />
                   </tr>
@@ -748,25 +797,33 @@ export function ModaleEditeurVente({
                           />
                         </td>
                         <td className="p-1.5 align-top">
-                          <select
-                            value={l.taxRateId}
-                            onChange={(e) =>
-                              setLignes((prev) =>
-                                prev.map((x) => (x.id === l.id ? { ...x, taxRateId: e.target.value } : x))
-                              )
-                            }
-                            className="w-full px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                          >
-                            {entreprise.taxRates
-                              .filter(
-                                (t) => (t.isActive !== false && t.scope !== 'achats') || t.id === l.taxRateId
-                              )
-                              .map((t) => (
-                                <option key={t.id} value={t.id}>
-                                  {t.code} ({t.ratePercent}%)
-                                </option>
-                              ))}
-                          </select>
+                          {(() => {
+                            const optionsLigne = entreprise.taxRates.filter(
+                              (t) => (t.isActive !== false && t.scope !== 'achats') || t.id === l.taxRateId
+                            );
+                            const taxRateIdEffectif = compLine?.taxRateId || optionsLigne[0]?.id || '';
+                            return (
+                              <select
+                                value={taxRateIdEffectif}
+                                onChange={(e) =>
+                                  setLignes((prev) =>
+                                    prev.map((x) => (x.id === l.id ? { ...x, taxRateId: e.target.value } : x))
+                                  )
+                                }
+                                className="w-full px-1.5 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                              >
+                                {optionsLigne.length === 0 ? (
+                                  <option value="">0 %</option>
+                                ) : (
+                                  optionsLigne.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {t.code} ({t.ratePercent}%)
+                                    </option>
+                                  ))
+                                )}
+                              </select>
+                            );
+                          })()}
                         </td>
                         <td className="p-1.5 align-top text-right font-mono tabular-nums font-semibold pt-2.5">
                           {formaterMontant(compLine?.totalCents || 0, devise, false)}
@@ -1209,12 +1266,7 @@ export function ModaleEditeurAchat({
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
-  const defaultTaxId =
-    entreprise.taxRates.find(
-      (tx) => tx.isActive !== false && !tx.isWithholding && tx.scope !== 'ventes'
-    )?.id ||
-    entreprise.taxRates.find((tx) => tx.isActive !== false)?.id ||
-    'tax_exonere';
+  const defaultTaxId = resoudreTaxRateIdDisponible(entreprise.taxRates, undefined, 'ventes');
 
   const [typeDoc, setTypeDoc] = useState<TypeDocumentAchat>(docType);
   const [fournisseurId, setFournisseurId] = useState(entreprise.vendors[0]?.id || '');
@@ -1233,7 +1285,13 @@ export function ModaleEditeurAchat({
   const devise = fournisseur?.currency || baseCurrency;
   const stepDevise = obtenirDecimalesDevise(devise) === 0 ? '1' : '0.01';
   const taux = entreprise.exchangeRates.find((r) => r.currency === devise)?.rateToBase || 1;
-  const taxe = entreprise.taxRates.find((t) => t.id === tauxTaxeId);
+  const optionsTaxeAchat = entreprise.taxRates.filter(
+    (tx) => (tx.isActive !== false && tx.scope !== 'ventes') || tx.id === tauxTaxeId
+  );
+  const tauxTaxeIdEffectif = optionsTaxeAchat.some((tx) => tx.id === tauxTaxeId)
+    ? tauxTaxeId
+    : optionsTaxeAchat[0]?.id || '';
+  const taxe = entreprise.taxRates.find((t) => t.id === tauxTaxeIdEffectif);
 
   const calc = calculerLigneDocument({
     quantity: 1,
@@ -1296,7 +1354,7 @@ export function ModaleEditeurAchat({
           quantity: 1,
           unitPriceCents: versCentimes(parseFloat(saisieMontant) || 0, devise),
           discountPercent: 0,
-          taxRateId: tauxTaxeId,
+          taxRateId: tauxTaxeIdEffectif,
           accountId: compteId,
           subtotalCents: calc.subtotalCents,
           taxCents: calc.taxCents,
@@ -1456,17 +1514,19 @@ export function ModaleEditeurAchat({
           <div>
             <label className="block text-xs font-semibold mb-1">{dict.modalesTx.achat.taxeLabel}</label>
             <select
-              value={tauxTaxeId}
+              value={tauxTaxeIdEffectif}
               onChange={(e) => setTauxTaxeId(e.target.value)}
               className="w-full px-2.5 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             >
-              {entreprise.taxRates
-                .filter((tx) => (tx.isActive !== false && tx.scope !== 'ventes') || tx.id === tauxTaxeId)
-                .map((tx) => (
+              {optionsTaxeAchat.length === 0 ? (
+                <option value="">0 %</option>
+              ) : (
+                optionsTaxeAchat.map((tx) => (
                   <option key={tx.id} value={tx.id}>
                     {tx.code} ({tx.ratePercent}%)
                   </option>
-                ))}
+                ))
+              )}
             </select>
           </div>
         </div>
@@ -1524,12 +1584,7 @@ function ModaleNouveauClient({ onClose }: { onClose: () => void }) {
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const pack = obtenirPackPays(entreprise.settings.countryPackCode || entreprise.settings.countryCode);
   const taxIdLabel = entreprise.settings.taxIdLabel || pack.taxIdLabel;
-  const defaultTaxId =
-    entreprise.taxRates.find(
-      (tx) => tx.isActive !== false && !tx.isWithholding && tx.scope !== 'achats'
-    )?.id ||
-    entreprise.taxRates.find((tx) => tx.isActive !== false)?.id ||
-    'tax_exonere';
+  const defaultTaxId = resoudreTaxRateIdDisponible(entreprise.taxRates, undefined, 'achats');
 
   const [nom, setNom] = useState('');
   const [courriel, setCourriel] = useState('');
@@ -1621,12 +1676,7 @@ function ModaleNouveauFournisseur({ onClose }: { onClose: () => void }) {
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
-  const defaultTaxId =
-    entreprise.taxRates.find(
-      (tx) => tx.isActive !== false && !tx.isWithholding && tx.scope !== 'ventes'
-    )?.id ||
-    entreprise.taxRates.find((tx) => tx.isActive !== false)?.id ||
-    'tax_exonere';
+  const defaultTaxId = resoudreTaxRateIdDisponible(entreprise.taxRates, undefined, 'ventes');
 
   const [nom, setNom] = useState('');
   const [ville, setVille] = useState(entreprise.settings.city || '');
@@ -1712,13 +1762,11 @@ export function ModaleProduit({
   const estEdition = Boolean(produitInitial);
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const defaultTaxId =
-    produitInitial?.taxRateId ||
-    entreprise.taxRates.find(
-      (tx) => tx.isActive !== false && !tx.isWithholding && tx.scope !== 'achats'
-    )?.id ||
-    entreprise.taxRates.find((tx) => tx.isActive !== false)?.id ||
-    'tax_exonere';
+  const defaultTaxId = resoudreTaxRateIdDisponible(
+    entreprise.taxRates,
+    produitInitial?.taxRateId,
+    'achats'
+  );
   const peutGenererCode =
     !currentUserRole ||
     ['Propriétaire', 'Administrateur', 'Comptable', 'Gestionnaire de ventes'].includes(

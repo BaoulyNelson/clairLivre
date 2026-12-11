@@ -134,6 +134,7 @@ def _serialiser_utilisateur_plateforme(user: Utilisateur) -> dict:
         "authProvider": user.auth_provider,
         "hasUsablePassword": bool(user.has_usable_password()),
         "mustChangePassword": bool(getattr(user, "must_change_password", False)),
+        "createdAt": user.date_joined.isoformat() if getattr(user, "date_joined", None) else None,
         "lastLogin": user.last_login.isoformat() if user.last_login else None,
         "companiesCount": len(appartenances),
         "rolesSummary": ", ".join(roles_uniques) if roles_uniques else ("Superutilisateur plateforme" if user.is_superuser else "Aucun dossier"),
@@ -154,7 +155,7 @@ class PlateformeAdminApercuView(APIView):
             Entreprise.objects.select_related("abonnement")
             .prefetch_related("paiements_abonnement")
             .annotate(membres_actifs_count=Count("membres", filter=Q(membres__is_active=True)))
-            .order_by("name")
+            .order_by("-created_at", "name")
         )
         entreprises_snapshot = _charger_entreprises_snapshot()
         entreprises_data = [
@@ -168,7 +169,7 @@ class PlateformeAdminApercuView(APIView):
 
         utilisateurs = (
             Utilisateur.objects.prefetch_related("appartenances")
-            .order_by("-is_superuser", "-is_staff", "email")
+            .order_by("-date_joined", "email")
         )
         utilisateurs_data = [_serialiser_utilisateur_plateforme(u) for u in utilisateurs]
 
