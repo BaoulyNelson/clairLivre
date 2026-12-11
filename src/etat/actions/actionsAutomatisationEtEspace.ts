@@ -787,7 +787,7 @@ export function creerActionsAutomatisationEtEspace(
       }));
     },
 
-    executerModeleRecurrentMaintenant: async (id, dateExecution) => {
+    executerModeleRecurrentMaintenant: async (id, dateExecution, afficherSucces = true) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const acces = verifierAccesFonctionnalite(entreprise, etat.workspace.plans, 'automation');
@@ -834,7 +834,7 @@ export function creerActionsAutomatisationEtEspace(
           shareToken: `pub_${Date.now().toString(36)}`,
           createdAt: new Date().toISOString(),
         };
-        const res = await etat.enregistrerDocumentVente(doc, true);
+        const res = await etat.enregistrerDocumentVente(doc, true, afficherSucces);
         if (!res.ok) return res;
       } else if (tpl.docCategory === 'depense' || tpl.docCategory === 'facture_fournisseur') {
         const estDepense = tpl.docCategory === 'depense';
@@ -863,7 +863,7 @@ export function creerActionsAutomatisationEtEspace(
           notes: `${tpl.memo} (Récurrence : ${tpl.name})`,
           createdAt: new Date().toISOString(),
         };
-        const res = etat.enregistrerDocumentAchat(pdoc, true);
+        const res = await etat.enregistrerDocumentAchat(pdoc, true, afficherSucces);
         if (!res.ok) return res;
       } else if (tpl.docCategory === 'ecriture' && tpl.journalLines && tpl.journalLines.length >= 2) {
         const jLines: LigneEcriture[] = tpl.journalLines.map((jl) => {
@@ -879,13 +879,13 @@ export function creerActionsAutomatisationEtEspace(
             currency: tpl.currency || entreprise.settings.primaryCurrency,
           };
         });
-        const res = etat.comptabiliserEcritureManuelle({
+        const res = await etat.comptabiliserEcritureManuelle({
           date: dateAUtiliser,
           journal: 'OD',
           reference: `REC-${tpl.id.slice(-4)}`,
           memo: tpl.memo || tpl.name,
           lines: jLines,
-        });
+        }, afficherSucces);
         if (!res.ok) return res;
       }
 
@@ -915,7 +915,7 @@ export function creerActionsAutomatisationEtEspace(
       );
       let compteurGenerees = 0;
       for (const tpl of echus) {
-        const res = await etat.executerModeleRecurrentMaintenant(tpl.id, tpl.nextRunDate);
+        const res = await etat.executerModeleRecurrentMaintenant(tpl.id, tpl.nextRunDate, false);
         if (res.ok) compteurGenerees += 1;
       }
       if (compteurGenerees > 0) {
@@ -923,7 +923,7 @@ export function creerActionsAutomatisationEtEspace(
           title: traduire('notifications.operationsRecurrentesGenerees', { count: compteurGenerees }),
           variant: 'succes',
         });
-      } else {
+      } else if (echus.length === 0) {
         etat.afficherNotification({
           title: obtenirDictionnaire().notifications.aucuneEcheanceRecurrente,
           variant: 'info',

@@ -66,7 +66,7 @@ export function PageMultiDevises() {
   const [nouvelleDevise, setNouvelleDevise] = useState<string>(devisesDisponibles[0]?.code || 'EUR');
   const [nouveauTaux, setNouveauTaux] = useState<string>('1');
 
-  const handlePostRevaluation = () => {
+  const handlePostRevaluation = async () => {
     const diff = unrealized.totalUnrealizedCents;
     if (diff === 0) return;
     const arAcc = company.accounts.find((a) => a.code === '1200');
@@ -75,7 +75,7 @@ export function PageMultiDevises() {
     if (!arAcc || !gainAcc || !lossAcc) return;
     const abs = Math.abs(diff);
 
-    comptabiliserEcritureManuelle({
+    await comptabiliserEcritureManuelle({
       date: todayIso,
       journal: 'OD',
       reference: `REEV-FX-${todayIso.slice(0, 7)}`,

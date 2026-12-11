@@ -30,6 +30,295 @@ def calculer_octets_snapshot(payload: dict[str, Any] | None) -> int:
     return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
+def _fusionner_projections_sql(projections_sql: list[dict[str, Any]], existants: Any, cle_secondaire: str) -> list[dict[str, Any]]:
+    """Conserve les anciennes projections non encore migrées sans dupliquer les lignes SQL."""
+    resultat = list(projections_sql)
+    ids = {str(item.get("id") or "") for item in resultat}
+    cles_secondaires = {str(item.get(cle_secondaire) or "") for item in resultat}
+    for item in existants if isinstance(existants, list) else []:
+        if not isinstance(item, dict):
+            continue
+        identifiant = str(item.get("id") or "")
+        cle = str(item.get(cle_secondaire) or "")
+        if identifiant in ids or (cle and cle in cles_secondaires):
+            continue
+        resultat.append(item)
+        if identifiant:
+            ids.add(identifiant)
+        if cle:
+            cles_secondaires.add(cle)
+    return resultat
+
+
+def _projeter_ecriture_comptable(ecriture: Any) -> dict[str, Any]:
+    lignes = [
+        {
+            "id": str(ligne.id),
+            "accountId": str(ligne.account_id),
+            "accountCode": ligne.account_code,
+            "accountName": ligne.account_name,
+            "description": ligne.description,
+            "debitCents": ligne.debit_cents,
+            "creditCents": ligne.credit_cents,
+            "currency": ligne.currency,
+            "foreignAmountCents": ligne.foreign_amount_cents,
+            "exchangeRate": float(ligne.exchange_rate) if ligne.exchange_rate is not None else None,
+            "contactId": ligne.contact_id or None,
+            "contactName": ligne.contact_name or None,
+            "costCenterId": ligne.cost_center_id or None,
+            "locationId": ligne.location_id or None,
+            "projectId": ligne.project_id or None,
+            "taxRateId": ligne.tax_rate_id or None,
+        }
+        for ligne in ecriture.lines.all()
+    ]
+    return {
+        "id": str(ecriture.id),
+        "entryNumber": ecriture.entry_number,
+        "date": ecriture.date.isoformat(),
+        "journal": ecriture.journal,
+        "reference": ecriture.reference,
+        "memo": ecriture.memo,
+        "lines": lignes,
+        "status": ecriture.status,
+        "reversedById": str(ecriture.reversed_by_id) if ecriture.reversed_by_id else None,
+        "reversesEntryId": str(ecriture.reverses_entry_id) if ecriture.reverses_entry_id else None,
+        "sourceType": ecriture.source_type,
+        "sourceId": ecriture.source_id or None,
+        "isRecurring": ecriture.is_recurring,
+        "recurringFrequency": ecriture.recurring_frequency or None,
+        "createdBy": ecriture.created_by,
+        "createdAt": ecriture.created_at.isoformat(),
+        "chainIndex": ecriture.chain_index,
+        "previousHash": ecriture.previous_hash,
+        "hash": ecriture.hash,
+    }
+
+
+def _projeter_document_achat(document: Any) -> dict[str, Any]:
+    return {
+        "id": str(document.id),
+        "type": document.type,
+        "number": document.number,
+        "vendorId": str(document.vendor_id),
+        "date": document.date.isoformat(),
+        "dueDate": document.due_date.isoformat(),
+        "currency": document.currency,
+        "exchangeRate": float(document.exchange_rate),
+        "paymentMethod": document.payment_method or None,
+        "bankAccountId": str(document.bank_account_id) if document.bank_account_id else None,
+        "lines": [
+            {
+                "id": str(ligne.id),
+                "productId": str(ligne.product_id) if ligne.product_id else None,
+                "description": ligne.description,
+                "quantity": float(ligne.quantity),
+                "unitPriceCents": ligne.unit_price_cents,
+                "discountPercent": float(ligne.discount_percent),
+                "taxRateId": str(ligne.tax_rate_id) if ligne.tax_rate_id else None,
+                "accountId": str(ligne.account_id) if ligne.account_id else None,
+                "costCenterId": str(ligne.cost_center_id) if ligne.cost_center_id else None,
+                "locationId": str(ligne.location_id) if ligne.location_id else None,
+                "projectId": str(ligne.project_id) if ligne.project_id else None,
+                "billableCustomerId": str(ligne.billable_customer_id) if ligne.billable_customer_id else None,
+                "subtotalCents": ligne.subtotal_cents,
+                "taxCents": ligne.tax_cents,
+                "totalCents": ligne.total_cents,
+            }
+            for ligne in document.lines.all()
+        ],
+        "subtotalCents": document.subtotal_cents,
+        "taxTotalCents": document.tax_total_cents,
+        "withholdingCents": document.withholding_cents,
+        "totalCents": document.total_cents,
+        "paidCents": document.paid_cents,
+        "status": document.status,
+        "isBillableToCustomer": document.is_billable_to_customer,
+        "billableCustomerId": str(document.billable_customer_id) if document.billable_customer_id else None,
+        "purchaseOrderId": str(document.purchase_order_id) if document.purchase_order_id else None,
+        "locationId": str(document.location_id) if document.location_id else None,
+        "costCenterId": str(document.cost_center_id) if document.cost_center_id else None,
+        "customFields": document.custom_fields or {},
+        "isRecurring": document.is_recurring,
+        "recurringInterval": document.recurring_interval or None,
+        "attachmentId": str(document.attachment_id) if document.attachment_id else None,
+        "notes": document.notes,
+        "journalEntryId": str(document.journal_entry_id) if document.journal_entry_id else None,
+        "createdAt": document.created_at.isoformat(),
+    }
+
+
+def _projeter_encaissement_client(paiement: Any) -> dict[str, Any]:
+    return {
+        "id": str(paiement.id),
+        "number": paiement.number,
+        "customerId": str(paiement.customer_id),
+        "date": paiement.date.isoformat(),
+        "bankAccountId": str(paiement.bank_account_id),
+        "method": paiement.method,
+        "currency": paiement.currency,
+        "exchangeRate": float(paiement.exchange_rate),
+        "amountCents": paiement.amount_cents,
+        "isDeposit": paiement.is_deposit,
+        "allocations": paiement.allocations or [],
+        "reference": paiement.reference,
+        "notes": paiement.notes,
+        "journalEntryId": str(paiement.journal_entry_id) if paiement.journal_entry_id else None,
+        "createdAt": paiement.created_at.isoformat(),
+    }
+
+
+def _projeter_transaction_bancaire(transaction_bancaire: Any) -> dict[str, Any]:
+    return {
+        "id": str(transaction_bancaire.id),
+        "bankAccountId": str(transaction_bancaire.bank_account_id),
+        "date": transaction_bancaire.date.isoformat(),
+        "description": transaction_bancaire.description,
+        "payeeName": transaction_bancaire.payee_name,
+        "amountCents": transaction_bancaire.amount_cents,
+        "currency": transaction_bancaire.currency,
+        "status": transaction_bancaire.status,
+        "suggestedAccountId": str(transaction_bancaire.suggested_account_id) if transaction_bancaire.suggested_account_id else None,
+        "suggestedContactId": str(transaction_bancaire.suggested_contact_id) if transaction_bancaire.suggested_contact_id else None,
+        "suggestedTaxRateId": str(transaction_bancaire.suggested_tax_rate_id) if transaction_bancaire.suggested_tax_rate_id else None,
+        "matchedDocId": str(transaction_bancaire.matched_doc_id) if transaction_bancaire.matched_doc_id else None,
+        "matchedDocType": transaction_bancaire.matched_doc_type or None,
+        "categoryAccountId": str(transaction_bancaire.category_account_id) if transaction_bancaire.category_account_id else None,
+        "taxRateId": str(transaction_bancaire.tax_rate_id) if transaction_bancaire.tax_rate_id else None,
+        "journalEntryId": str(transaction_bancaire.journal_entry_id) if transaction_bancaire.journal_entry_id else None,
+        "reconciliationId": str(transaction_bancaire.reconciliation_id) if transaction_bancaire.reconciliation_id else None,
+        "reference": transaction_bancaire.reference,
+    }
+
+
+def _projeter_fournisseur(fournisseur: Any) -> dict[str, Any]:
+    return {
+        "id": str(fournisseur.id),
+        "code": fournisseur.code,
+        "name": fournisseur.name,
+        "email": fournisseur.email,
+        "phone": fournisseur.phone,
+        "address": fournisseur.address,
+        "city": fournisseur.city,
+        "nif": fournisseur.nif,
+        "paymentTermsDays": fournisseur.payment_terms_days,
+        "currency": fournisseur.currency,
+        "defaultExpenseAccountId": str(fournisseur.default_expense_account_id) if fournisseur.default_expense_account_id else "",
+        "defaultTaxId": str(fournisseur.default_tax_id) if fournisseur.default_tax_id else "",
+        "subjectToWithholding": fournisseur.subject_to_withholding,
+        "isContractor": fournisseur.is_contractor,
+        "notes": fournisseur.notes,
+        "customFields": fournisseur.custom_fields or {},
+        "isActive": fournisseur.is_active,
+    }
+
+
+def _projeter_compte_bancaire(compte: Any) -> dict[str, Any]:
+    return {
+        "id": str(compte.id),
+        "name": compte.name,
+        "bankName": compte.bank_name,
+        "accountNumberMasked": compte.account_number_masked,
+        "type": compte.type,
+        "currency": compte.currency,
+        "glAccountId": str(compte.gl_account_id),
+        "openingBalanceCents": compte.opening_balance_cents,
+        "lastSyncedAt": compte.last_synced_at.isoformat(),
+        "isSimulatedConnected": compte.is_simulated_connected,
+    }
+
+
+def _synchroniser_projections_financieres(entreprise: Any, comp: dict[str, Any]) -> dict[str, Any]:
+    from apps.achats.models import DocumentAchat, Fournisseur
+    from apps.banque.models import CompteBancaire, TransactionBancaire
+    from apps.comptabilite.models import EcritureComptable
+    from apps.ventes.models import DocumentVente, EncaissementClient
+    from apps.ventes.services import construire_projection_document_vente
+
+    sales_sql = [
+        construire_projection_document_vente(document)
+        for document in DocumentVente.objects.filter(entreprise=entreprise)
+        .prefetch_related("lines")
+        .order_by("-date", "-created_at")
+    ]
+    if comp.get("salesDocuments") != sales_sql:
+        comp["salesDocuments"] = sales_sql
+
+    ecritures_sql = [
+        _projeter_ecriture_comptable(ecriture)
+        for ecriture in EcritureComptable.objects.filter(entreprise=entreprise)
+        .prefetch_related("lines")
+        .order_by("-date", "-chain_index")
+    ]
+    ecritures_snapshot = _fusionner_projections_sql(
+        ecritures_sql,
+        comp.get("journalEntries"),
+        "entryNumber",
+    )
+    if comp.get("journalEntries") != ecritures_snapshot:
+        comp["journalEntries"] = ecritures_snapshot
+
+    achats_sql = [
+        _projeter_document_achat(document)
+        for document in DocumentAchat.objects.filter(entreprise=entreprise)
+        .prefetch_related("lines")
+        .order_by("-date", "-created_at")
+    ]
+    achats_snapshot = _fusionner_projections_sql(
+        achats_sql,
+        comp.get("purchaseDocuments"),
+        "number",
+    )
+    if comp.get("purchaseDocuments") != achats_snapshot:
+        comp["purchaseDocuments"] = achats_snapshot
+
+    encaissements_sql = [
+        _projeter_encaissement_client(paiement)
+        for paiement in EncaissementClient.objects.filter(entreprise=entreprise).order_by("-date", "-created_at")
+    ]
+    encaissements_snapshot = _fusionner_projections_sql(
+        encaissements_sql,
+        comp.get("customerPayments"),
+        "number",
+    )
+    if comp.get("customerPayments") != encaissements_snapshot:
+        comp["customerPayments"] = encaissements_snapshot
+
+    transactions_sql = [
+        _projeter_transaction_bancaire(transaction_bancaire)
+        for transaction_bancaire in TransactionBancaire.objects.filter(entreprise=entreprise)
+        .select_related("bank_account")
+        .order_by("-date", "-created_at")
+    ]
+    transactions_snapshot = _fusionner_projections_sql(
+        transactions_sql,
+        comp.get("bankTransactions"),
+        "id",
+    )
+    if comp.get("bankTransactions") != transactions_snapshot:
+        comp["bankTransactions"] = transactions_snapshot
+
+    fournisseurs_sql = [
+        _projeter_fournisseur(fournisseur)
+        for fournisseur in Fournisseur.objects.filter(entreprise=entreprise).order_by("name", "id")
+    ]
+    fournisseurs_snapshot = _fusionner_projections_sql(
+        fournisseurs_sql,
+        comp.get("vendors"),
+        "code",
+    )
+    if comp.get("vendors") != fournisseurs_snapshot:
+        comp["vendors"] = fournisseurs_snapshot
+
+    banques_sql = [
+        _projeter_compte_bancaire(compte)
+        for compte in CompteBancaire.objects.filter(entreprise=entreprise).order_by("name", "id")
+    ]
+    if comp.get("bankAccounts") != banques_sql:
+        comp["bankAccounts"] = banques_sql
+    return comp
+
+
 def construire_utilisateur_snapshot(
     utilisateur: Any,
     *,
@@ -499,6 +788,7 @@ def assurer_entreprises_utilisateur_dans_snapshot(
                 plan_tier=m.plan_tier or "essai_30j",
             )
             modifie = True
+            comp = dict(companies[cid])
         else:
             comp = dict(companies[cid]) if isinstance(companies[cid], dict) else {}
             users_sql = [
@@ -522,18 +812,11 @@ def assurer_entreprises_utilisateur_dans_snapshot(
                 comp["invitations"] = invitations_sql
                 companies[cid] = comp
                 modifie = True
-            from apps.ventes.models import DocumentVente
-            from apps.ventes.services import construire_projection_document_vente
-            sales_sql = [
-                construire_projection_document_vente(document)
-                for document in DocumentVente.objects.filter(entreprise=m.entreprise)
-                .prefetch_related("lines")
-                .order_by("-date", "-created_at")
-            ]
-            if comp.get("salesDocuments") != sales_sql:
-                comp["salesDocuments"] = sales_sql
-                companies[cid] = comp
-                modifie = True
+        comp_avant = dict(comp)
+        comp = _synchroniser_projections_financieres(m.entreprise, comp)
+        if comp != comp_avant:
+            companies[cid] = comp
+            modifie = True
 
     if not companies:
         return None

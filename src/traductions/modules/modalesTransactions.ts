@@ -76,6 +76,7 @@ const fr = {
       titre: 'Enregistrer un encaissement client',
       clientLabel: 'Client',
       compteLabel: "Compte d'encaissement",
+      aucunCompteTresorerieConfigure: 'Aucun compte de banque ou de caisse n’est configuré pour cette entreprise.',
       dateLabel: 'Date',
       modeLabel: 'Mode',
       methodes: {
@@ -461,6 +462,7 @@ const en: typeof fr = {
       titre: 'Record customer payment',
       clientLabel: 'Customer',
       compteLabel: 'Deposit account',
+      aucunCompteTresorerieConfigure: 'No bank or cash account is configured for this company.',
       dateLabel: 'Date',
       modeLabel: 'Method',
       methodes: {
@@ -830,6 +832,7 @@ const ht: typeof fr = {
       titre: 'Anrejistre yon peman kliyan',
       clientLabel: 'Kliyan',
       compteLabel: 'Kont ki resevwa lajan an',
+      aucunCompteTresorerieConfigure: 'Pa gen kont labank oswa kès ki konfigire pou konpayi sa a.',
       dateLabel: 'Dat',
       modeLabel: 'Mwayen',
       methodes: {
@@ -1201,6 +1204,7 @@ const es: typeof fr = {
       titre: 'Registrar cobro de cliente',
       clientLabel: 'Cliente',
       compteLabel: 'Cuenta de depósito',
+      aucunCompteTresorerieConfigure: 'No hay una cuenta bancaria o de caja configurada para esta empresa.',
       dateLabel: 'Fecha',
       modeLabel: 'Método',
       methodes: {

@@ -6,7 +6,6 @@ import { avancerDateRecurrente, comptabiliserImputationAcompte } from '../../mot
 import {
   ajouterEcritureScellee,
   ajouterJournalAuditScelle,
-  comptabiliserEncaissementClient,
   construireEcritureValidee,
   creerEcritureExtourne,
   identifiantSuivantMoteur,
@@ -103,7 +102,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           })
       ),
 
-    enregistrerDocumentVente: async (doc, validerEtComptabiliser) => {
+    enregistrerDocumentVente: async (doc, validerEtComptabiliser, afficherSucces = true) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const client = entreprise.customers.find((cu) => cu.id === doc.customerId);
@@ -174,16 +173,18 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         }
         await etat.initialiserDepuisApi();
         const notifDict = obtenirDictionnaire().notifications;
-        ctx.lireEtat().afficherNotification({
-          title: traduire('notifications.docEnregistre', {
-            num: resultatServeur.number || docAEnregistrer.number,
-          }),
-          description: doitComptabiliser
-            ? notifDict.ecritureGenereeEquilibree
-            : notifDict.enregistreEnBrouillon,
-          variant: 'succes',
-          canUndo: true,
-        });
+        if (afficherSucces) {
+          ctx.lireEtat().afficherNotification({
+            title: traduire('notifications.docEnregistre', {
+              num: resultatServeur.number || docAEnregistrer.number,
+            }),
+            description: doitComptabiliser
+              ? notifDict.ecritureGenereeEquilibree
+              : notifDict.enregistreEnBrouillon,
+            variant: 'succes',
+            canUndo: true,
+          });
+        }
         return { ok: true };
       } catch (err) {
         const notifDict = obtenirDictionnaire().notifications;
@@ -429,75 +430,35 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
       }
     },
 
-    enregistrerEncaissementClient: (paiement) => {
+    enregistrerEncaissementClient: async (paiement, afficherSucces = true) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const client = entreprise.customers.find((cu) => cu.id === paiement.customerId);
       const banque = entreprise.bankAccounts.find((b) => b.id === paiement.bankAccountId);
       if (!client || !banque) {
-        return { ok: false, error: obtenirDictionnaire().notifications.clientOuBanqueIntrouvable };
+        const message = obtenirDictionnaire().notifications.clientOuBanqueIntrouvable;
+        etat.afficherNotification({
+          title: obtenirDictionnaire().notifications.encaissementRefuse,
+          description: message,
+          variant: 'erreur',
+        });
+        return { ok: false, error: message };
       }
 
       try {
-        const je = comptabiliserEncaissementClient({
-          payment: paiement,
-          customerName: client.name,
-          bankAccount: banque,
-          invoices: entreprise.salesDocuments,
-          accounts: entreprise.accounts,
-          periods: entreprise.fiscalPeriods,
-          entryNumber: `BQ-${paiement.date.slice(0, 4)}-${String(entreprise.journalEntries.length + 1).padStart(4, '0')}`,
-          createdBy: etat.currentUserName,
-        });
+        const resultatServeur = await clientApi.encaisserClientServeur(paiement);
+        if (!resultatServeur.ok) {
+          throw new Error(resultatServeur.error || obtenirDictionnaire().notifications.erreurComptable);
+        }
+        await etat.initialiserDepuisApi();
 
-        const paiementAvecEcriture = { ...paiement, journalEntryId: je.id };
-
-        ctx.modifierEntrepriseActive((comp) => {
-          const docsMaj = comp.salesDocuments.map((doc) => {
-            const affectation = paiement.allocations.find((a) => a.documentId === doc.id);
-            if (!affectation) return doc;
-            const netDu = Math.max(0, doc.totalCents - (doc.withholdingCents || 0));
-            const nouveauPaye = Math.min(netDu, doc.paidCents + affectation.amountCents);
-            const nouveauStatut: StatutDocumentVente =
-              nouveauPaye >= netDu ? 'payée' : 'partiellement_payée';
-            return { ...doc, paidCents: nouveauPaye, status: nouveauStatut };
+        if (afficherSucces) {
+          etat.afficherNotification({
+            title: traduire('notifications.encaissementEnregistre', { num: paiement.number }),
+            description: obtenirDictionnaire().notifications.glFactureBanqueMaj,
+            variant: 'succes',
           });
-
-          const nouvelleTxBanque: TransactionBancaire = {
-            id: identifiantSuivantMoteur('bt'),
-            bankAccountId: banque.id,
-            date: paiement.date,
-            description: `Encaissement ${paiement.number} — ${client.name}`,
-            payeeName: client.name,
-            amountCents: paiement.amountCents,
-            currency: banque.currency,
-            status: 'catégorisée',
-            matchedDocId: paiement.allocations[0]?.documentId,
-            matchedDocType: 'facture',
-            categoryAccountId: 'acc_1200',
-            journalEntryId: je.id,
-            reference: paiement.reference,
-          };
-
-          return {
-            ...comp,
-            salesDocuments: docsMaj,
-            customerPayments: [paiementAvecEcriture, ...comp.customerPayments],
-            journalEntries: ajouterEcritureScellee(comp.journalEntries, je),
-            bankTransactions: [nouvelleTxBanque, ...comp.bankTransactions],
-            auditLogs: ajouterJournalAuditScelle(
-              comp.auditLogs,
-              ctx.creerAudit('création', 'Encaissement', paiement.id, paiement.number, client.name)
-            ),
-          };
-        }, true);
-
-        etat.afficherNotification({
-          title: traduire('notifications.encaissementEnregistre', { num: paiement.number }),
-          description: obtenirDictionnaire().notifications.glFactureBanqueMaj,
-          variant: 'succes',
-          canUndo: true,
-        });
+        }
         return { ok: true };
       } catch (err) {
         const notifDict = obtenirDictionnaire().notifications;
@@ -519,12 +480,12 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
         paidCents: 0,
         status: 'envoyée',
       };
-      const resVente = await etat.enregistrerDocumentVente(docRecu, true);
+      const resVente = await etat.enregistrerDocumentVente(docRecu, true, false);
       if (!resVente.ok) return resVente;
 
       const netAPayer = Math.max(0, docRecu.totalCents - (docRecu.withholdingCents || 0));
       if (netAPayer > 0) {
-        const resPaiement = etat.enregistrerEncaissementClient({
+        const resPaiement = await etat.enregistrerEncaissementClient({
           id: identifiantSuivantMoteur('cpay'),
           number: `ENC-CPT-${String(etat.obtenirEntrepriseActive().customerPayments.length + 1).padStart(4, '0')}`,
           customerId: docRecu.customerId,
@@ -538,9 +499,18 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           reference: docRecu.number,
           notes: 'Encaissement comptoir immédiat',
           createdAt: new Date().toISOString(),
-        });
+        }, false);
         if (!resPaiement.ok) return resPaiement;
       }
+      etat.afficherNotification({
+        title: netAPayer > 0
+          ? traduire('notifications.encaissementEnregistre', { num: docRecu.number })
+          : traduire('notifications.docEnregistre', { num: docRecu.number }),
+        description: netAPayer > 0
+          ? obtenirDictionnaire().notifications.glFactureBanqueMaj
+          : obtenirDictionnaire().notifications.ecritureGenereeEquilibree,
+        variant: 'succes',
+      });
       return { ok: true };
     },
 

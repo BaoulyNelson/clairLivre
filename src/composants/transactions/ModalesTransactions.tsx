@@ -1044,7 +1044,8 @@ export function ModaleEncaissementClient({
   initialInvoiceId?: string;
   onClose: () => void;
 }) {
-  const { obtenirEntrepriseActive, enregistrerEncaissementClient } = utiliserMagasinApplication();
+  const { obtenirEntrepriseActive, enregistrerEncaissementClient, afficherNotification } =
+    utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
@@ -1080,9 +1081,19 @@ export function ModaleEncaissementClient({
 
   const montantEffectifCentimes = saisieMontant ? versCentimes(parseFloat(saisieMontant) || 0, devise) : totalSuggere;
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (montantEffectifCentimes <= 0) return;
+    if (montantEffectifCentimes <= 0) {
+      afficherNotification({ title: dict.erreurs.montantInvalide, variant: 'erreur' });
+      return;
+    }
+    if (!compteBancaireId) {
+      afficherNotification({
+        title: dict.modalesTx.encaissement.aucunCompteTresorerieConfigure,
+        variant: 'erreur',
+      });
+      return;
+    }
 
     let restant = montantEffectifCentimes;
     const affectations = [];
@@ -1094,7 +1105,7 @@ export function ModaleEncaissementClient({
       restant -= affecte;
     }
 
-    const res = enregistrerEncaissementClient({
+    const res = await enregistrerEncaissementClient({
       id: identifiantSuivantMoteur('cpay'),
       number: `ENC-${date.slice(0, 4)}-${String(entreprise.customerPayments.length + 1).padStart(4, '0')}`,
       customerId: clientId,
@@ -1141,6 +1152,7 @@ export function ModaleEncaissementClient({
               onChange={(e) => setCompteBancaireId(e.target.value)}
               className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             >
+              {entreprise.bankAccounts.length === 0 && <option value="">—</option>}
               {entreprise.bankAccounts.map((b) => (
                 <option key={b.id} value={b.id}>
                   {b.name} ({b.currency})
@@ -1149,6 +1161,12 @@ export function ModaleEncaissementClient({
             </select>
           </div>
         </div>
+
+        {entreprise.bankAccounts.length === 0 && (
+          <p className="text-xs text-amber-700 dark:text-amber-300 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
+            {dict.modalesTx.encaissement.aucunCompteTresorerieConfigure}
+          </p>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -1244,7 +1262,12 @@ export function ModaleEncaissementClient({
 
         <div className="flex justify-end gap-2 pt-2">
           <BoutonSecondaire onClick={onClose}>{dict.modalesTx.encaissement.annuler}</BoutonSecondaire>
-          <BoutonPrincipal type="submit">{dict.modalesTx.encaissement.valider}</BoutonPrincipal>
+          <BoutonPrincipal
+            type="submit"
+            disabled={entreprise.bankAccounts.length === 0 || !clientId}
+          >
+            {dict.modalesTx.encaissement.valider}
+          </BoutonPrincipal>
         </div>
       </form>
     </Modale>
@@ -1330,7 +1353,7 @@ export function ModaleEditeurAchat({
     });
   };
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (calc.totalCents <= 0) {
       afficherNotification({ title: dict.erreurs.montantInvalide, variant: 'erreur' });
@@ -1372,7 +1395,7 @@ export function ModaleEditeurAchat({
       createdAt: new Date().toISOString(),
     };
 
-    const res = enregistrerDocumentAchat(doc, true);
+    const res = await enregistrerDocumentAchat(doc, true);
     if (res.ok) onClose();
   };
 
@@ -2633,9 +2656,9 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
 
   const verificationEquilibre = verifierEquilibreEcriture(lignesConstruites);
 
-  const gererSoumission = (e: React.FormEvent) => {
+  const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = comptabiliserEcritureManuelle({ date, journal, reference, memo, lines: lignesConstruites });
+    const res = await comptabiliserEcritureManuelle({ date, journal, reference, memo, lines: lignesConstruites });
     if (res.ok) onClose();
   };
 

@@ -53,6 +53,20 @@ class EcritureComptableViewSet(BaseEntrepriseViewSet):
         except DjangoValidationError as exc:
             return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 
+    def perform_create(self, serializer):
+        ecriture = serializer.save(entreprise=self.request.membre_entreprise.entreprise)
+        JournalAudit.enregistrer_scelle(
+            entreprise=ecriture.entreprise,
+            user_id=str(self.request.user.id),
+            user_name=self.request.user.full_name or self.request.user.email,
+            user_role=self.request.membre_entreprise.role,
+            action=JournalAudit.Action.CREATION,
+            entity_type="Écriture comptable",
+            entity_id=str(ecriture.id),
+            entity_label=ecriture.entry_number,
+            after_summary=f"Écriture {ecriture.journal} comptabilisée",
+        )
+
     @action(detail=True, methods=["post"])
     @transaction.atomic
     def extourner(self, request, pk=None):

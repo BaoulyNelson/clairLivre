@@ -41,7 +41,11 @@ import {
   obtenirRouteInitialeDepuisHash,
   synchroniserClasseModeSombre,
 } from './actions/utilitairesMagasin';
-import type { ContexteActionsMagasin, EtatMagasinApplication } from './typesMagasin';
+import type {
+  ContexteActionsMagasin,
+  EtatMagasinApplication,
+  MessageNotification,
+} from './typesMagasin';
 
 export type { EtatMagasinApplication, MessageNotification, TypeModaleRapide } from './typesMagasin';
 
@@ -147,6 +151,20 @@ synchroniserContexteRegional(espaceInitialMemoire, undefined, false);
 const navInitialeUrl = typeof window !== 'undefined' ? analyserNavigationUrl() : null;
 
 export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, get) => {
+  const notificationsSuccesEnAttente = new Map<
+    symbol,
+    Omit<MessageNotification, 'id'>[]
+  >();
+  let jetonModificationActive: symbol | null = null;
+
+  const ajouterNotification = (notification: Omit<MessageNotification, 'id'>) => {
+    const id = identifiantSuivantMoteur('toast');
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { ...notification, id }] }));
+    setTimeout(() => {
+      get().fermerNotification(id);
+    }, 6000);
+  };
+
   const sauvegarderInstantaneAvecRetour = async (
     espaceSuivant: InstantaneEspace,
     precedent?: InstantaneEspace,
@@ -154,7 +172,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
   ): Promise<ResultatSauvegardeApi> => {
     const res = await serviceDonnees.sauvegarderVersApi(espaceSuivant, precedent);
     if (res.ok) {
-      if (get().saveError) {
+      if (get().workspace === espaceSuivant && get().saveError) {
         set({ saveError: null });
       }
       return res;
@@ -162,15 +180,16 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     const message =
       res.error ||
       "Impossible d'enregistrer sur le serveur. Aucune modification n'a été sauvegardée.";
-    if (precedent && get().workspace === espaceSuivant) {
+    const instantaneToujoursActif = get().workspace === espaceSuivant;
+    if (precedent && instantaneToujoursActif) {
       synchroniserClasseModeSombre(precedent.darkMode);
       set({ workspace: precedent, saveError: message });
-    } else {
+    } else if (instantaneToujoursActif) {
       set({ saveError: message });
     }
-    if (!options?.silencieux) {
+    if (!options?.silencieux && instantaneToujoursActif) {
       get().afficherNotification({
-        title: 'Enregistrement refusé — rien n’a été sauvegardé',
+        title: obtenirDictionnaire().notifications.enregistrementRefuse,
         description: message,
         variant: 'erreur',
       });
@@ -200,7 +219,30 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       saveError: null,
       undoSnapshot: enregistrerAnnulation ? precedent : get().undoSnapshot,
     });
-    return sauvegarderInstantaneAvecRetour(espaceSuivant, precedent);
+
+    const jeton = Symbol('modification-entreprise');
+    notificationsSuccesEnAttente.set(jeton, []);
+    jetonModificationActive = jeton;
+    void Promise.resolve().then(() => {
+      if (jetonModificationActive === jeton) {
+        jetonModificationActive = null;
+      }
+    });
+
+    const resultat = await sauvegarderInstantaneAvecRetour(espaceSuivant, precedent);
+    const notifications = notificationsSuccesEnAttente.get(jeton) || [];
+    notificationsSuccesEnAttente.delete(jeton);
+    if (resultat.ok) {
+      const instantaneToujoursActif = get().workspace === espaceSuivant;
+      for (const notification of notifications) {
+        ajouterNotification(
+          instantaneToujoursActif || !notification.canUndo
+            ? notification
+            : { ...notification, canUndo: false }
+        );
+      }
+    }
+    return resultat;
   };
 
   const contexte: ContexteActionsMagasin = {
@@ -2056,11 +2098,11 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     afficherAccueilPublic: (afficher) => set({ viewingPublicLanding: afficher }),
 
     afficherNotification: (notification) => {
-      const id = identifiantSuivantMoteur('toast');
-      set((s) => ({ toasts: [...s.toasts.slice(-3), { ...notification, id }] }));
-      setTimeout(() => {
-        get().fermerNotification(id);
-      }, 6000);
+      if (notification.variant === 'succes' && jetonModificationActive) {
+        notificationsSuccesEnAttente.get(jetonModificationActive)?.push(notification);
+        return;
+      }
+      ajouterNotification(notification);
     },
 
     fermerNotification: (id) =>

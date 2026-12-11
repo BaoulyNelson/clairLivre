@@ -202,7 +202,7 @@ export function creerActionsBanqueEtTaxes(ctx: ContexteActionsMagasin): ActionsB
       }
     },
 
-    rapprocherTransactionAvecDocument: (txId, typeDoc, docId) => {
+    rapprocherTransactionAvecDocument: async (txId, typeDoc, docId) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const tx = entreprise.bankTransactions.find((t) => t.id === txId);
@@ -212,7 +212,7 @@ export function creerActionsBanqueEtTaxes(ctx: ContexteActionsMagasin): ActionsB
         const inv = entreprise.salesDocuments.find((d) => d.id === docId);
         if (!inv) return { ok: false, error: obtenirDictionnaire().notifications.factureIntrouvable };
         const ouvert = Math.max(0, inv.totalCents - (inv.withholdingCents || 0) - inv.paidCents);
-        const resPay = etat.enregistrerEncaissementClient({
+        const resPay = await etat.enregistrerEncaissementClient({
           id: identifiantSuivantMoteur('cpay'),
           number: `ENC-${tx.date.slice(0, 4)}-${String(entreprise.customerPayments.length + 1).padStart(4, '0')}`,
           customerId: inv.customerId,

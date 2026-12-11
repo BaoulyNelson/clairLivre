@@ -1,10 +1,11 @@
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
+from apps.banque.models import CompteBancaire, TransactionBancaire
 from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.models import Entreprise, EspaceSnapshot, PeriodeFiscale, TauxTaxe
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
-from .models import Client, DocumentVente, Produit
+from .models import Client, DocumentVente, EncaissementClient, Produit
 
 
 class DocumentsVenteValidationAPITests(APITestCase):
@@ -157,6 +158,15 @@ class DocumentsVenteValidationAPITests(APITestCase):
         ecriture = EcritureComptable.objects.get(source_id=document_id)
         self.assertEqual(sum(ligne.debit_cents for ligne in ecriture.lines.all()), 9_500)
         self.assertEqual(sum(ligne.credit_cents for ligne in ecriture.lines.all()), 9_500)
+        espace_apres_validation = self.client.get("/api/v1/noyau/espace/")
+        projections_ecritures = espace_apres_validation.data["workspace"]["companies"][
+            str(self.entreprise.id)
+        ]["journalEntries"]
+        projection_facture = next(
+            item for item in projections_ecritures if item["id"] == str(ecriture.id)
+        )
+        self.assertEqual(projection_facture["entryNumber"], f"VE-{response.data['number']}")
+        self.assertEqual(sum(ligne["debitCents"] for ligne in projection_facture["lines"]), 9_500)
 
         response = self.client.patch(
             f"/api/v1/ventes/documents/{document_id}/",
@@ -219,6 +229,211 @@ class DocumentsVenteValidationAPITests(APITestCase):
         snapshot = EspaceSnapshot.objects.get(pk=1).payload
         client_snapshot = snapshot["companies"][str(self.entreprise.id)]["customers"][0]
         self.assertEqual(client_snapshot["id"], str(document.customer_id))
+
+    def test_pos_resout_les_identifiants_herités_et_conserve_client_et_stock(self):
+        PeriodeFiscale.objects.create(
+            entreprise=self.entreprise,
+            name="Exercice ouvert",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        compte_treso = CompteComptable.objects.create(
+            entreprise=self.entreprise,
+            code="1110",
+            name="Caisse",
+            type="banque_caisse",
+            nature="actif",
+        )
+        CompteComptable.objects.create(
+            entreprise=self.entreprise,
+            code="4100",
+            name="Ventes",
+            type="produits",
+            nature="produits",
+        )
+        compte_bancaire = CompteBancaire.objects.create(
+            entreprise=self.entreprise,
+            name="Caisse principale",
+            bank_name="Caisse",
+            account_number_masked="****0001",
+            type=CompteBancaire.TypeCompte.CAISSE,
+            currency="HTG",
+            gl_account_id=compte_treso.id,
+        )
+        produit = Produit.objects.create(
+            entreprise=self.entreprise,
+            sku="POS-LEGACY-1",
+            name="Produit POS",
+            sale_price_cents=1_000,
+            purchase_cost_cents=200,
+            track_inventory=True,
+            stock_qty=10,
+        )
+        legacy_customer_id = "cust_legacy_qa"
+        legacy_product_id = "prod_legacy_qa"
+        EspaceSnapshot.objects.create(
+            id=1,
+            payload={
+                "companies": {
+                    str(self.entreprise.id): {
+                        "settings": {"primaryCurrency": "HTG"},
+                        "customers": [
+                            {
+                                "id": legacy_customer_id,
+                                "code": "CLI-POS-LEGACY",
+                                "name": "Client POS QA",
+                                "currency": "HTG",
+                                "isActive": True,
+                            }
+                        ],
+                        "products": [
+                            {
+                                "id": legacy_product_id,
+                                "sku": produit.sku,
+                                "name": produit.name,
+                                "type": Produit.TypeProduit.PRODUIT,
+                                "salePriceCents": 1_000,
+                                "purchaseCostCents": 200,
+                                "trackInventory": True,
+                                "stockQty": 10,
+                                "isActive": True,
+                            }
+                        ],
+                        "bankAccounts": [],
+                        "salesDocuments": [],
+                    }
+                }
+            },
+        )
+
+        response = self.client.post(
+            "/api/v1/ventes/pos/encaisser/",
+            {
+                "posTxId": "pos-legacy-qa-001",
+                "date": "2026-11-15",
+                "customerId": legacy_customer_id,
+                "customerName": "Client POS QA",
+                "paymentMethod": "especes",
+                "amountTenderedCents": 2_000,
+                "lines": [
+                    {
+                        "productId": legacy_product_id,
+                        "description": "Produit POS",
+                        "quantity": 2,
+                        "unitPriceCents": 1_000,
+                        "discountPercent": 0,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        client_id = response.data["customerId"]
+        self.assertNotEqual(client_id, legacy_customer_id)
+        produit.refresh_from_db()
+        self.assertEqual(str(produit.stock_qty), "8.000")
+
+        snapshot_apres_pos = EspaceSnapshot.objects.get(pk=1).payload
+        company_snapshot = snapshot_apres_pos["companies"][str(self.entreprise.id)]
+        client_snapshot = next(c for c in company_snapshot["customers"] if c["name"] == "Client POS QA")
+        produit_snapshot = next(p for p in company_snapshot["products"] if p["sku"] == produit.sku)
+        self.assertEqual(client_snapshot["id"], client_id)
+        self.assertEqual(produit_snapshot["id"], str(produit.id))
+        self.assertEqual(produit_snapshot["stockQty"], 8.0)
+
+        espace = self.client.get("/api/v1/noyau/espace/")
+        recu = espace.data["workspace"]["companies"][str(self.entreprise.id)]["salesDocuments"][0]
+        self.assertEqual(recu["customerId"], client_id)
+
+    def test_encaissement_partiel_met_a_jour_facture_journal_et_banque(self):
+        PeriodeFiscale.objects.create(
+            entreprise=self.entreprise,
+            name="Exercice ouvert",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        compte_treso = CompteComptable.objects.create(
+            entreprise=self.entreprise,
+            code="1110",
+            name="Banque",
+            type="banque_caisse",
+            nature="actif",
+        )
+        CompteComptable.objects.create(
+            entreprise=self.entreprise,
+            code="1200",
+            name="Clients",
+            type="creances_clients",
+            nature="actif",
+        )
+        CompteComptable.objects.create(
+            entreprise=self.entreprise,
+            code="4100",
+            name="Ventes",
+            type="produits",
+            nature="produits",
+        )
+        banque = CompteBancaire.objects.create(
+            entreprise=self.entreprise,
+            name="Banque QA",
+            bank_name="Banque QA",
+            account_number_masked="****1234",
+            currency="HTG",
+            gl_account_id=compte_treso.id,
+        )
+        payload = self._payload("FAC-PARTIELLE")
+        payload["type"] = DocumentVente.TypeDocument.FACTURE
+        payload["status"] = DocumentVente.Statut.BROUILLON
+        facture_response = self.client.post("/api/v1/ventes/documents/", payload, format="json")
+        self.assertEqual(facture_response.status_code, status.HTTP_201_CREATED, facture_response.data)
+        facture_id = facture_response.data["id"]
+        validation = self.client.post(f"/api/v1/ventes/documents/{facture_id}/valider/", {}, format="json")
+        self.assertEqual(validation.status_code, status.HTTP_200_OK, validation.data)
+
+        paiement_response = self.client.post(
+            "/api/v1/ventes/encaissements/",
+            {
+                "number": "ENC-2026-PARTIEL",
+                "customer": str(self.customer.id),
+                "date": "2026-11-15",
+                "bank_account_id": str(banque.id),
+                "method": "virement",
+                "currency": "HTG",
+                "exchange_rate": "1.000000",
+                "amount_cents": 4_000,
+                "is_deposit": False,
+                "allocations": [
+                    {
+                        "documentId": facture_id,
+                        "documentNumber": "FAC-PARTIELLE",
+                        "amountCents": 4_000,
+                    }
+                ],
+                "reference": "VIR-QA",
+            },
+            format="json",
+        )
+
+        self.assertEqual(paiement_response.status_code, status.HTTP_201_CREATED, paiement_response.data)
+        facture = DocumentVente.objects.get(pk=facture_id)
+        self.assertEqual(facture.paid_cents, 4_000)
+        self.assertEqual(facture.status, DocumentVente.Statut.PARTIELLEMENT_PAYEE)
+        ecriture = EcritureComptable.objects.get(source_id=paiement_response.data["id"])
+        self.assertEqual(sum(ligne.debit_cents for ligne in ecriture.lines.all()), 4_000)
+        self.assertEqual(sum(ligne.credit_cents for ligne in ecriture.lines.all()), 4_000)
+        self.assertEqual(EncaissementClient.objects.count(), 1)
+        self.assertEqual(TransactionBancaire.objects.count(), 1)
+
+        espace = self.client.get("/api/v1/noyau/espace/")
+        compagnie = espace.data["workspace"]["companies"][str(self.entreprise.id)]
+        paiement_snapshot = compagnie["customerPayments"][0]
+        self.assertEqual(paiement_snapshot["id"], paiement_response.data["id"])
+        self.assertEqual(paiement_snapshot["journalEntryId"], str(ecriture.id))
+        facture_snapshot = next(doc for doc in compagnie["salesDocuments"] if doc["id"] == facture_id)
+        self.assertEqual(facture_snapshot["paidCents"], 4_000)
 
     def test_facture_legacy_produit_et_taxe_est_resolue_a_la_creation_et_a_la_mise_a_jour(self):
         PeriodeFiscale.objects.create(
@@ -352,7 +567,7 @@ class DocumentsVenteValidationAPITests(APITestCase):
         brouillon.refresh_from_db()
         self.assertEqual(brouillon.status, DocumentVente.Statut.ENVOYEE)
         self.assertIsNotNone(brouillon.journal_entry_id)
-        self.assertEqual(EcritureComptable.objects.filter(entreprise=self.entreprise).count(), 1)
+        self.assertEqual(EcritureComptable.objects.filter(entreprise=self.entreprise).count(), 2)
         from .services import construire_projection_document_vente
 
         self.assertEqual(construire_projection_document_vente(brouillon)["lines"][0]["taxRateCode"], "TCA10")

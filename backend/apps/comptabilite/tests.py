@@ -138,6 +138,35 @@ class ComptabilitePeriodesEtImmutabiliteTests(APITestCase):
         originale = EcritureComptable.objects.get(id=ecriture_id)
         self.assertEqual(originale.status, EcritureComptable.Statut.EXTOURNEE)
 
+    def test_creation_par_code_compte_est_projete_dans_le_journal_frontend(self):
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_a,
+            name="Exercice 2026",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        payload = self._payload_ecriture("OD-CODE-LOOKUP")
+        payload["lines"][0].pop("account")
+        payload["lines"][0]["account_code"] = self.c_banque.code
+        payload["lines"][1].pop("account")
+        payload["lines"][1]["account_code"] = self.c_ventes.code
+
+        response = self.client.post(
+            "/api/v1/comptabilite/ecritures/",
+            payload,
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        espace = self.client.get("/api/v1/noyau/espace/")
+        self.assertEqual(espace.status_code, status.HTTP_200_OK, espace.data)
+        ecritures = espace.data["workspace"]["companies"][str(self.ent_a.id)]["journalEntries"]
+        projection = next(item for item in ecritures if item["id"] == response.data["id"])
+        self.assertEqual(projection["entryNumber"], "OD-CODE-LOOKUP")
+        self.assertEqual(sum(ligne["debitCents"] for ligne in projection["lines"]), 10_000)
+        self.assertEqual(sum(ligne["creditCents"] for ligne in projection["lines"]), 10_000)
+
     def test_equilibre_compte_inter_entreprise_et_immutabilite_scellee(self):
         PeriodeFiscale.objects.create(
             entreprise=self.ent_a,

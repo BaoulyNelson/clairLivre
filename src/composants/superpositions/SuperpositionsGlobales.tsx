@@ -619,7 +619,13 @@ function TiroirDetailCompte() {
 // ----------------------------------------------------------------------------
 function ModalePortailFacturePublique() {
   const { dict, t } = utiliserTraduction();
-  const { publicInvoiceToken, definirJetonFacturePublique, obtenirEntrepriseActive, enregistrerEncaissementClient } = utiliserMagasinApplication();
+  const {
+    publicInvoiceToken,
+    definirJetonFacturePublique,
+    obtenirEntrepriseActive,
+    enregistrerEncaissementClient,
+    afficherNotification,
+  } = utiliserMagasinApplication();
   const entreprise = obtenirEntrepriseActive();
   const pack = obtenirPackPays(entreprise.settings.countryPackCode || entreprise.settings.countryCode);
   const [modePaiement, setModePaiement] = useState<'mobile_money' | 'carte' | 'virement'>('mobile_money');
@@ -631,10 +637,17 @@ function ModalePortailFacturePublique() {
   const soldeOuvert = Math.max(0, doc.totalCents - (doc.withholdingCents || 0) - doc.paidCents);
   const bankLabel = entreprise.bankAccounts[0]?.bankName || pack.defaultBankName;
 
-  const gererPaiementEnLigneSimule = () => {
+  const gererPaiementEnLigneSimule = async () => {
     if (soldeOuvert <= 0) return;
     const compteBancaire = entreprise.bankAccounts.find((b) => b.currency === doc.currency) || entreprise.bankAccounts[0];
-    enregistrerEncaissementClient({
+    if (!compteBancaire) {
+      afficherNotification({
+        title: dict.modalesTx.encaissement.aucunCompteTresorerieConfigure,
+        variant: 'erreur',
+      });
+      return;
+    }
+    const resultat = await enregistrerEncaissementClient({
       id: identifiantSuivantMoteur('cpay'),
       number: `WEB-${Date.now().toString().slice(-5)}`,
       customerId: doc.customerId,
@@ -649,6 +662,7 @@ function ModalePortailFacturePublique() {
       notes: dict.superpositions.portailFacture.notesPaiementSimule,
       createdAt: new Date().toISOString(),
     });
+    if (resultat.ok) definirJetonFacturePublique(null);
   };
 
   return (
@@ -739,13 +753,21 @@ function ModalePortailFacturePublique() {
               <span className="text-xs text-slate-600 dark:text-slate-400">
                 {dict.superpositions.portailFacture.aucunPrelevement}
               </span>
-              <BoutonPrincipal onClick={gererPaiementEnLigneSimule}>
+              <BoutonPrincipal
+                onClick={gererPaiementEnLigneSimule}
+                disabled={entreprise.bankAccounts.length === 0}
+              >
                 <CreditCard className="w-4 h-4" />
                 {t('superpositions.portailFacture.payerMontant', undefined, {
                   montant: formaterMontant(soldeOuvert, doc.currency),
                 })}
               </BoutonPrincipal>
             </div>
+            {entreprise.bankAccounts.length === 0 && (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                {dict.modalesTx.encaissement.aucunCompteTresorerieConfigure}
+              </p>
+            )}
           </div>
         ) : (
           <div className="flex items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400 font-semibold">

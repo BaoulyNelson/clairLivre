@@ -26,6 +26,11 @@ class CompteComptableSerializer(serializers.ModelSerializer):
 
 
 class LigneEcritureSerializer(serializers.ModelSerializer):
+    account = serializers.PrimaryKeyRelatedField(
+        queryset=CompteComptable.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     account_code = serializers.CharField(max_length=20, required=False, allow_blank=True)
     account_name = serializers.CharField(max_length=160, required=False, allow_blank=True)
 
@@ -53,6 +58,18 @@ class LigneEcritureSerializer(serializers.ModelSerializer):
     def validate(self, attrs: dict) -> dict:
         entreprise = obtenir_entreprise_contexte(self)
         account = attrs.get("account")
+        if account is None and attrs.get("account_code"):
+            account = CompteComptable.objects.filter(
+                entreprise=entreprise,
+                code=attrs["account_code"].strip(),
+            ).first()
+            if account is None:
+                raise serializers.ValidationError(
+                    {"account_code": "Aucun compte de l'entreprise ne correspond à ce code."}
+                )
+            attrs["account"] = account
+        if account is None:
+            raise serializers.ValidationError({"account": "Un compte comptable ou un code de compte est requis."})
         valider_appartenance_entreprise(account, entreprise, "account", "Le compte comptable")
 
         debit = int(attrs.get("debit_cents", 0) or 0)

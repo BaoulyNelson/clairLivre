@@ -18,6 +18,7 @@ from apps.banque.models import CompteBancaire, TransactionBancaire
 from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit, TauxTaxe
 from apps.utilisateurs.services_telephone import extraire_ip_cliente
+from .views import _remplacer_references_client_snapshot
 
 from .models import (
     Client,
@@ -278,6 +279,13 @@ class PosEncaisserView(APIView):
                 client_snap_id = str(client_sql.id)
             if not client_snap_nom:
                 client_snap_nom = client_sql.name
+            ancien_client_id = client_snap_id
+            client_snap_id = str(client_sql.id)
+            if ancien_client_id != client_snap_id:
+                for client_snapshot in customers_snap:
+                    if isinstance(client_snapshot, dict) and str(client_snapshot.get("id") or "") == ancien_client_id:
+                        client_snapshot["id"] = client_snap_id
+                _remplacer_references_client_snapshot(comp_snap, ancien_client_id, client_snap_id)
 
         # 3. Calcul serveur autoritaire des lignes, remises, taxes et coûts de stock
         products_snap = list(comp_snap.get("products") or [])
@@ -332,6 +340,15 @@ class PosEncaisserView(APIView):
             prod_snap = produits_snap_par_id.get(prod_id_raw) or (
                 produits_snap_par_sku.get(sku_raw.lower()) if sku_raw else None
             )
+            if prod_sql is None and prod_snap is not None:
+                sku_snapshot = str(prod_snap.get("sku") or "").strip()
+                if sku_snapshot:
+                    prod_sql = Produit.objects.select_for_update().filter(
+                        entreprise=entreprise,
+                        sku__iexact=sku_snapshot,
+                    ).first()
+            if prod_sql is not None and prod_snap is not None:
+                prod_snap["id"] = str(prod_sql.id)
 
             # Prix autoritaire côté serveur dès que l'article appartient au catalogue
             if prod_sql is not None:

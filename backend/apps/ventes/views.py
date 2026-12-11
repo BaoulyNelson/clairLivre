@@ -12,10 +12,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from apps.banque.models import CompteBancaire, TransactionBancaire
 from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit, TauxTaxe
 from apps.utilisateurs.services_telephone import extraire_ip_cliente
 from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.views import BaseEntrepriseViewSet
+from apps.noyau.validators import convertir_centimes_base_decimal
 from .models import (
     AvisClient,
     Client,
@@ -1302,6 +1304,237 @@ class EncaissementClientViewSet(BaseEntrepriseViewSet):
     serializer_class = EncaissementClientSerializer
     permission_classes = [PeutGererVentes]
     filterset_fields = ["customer", "method", "currency"]
+
+    def create(self, request, *args, **kwargs):
+        try:
+            with transaction.atomic():
+                serializer = self.get_serializer(data=request.data)
+                serializer.is_valid(raise_exception=True)
+                paiement = serializer.save(entreprise=request.membre_entreprise.entreprise)
+                entreprise = paiement.entreprise
+                client = paiement.customer
+                compte_bancaire = CompteBancaire.objects.select_for_update().get(
+                    entreprise=entreprise,
+                    id=paiement.bank_account_id,
+                )
+                compte_treso = CompteComptable.objects.filter(
+                    entreprise=entreprise,
+                    id=compte_bancaire.gl_account_id,
+                ).first()
+                compte_clients = next(
+                    (
+                        compte
+                        for code in ("1200", "P4-1200")
+                        if (compte := CompteComptable.objects.filter(entreprise=entreprise, code=code).first())
+                    ),
+                    None,
+                )
+                if compte_treso is None or compte_clients is None:
+                    raise ValidationError(
+                        "Le compte de trésorerie ou le compte clients associé n'est pas configuré."
+                    )
+
+                taux_paiement = Decimal(str(paiement.exchange_rate or "1"))
+                tresorerie_base = convertir_centimes_base_decimal(paiement.amount_cents, taux_paiement)
+                allocations = paiement.allocations if isinstance(paiement.allocations, list) else []
+                lignes_ecriture = [
+                    {
+                        "account": compte_treso,
+                        "account_code": compte_treso.code,
+                        "account_name": compte_treso.name,
+                        "description": f"Encaissement {paiement.number} — {client.name}",
+                        "debit_cents": tresorerie_base,
+                        "credit_cents": 0,
+                        "currency": paiement.currency,
+                        "foreign_amount_cents": paiement.amount_cents,
+                        "exchange_rate": taux_paiement,
+                        "contact_id": str(client.id),
+                        "contact_name": client.name,
+                    }
+                ]
+
+                montant_alloue = 0
+                creance_soldee_base = 0
+                allocations_normalisees = []
+                for allocation in allocations:
+                    document_id = allocation.get("documentId") or allocation.get("document_id")
+                    document = DocumentVente.objects.select_for_update().filter(
+                        entreprise=entreprise,
+                        id=document_id,
+                    ).first()
+                    if (
+                        document is None
+                        or document.customer_id != client.id
+                        or document.type != DocumentVente.TypeDocument.FACTURE
+                        or document.status in {
+                            DocumentVente.Statut.BROUILLON,
+                            DocumentVente.Statut.ANNULEE,
+                        }
+                    ):
+                        raise ValidationError(
+                            {"allocations": "Une facture sélectionnée est introuvable, non validée ou appartient à un autre client."}
+                        )
+                    try:
+                        montant = int(allocation.get("amountCents") or allocation.get("amount_cents") or 0)
+                    except (TypeError, ValueError) as exc:
+                        raise ValidationError({"allocations": "Le montant affecté à une facture est invalide."}) from exc
+                    restant_facture = max(
+                        0,
+                        document.total_cents - document.withholding_cents - document.paid_cents,
+                    )
+                    if montant <= 0 or montant > restant_facture:
+                        raise ValidationError(
+                            {"allocations": f"Le montant affecté à {document.number} dépasse son solde ouvert."}
+                        )
+                    montant_alloue += montant
+                    restant_base_avant = convertir_centimes_base_decimal(
+                        restant_facture,
+                        document.exchange_rate,
+                    )
+                    restant_base_apres = convertir_centimes_base_decimal(
+                        restant_facture - montant,
+                        document.exchange_rate,
+                    )
+                    montant_base = restant_base_avant - restant_base_apres
+                    creance_soldee_base += montant_base
+                    allocations_normalisees.append(
+                        {
+                            "documentId": str(document.id),
+                            "documentNumber": document.number,
+                            "amountCents": montant,
+                        }
+                    )
+                    document.paid_cents += montant
+                    montant_net = max(0, document.total_cents - document.withholding_cents)
+                    if document.paid_cents >= montant_net:
+                        document.status = DocumentVente.Statut.PAYEE
+                    elif document.paid_cents > 0:
+                        document.status = DocumentVente.Statut.PARTIELLEMENT_PAYEE
+                    document.save(update_fields=["paid_cents", "status"])
+                    lignes_ecriture.append(
+                        {
+                            "account": compte_clients,
+                            "account_code": compte_clients.code,
+                            "account_name": compte_clients.name,
+                            "description": f"Règlement {document.number} — {client.name}",
+                            "debit_cents": 0,
+                            "credit_cents": montant_base,
+                            "currency": document.currency,
+                            "foreign_amount_cents": montant,
+                            "exchange_rate": document.exchange_rate,
+                            "contact_id": str(client.id),
+                            "contact_name": client.name,
+                        }
+                    )
+
+                if montant_alloue > paiement.amount_cents:
+                    raise ValidationError(
+                        {"allocations": "Le total affecté dépasse le montant encaissé."}
+                    )
+
+                montant_acompte = paiement.amount_cents - montant_alloue
+                if montant_acompte > 0:
+                    compte_acompte = next(
+                        (
+                            compte
+                            for code in ("2190", "P4-2190", "2100", "P4-2100")
+                            if (compte := CompteComptable.objects.filter(entreprise=entreprise, code=code).first())
+                        ),
+                        None,
+                    )
+                    if compte_acompte is None:
+                        raise ValidationError("Le compte des acomptes clients n'est pas configuré.")
+                    acompte_base = convertir_centimes_base_decimal(montant_acompte, taux_paiement)
+                    creance_soldee_base += acompte_base
+                    lignes_ecriture.append(
+                        {
+                            "account": compte_acompte,
+                            "account_code": compte_acompte.code,
+                            "account_name": compte_acompte.name,
+                            "description": f"Acompte client reçu — {client.name}",
+                            "debit_cents": 0,
+                            "credit_cents": acompte_base,
+                            "currency": paiement.currency,
+                            "foreign_amount_cents": montant_acompte,
+                            "exchange_rate": taux_paiement,
+                            "contact_id": str(client.id),
+                            "contact_name": client.name,
+                        }
+                    )
+
+                ecart_change = tresorerie_base - creance_soldee_base
+                if ecart_change:
+                    code_change = "4810" if ecart_change > 0 else "6810"
+                    compte_change = CompteComptable.objects.filter(
+                        entreprise=entreprise,
+                        code=code_change,
+                    ).first()
+                    if compte_change is None:
+                        raise ValidationError(
+                            f"Le compte de change {code_change} est requis pour équilibrer cet encaissement."
+                        )
+                    lignes_ecriture.append(
+                        {
+                            "account": compte_change,
+                            "account_code": compte_change.code,
+                            "account_name": compte_change.name,
+                            "description": f"{'Gain' if ecart_change > 0 else 'Perte'} de change — {paiement.number}",
+                            "debit_cents": max(0, -ecart_change),
+                            "credit_cents": max(0, ecart_change),
+                            "currency": entreprise.primary_currency,
+                        }
+                    )
+
+                try:
+                    ecriture = EcritureComptable.comptabiliser_avec_lignes(
+                        entreprise=entreprise,
+                        entry_number=f"BQ-{paiement.number}",
+                        date=paiement.date,
+                        journal="BQ",
+                        reference=paiement.number,
+                        memo=f"Encaissement {paiement.number} — {client.name}",
+                        source_type="encaissement",
+                        source_id=str(paiement.id),
+                        created_by=request.user.full_name or request.user.email,
+                        lignes_data=lignes_ecriture,
+                    )
+                except DjangoValidationError as exc:
+                    raise ValidationError(exc.messages) from exc
+
+                paiement.allocations = allocations_normalisees
+                paiement.is_deposit = montant_alloue == 0
+                paiement.journal_entry_id = ecriture.id
+                paiement.save(update_fields=["allocations", "is_deposit", "journal_entry_id"])
+                TransactionBancaire.objects.create(
+                    entreprise=entreprise,
+                    bank_account=compte_bancaire,
+                    date=paiement.date,
+                    description=f"Encaissement {paiement.number} — {client.name}",
+                    payee_name=client.name,
+                    amount_cents=paiement.amount_cents,
+                    currency=paiement.currency,
+                    status=TransactionBancaire.Statut.CATEGORISEE,
+                    matched_doc_id=allocations_normalisees[0]["documentId"] if allocations_normalisees else None,
+                    matched_doc_type="facture" if allocations_normalisees else "",
+                    category_account_id=compte_clients.id if allocations_normalisees else None,
+                    journal_entry_id=ecriture.id,
+                    reference=paiement.reference,
+                )
+                JournalAudit.enregistrer_scelle(
+                    entreprise=entreprise,
+                    user_id=str(request.user.id),
+                    user_name=request.user.full_name or request.user.email,
+                    user_role=request.membre_entreprise.role,
+                    action=JournalAudit.Action.CREATION,
+                    entity_type="Encaissement client",
+                    entity_id=str(paiement.id),
+                    entity_label=paiement.number,
+                    after_summary=f"Encaissement comptabilisé par {ecriture.entry_number}",
+                )
+                reponse = self.get_serializer(paiement).data
+        except DjangoValidationError as exc:
+            return Response({"detail": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(reponse, status=status.HTTP_201_CREATED)
 
 
 class OpportuniteCrmViewSet(BaseEntrepriseViewSet):

@@ -14,6 +14,8 @@ import type {
   ConfigPlateforme,
   CyclePaie,
   DevisSouscription,
+  DocumentAchat,
+  EncaissementClient,
   EcritureComptable,
   EntrepriseResumePlateforme,
   FormatDatePreference,
@@ -694,6 +696,206 @@ export const clientApi = {
       status: res.status,
       number: typeof res.data.number === 'string' ? res.data.number : undefined,
     };
+  },
+
+  async creerEcritureComptableServeur(ecriture: {
+    entryNumber: string;
+    date: string;
+    journal: string;
+    reference: string;
+    memo: string;
+    createdBy: string;
+    lines: EcritureComptable['lines'];
+  }): Promise<{ ok: boolean; status?: number; entryNumber?: string; error?: string }> {
+    const res = await appelApi<{ entry_number?: string; detail?: string }>(
+      '/api/v1/comptabilite/ecritures/',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          entry_number: ecriture.entryNumber,
+          date: ecriture.date,
+          journal: ecriture.journal,
+          reference: ecriture.reference,
+          memo: ecriture.memo,
+          source_type: 'ecriture_manuelle',
+          created_by: ecriture.createdBy,
+          lines: ecriture.lines.map((line) => ({
+            account_code: line.accountCode,
+            account_name: line.accountName,
+            description: line.description,
+            debit_cents: line.debitCents,
+            credit_cents: line.creditCents,
+            currency: line.currency,
+            foreign_amount_cents: line.foreignAmountCents ?? null,
+            exchange_rate: line.exchangeRate ?? null,
+            contact_id: line.contactId || '',
+            contact_name: line.contactName || '',
+            cost_center_id: line.costCenterId || '',
+            location_id: line.locationId || '',
+            project_id: line.projectId || '',
+            tax_rate_id: line.taxRateId || '',
+          })),
+        }),
+      }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'enregistrer l'écriture comptable sur le serveur."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      entryNumber: res.data.entry_number || ecriture.entryNumber,
+    };
+  },
+
+  async enregistrerDocumentAchatServeur(
+    document: DocumentAchat,
+    postNow: boolean
+  ): Promise<{
+    ok: boolean;
+    status?: number;
+    documentStatus?: string;
+    journalEntryId?: string | null;
+    number?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      status?: string;
+      number?: string;
+      journal_entry_id?: string | null;
+      detail?: string;
+    }>('/api/v1/achats/documents/', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: document.type,
+        number: document.number,
+        vendor: document.vendorId,
+        date: document.date,
+        due_date: document.dueDate,
+        currency: document.currency,
+        exchange_rate: document.exchangeRate,
+        payment_method: document.paymentMethod || '',
+        bank_account_id: document.bankAccountId || null,
+        subtotal_cents: document.subtotalCents,
+        tax_total_cents: document.taxTotalCents,
+        withholding_cents: document.withholdingCents,
+        total_cents: document.totalCents,
+        paid_cents: 0,
+        status: 'brouillon',
+        is_billable_to_customer: Boolean(document.isBillableToCustomer),
+        billable_customer_id: document.billableCustomerId || null,
+        purchase_order_id: document.purchaseOrderId || null,
+        location_id: document.locationId || null,
+        cost_center_id: document.costCenterId || null,
+        custom_fields: document.customFields || {},
+        is_recurring: Boolean(document.isRecurring),
+        recurring_interval: document.recurringInterval || '',
+        attachment_id: document.attachmentId || null,
+        notes: document.notes || '',
+        post_now: postNow,
+        lines: document.lines.map((line) => ({
+          product_id: line.productId || null,
+          description: line.description,
+          quantity: line.quantity,
+          unit_price_cents: line.unitPriceCents,
+          discount_percent: line.discountPercent,
+          tax_rate_id: line.taxRateId || null,
+          account_id: line.accountId || null,
+          cost_center_id: line.costCenterId || null,
+          location_id: line.locationId || null,
+          project_id: line.projectId || null,
+          billable_customer_id: line.billableCustomerId || null,
+          subtotal_cents: line.subtotalCents,
+          tax_cents: line.taxCents,
+          total_cents: line.totalCents,
+        })),
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'enregistrer le document d'achat sur le serveur."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      status: res.status,
+      documentStatus: res.data.status,
+      journalEntryId: res.data.journal_entry_id,
+      number: res.data.number,
+    };
+  },
+
+  async approuverDocumentAchatServeur(documentId: string): Promise<{
+    ok: boolean;
+    status?: number;
+    error?: string;
+  }> {
+    const res = await appelApi<{ detail?: string }>(
+      `/api/v1/achats/documents/${encodeURIComponent(documentId)}/approuver/`,
+      { method: 'POST', body: JSON.stringify({}) }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'approuver et de comptabiliser le document d'achat."
+        ),
+      };
+    }
+    return { ok: true, status: res.status };
+  },
+
+  async encaisserClientServeur(paiement: EncaissementClient): Promise<{
+    ok: boolean;
+    status?: number;
+    error?: string;
+  }> {
+    const res = await appelApi<{ detail?: string }>('/api/v1/ventes/encaissements/', {
+      method: 'POST',
+      body: JSON.stringify({
+        number: paiement.number,
+        customer: paiement.customerId,
+        date: paiement.date,
+        bank_account_id: paiement.bankAccountId,
+        method: paiement.method,
+        currency: paiement.currency,
+        exchange_rate: paiement.exchangeRate,
+        amount_cents: paiement.amountCents,
+        is_deposit: paiement.isDeposit,
+        allocations: paiement.allocations.map((allocation) => ({
+          documentId: allocation.documentId,
+          documentNumber: allocation.documentNumber,
+          amountCents: allocation.amountCents,
+        })),
+        reference: paiement.reference,
+        notes: paiement.notes || '',
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'enregistrer l'encaissement client sur le serveur."
+        ),
+      };
+    }
+    return { ok: true, status: res.status };
   },
 
   async encaisserVentePOS(payload: {

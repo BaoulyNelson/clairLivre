@@ -120,7 +120,7 @@ export function creerActionsComptabiliteEtPaie(
       });
     },
 
-    comptabiliserEcritureManuelle: ({ date, journal, reference, memo, lines }) => {
+    comptabiliserEcritureManuelle: async ({ date, journal, reference, memo, lines }, afficherSucces = true) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       try {
@@ -135,19 +135,27 @@ export function creerActionsComptabiliteEtPaie(
           createdBy: etat.currentUserName,
           periods: entreprise.fiscalPeriods,
         });
-        ctx.modifierEntrepriseActive((comp) => ({
-          ...comp,
-          journalEntries: ajouterEcritureScellee(comp.journalEntries, je),
-          auditLogs: ajouterJournalAuditScelle(
-            comp.auditLogs,
-            ctx.creerAudit('création', 'Écriture manuelle', je.id, je.entryNumber, memo)
-          ),
-        }), true);
-        etat.afficherNotification({
-          title: traduire('notifications.ecritureValidee', { num: je.entryNumber }),
-          variant: 'succes',
-          canUndo: true,
+        const resultatServeur = await clientApi.creerEcritureComptableServeur({
+          entryNumber: je.entryNumber,
+          date,
+          journal,
+          reference,
+          memo,
+          createdBy: etat.currentUserName,
+          lines,
         });
+        if (!resultatServeur.ok) {
+          throw new Error(resultatServeur.error || obtenirDictionnaire().notifications.erreurComptable);
+        }
+        await etat.initialiserDepuisApi();
+        if (afficherSucces) {
+          etat.afficherNotification({
+            title: traduire('notifications.ecritureValidee', {
+              num: resultatServeur.entryNumber || je.entryNumber,
+            }),
+            variant: 'succes',
+          });
+        }
         return { ok: true };
       } catch (err) {
         const notifDict = obtenirDictionnaire().notifications;

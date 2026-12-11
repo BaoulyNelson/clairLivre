@@ -5,8 +5,8 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.achats.models import DocumentAchat, Fournisseur, NoteFraisEmploye, PaiementFournisseur
 from apps.banque.models import CompteBancaire
-from apps.comptabilite.models import CompteComptable
-from apps.noyau.models import Entreprise, PeriodeFiscale
+from apps.comptabilite.models import CompteComptable, EcritureComptable
+from apps.noyau.models import Entreprise, EspaceSnapshot, PeriodeFiscale
 from apps.paie_projets.models import Employe
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
@@ -216,6 +216,20 @@ class AchatsApprobationsAPITests(APITestCase):
         self.assertFalse(DocumentAchat.objects.filter(entreprise=self.ent_a).exists())
 
     def test_document_a_approuver_refuse_paiement_avant_approbation_explicite(self):
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_a,
+            name="Exercice 2026",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        CompteComptable.objects.create(
+            entreprise=self.ent_a,
+            code="2100",
+            name="Fournisseurs",
+            type="passif",
+            nature="passif",
+        )
         self._auth(self.acheteur)
         resp_doc = self.client.post(
             "/api/v1/achats/documents/",
@@ -302,7 +316,94 @@ class AchatsApprobationsAPITests(APITestCase):
         self.assertEqual(doc.paid_cents, 800_000)
         self.assertEqual(doc.status, DocumentAchat.Statut.PAYEE)
 
+    def test_creation_et_comptabilisation_achat_sont_atomiques_et_projetees(self):
+        self._auth(self.comptable)
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_a,
+            name="Exercice 2026",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        compte_fournisseurs = CompteComptable.objects.create(
+            entreprise=self.ent_a,
+            code="2100",
+            name="Fournisseurs",
+            type="passif",
+            nature="passif",
+        )
+        legacy_vendor_id = "vendor_legacy_qa"
+        legacy_account_id = "acc_6140_legacy"
+        EspaceSnapshot.objects.create(
+            id=1,
+            payload={
+                "companies": {
+                    str(self.ent_a.id): {
+                        "vendors": [
+                            {
+                                "id": legacy_vendor_id,
+                                "code": "FRN-LEGACY-QA",
+                                "name": "Fournisseur hérité QA",
+                                "currency": "HTG",
+                                "isActive": True,
+                            }
+                        ],
+                        "accounts": [
+                            {
+                                "id": legacy_account_id,
+                                "code": self.compte_charge_a.code,
+                                "name": self.compte_charge_a.name,
+                            }
+                        ],
+                        "taxRates": [],
+                    }
+                }
+            },
+        )
+        payload = self._payload_document(number="FFR-LEGACY-POST", total_cents=100_000)
+        payload["vendor"] = legacy_vendor_id
+        payload["lines"][0]["account_id"] = legacy_account_id
+        payload["post_now"] = True
+
+        response = self.client.post("/api/v1/achats/documents/", payload, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["status"], DocumentAchat.Statut.APPROUVEE)
+        self.assertTrue(response.data["journal_entry_id"])
+        ecriture = EcritureComptable.objects.get(source_id=response.data["id"])
+        self.assertEqual(sum(ligne.debit_cents for ligne in ecriture.lines.all()), 100_000)
+        self.assertEqual(sum(ligne.credit_cents for ligne in ecriture.lines.all()), 100_000)
+        self.assertEqual(
+            ecriture.lines.get(account=compte_fournisseurs).credit_cents,
+            100_000,
+        )
+
+        espace = self.client.get("/api/v1/noyau/espace/")
+        compagnie = espace.data["workspace"]["companies"][str(self.ent_a.id)]
+        achat_snapshot = next(
+            doc for doc in compagnie["purchaseDocuments"] if doc["id"] == response.data["id"]
+        )
+        ecriture_snapshot = next(
+            entry for entry in compagnie["journalEntries"] if entry["id"] == str(ecriture.id)
+        )
+        self.assertEqual(achat_snapshot["journalEntryId"], str(ecriture.id))
+        self.assertEqual(ecriture_snapshot["entryNumber"], ecriture.entry_number)
+
     def test_verrouillage_document_approuve_paye_et_creation_avoir_fournisseur(self):
+        PeriodeFiscale.objects.create(
+            entreprise=self.ent_a,
+            name="Exercice 2026",
+            start_date="2026-01-01",
+            end_date="2026-12-31",
+            is_locked=False,
+        )
+        CompteComptable.objects.create(
+            entreprise=self.ent_a,
+            code="2100",
+            name="Fournisseurs",
+            type="passif",
+            nature="passif",
+        )
         self._auth(self.comptable)
         resp_doc = self.client.post(
             "/api/v1/achats/documents/",

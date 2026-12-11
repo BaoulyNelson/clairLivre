@@ -486,12 +486,16 @@ export interface EtatMagasinApplication {
   enregistrerProduit: (produit: Produit) => Promise<ResultatSauvegardeApi>;
   enregistrerDocumentVente: (
     doc: DocumentVente,
-    validerEtComptabiliser: boolean
+    validerEtComptabiliser: boolean,
+    afficherSucces?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   mettreAJourStatutDocumentVente: (docId: string, statut: StatutDocumentVente) => Promise<void>;
   convertirDevisEnFacture: (devisId: string) => Promise<DocumentVente | null>;
   radierCreanceIrrecouvrable: (factureId: string) => { ok: boolean; error?: string };
-  enregistrerEncaissementClient: (paiement: EncaissementClient) => { ok: boolean; error?: string };
+  enregistrerEncaissementClient: (
+    paiement: EncaissementClient,
+    afficherSucces?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
   enregistrerRecuVenteImmediat: (
     doc: DocumentVente,
     compteBancaireId: string,
@@ -537,9 +541,10 @@ export interface EtatMagasinApplication {
   enregistrerFournisseur: (fournisseur: Fournisseur) => void;
   enregistrerDocumentAchat: (
     doc: DocumentAchat,
-    comptabiliserMaintenant: boolean
-  ) => { ok: boolean; error?: string };
-  approuverDocumentAchat: (docId: string) => { ok: boolean; error?: string };
+    comptabiliserMaintenant: boolean,
+    afficherSucces?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  approuverDocumentAchat: (docId: string) => Promise<{ ok: boolean; error?: string }>;
   enregistrerPaiementFournisseur: (paiement: PaiementFournisseur) => { ok: boolean; error?: string };
   enregistrerBonCommande: (bc: BonCommandeAchat) => void;
   receptionnerBonCommande: (parametres: {
@@ -551,7 +556,7 @@ export interface EtatMagasinApplication {
   convertirBonCommandeEnFacture: (
     poId: string,
     date: string
-  ) => { ok: boolean; error?: string; billNumber?: string };
+  ) => Promise<{ ok: boolean; error?: string; billNumber?: string }>;
   creerBonsCommandeReapprovisionnement: () => { ok: boolean; poCount: number; error?: string };
   ajusterStockProduit: (
     produitId: string,
@@ -578,7 +583,7 @@ export interface EtatMagasinApplication {
       taxRateId: string;
       date: string;
     }[]
-  ) => { ok: boolean; created: number; error?: string };
+  ) => Promise<{ ok: boolean; created: number; error?: string }>;
   encaisserRemboursementFournisseur: (parametres: {
     vendorCreditId: string;
     bankAccountId: string;
@@ -598,7 +603,7 @@ export interface EtatMagasinApplication {
     txId: string,
     typeDoc: 'facture' | 'facture_fournisseur',
     docId: string
-  ) => { ok: boolean; error?: string };
+  ) => Promise<{ ok: boolean; error?: string }>;
   exclureTransactionBancaire: (txId: string) => void;
   ajouterRegleBancaire: (regle: RegleBancaire) => void;
   basculerPointageTransactionRapprochement: (rapprochementId: string, txId: string) => void;
@@ -658,7 +663,7 @@ export interface EtatMagasinApplication {
     reference: string;
     memo: string;
     lines: LigneEcriture[];
-  }) => { ok: boolean; error?: string };
+  }, afficherSucces?: boolean) => Promise<{ ok: boolean; error?: string }>;
   extournerEcriture: (ecritureId: string, motif: string) => { ok: boolean; error?: string };
   basculerVerrouillagePeriode: (periodeId: string) => void;
   ajouterImmobilisation: (immobilisation: Immobilisation) => void;
@@ -803,7 +808,8 @@ export interface EtatMagasinApplication {
   basculerStatutModeleRecurrent: (id: string) => void;
   executerModeleRecurrentMaintenant: (
     id: string,
-    dateExecution?: string
+    dateExecution?: string,
+    afficherSucces?: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
   executerTousModelesRecurrentsEchus: (dateReference?: string) => Promise<{ generatedCount: number }>;
   enregistrerRegleAutomatisation: (regle: RegleAutomatisation) => void;

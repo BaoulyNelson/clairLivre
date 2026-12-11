@@ -647,7 +647,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
       );
       if (res.ok) onClose();
     } else {
-      const res = comptabiliserLotDepenses(
+      const res = await comptabiliserLotDepenses(
         lignesDepenses.map((r) => ({
           vendorId: r.vendorId,
           accountId: r.accountId,

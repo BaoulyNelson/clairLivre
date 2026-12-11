@@ -28,6 +28,7 @@ import {
   pourcentageDeCentimes,
   versCentimes,
 } from '../../utilitaires/monnaie';
+import { clientApi } from '../../services/clientApi';
 import { obtenirDictionnaire, traduire } from '../../traductions';
 import type { ContexteActionsMagasin, EtatMagasinApplication } from '../typesMagasin';
 
@@ -70,101 +71,55 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
       });
     },
 
-    enregistrerDocumentAchat: (doc, comptabiliserMaintenant) => {
+    enregistrerDocumentAchat: async (doc, comptabiliserMaintenant, afficherSucces = true) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const fournisseur = entreprise.vendors.find((v) => v.id === doc.vendorId);
-      if (!fournisseur) return { ok: false, error: obtenirDictionnaire().notifications.fournisseurIntrouvable };
-      const compteBanque = doc.bankAccountId
-        ? entreprise.bankAccounts.find((b) => b.id === doc.bankAccountId)
-        : undefined;
-
-      const totalBase = convertirCentimesVersBase(doc.totalCents, doc.exchangeRate || 1);
-      const approbationRequise =
-        doc.status === 'à_approuver' ||
-        (totalBase > entreprise.settings.expenseApprovalThresholdCents &&
-          etat.currentUserRole !== 'Propriétaire' &&
-          etat.currentUserRole !== 'Administrateur' &&
-          etat.currentUserRole !== 'Comptable');
+      const notifDict = obtenirDictionnaire().notifications;
+      if (!fournisseur) {
+        etat.afficherNotification({
+          title: notifDict.enregistrementRefuse,
+          description: notifDict.fournisseurIntrouvable,
+          variant: 'erreur',
+        });
+        return { ok: false, error: notifDict.fournisseurIntrouvable };
+      }
+      if (doc.type === 'bon_commande') {
+        return { ok: false, error: notifDict.documentIntrouvable };
+      }
+      if (doc.type === 'depense' && !doc.bankAccountId) {
+        const message = obtenirDictionnaire().modalesTx.encaissement.aucunCompteTresorerieConfigure;
+        etat.afficherNotification({
+          title: notifDict.enregistrementRefuse,
+          description: message,
+          variant: 'erreur',
+        });
+        return { ok: false, error: message };
+      }
 
       try {
-        let nouvelleEcriture = null;
-        const statutEffectif = approbationRequise ? 'à_approuver' : doc.status;
-        const docAEnregistrer: DocumentAchat = { ...doc, status: statutEffectif };
-
-        if (comptabiliserMaintenant && !approbationRequise && doc.type !== 'bon_commande') {
-          nouvelleEcriture = comptabiliserDocumentAchat({
-            doc: docAEnregistrer,
-            vendorName: fournisseur.name,
-            bankAccount: compteBanque,
-            accounts: entreprise.accounts,
-            taxRates: entreprise.taxRates,
-            periods: entreprise.fiscalPeriods,
-            entryNumber: `${doc.type === 'depense' ? 'BQ' : 'AC'}-${doc.date.slice(0, 4)}-${String(entreprise.journalEntries.length + 1).padStart(4, '0')}`,
-            createdBy: etat.currentUserName,
-          });
-          docAEnregistrer.journalEntryId = nouvelleEcriture.id;
+        const resultatServeur = await clientApi.enregistrerDocumentAchatServeur(
+          doc,
+          comptabiliserMaintenant
+        );
+        if (!resultatServeur.ok) {
+          throw new Error(resultatServeur.error || notifDict.erreurComptable);
         }
+        await etat.initialiserDepuisApi();
+        const enAttenteApprobation = resultatServeur.documentStatus === 'à_approuver';
 
-        ctx.modifierEntrepriseActive((comp) => {
-          const existe = comp.purchaseDocuments.some((d) => d.id === docAEnregistrer.id);
-          const txsBanqueSuppl =
-            nouvelleEcriture && docAEnregistrer.type === 'depense' && compteBanque
-              ? [
-                  {
-                    id: identifiantSuivantMoteur('bt'),
-                    bankAccountId: compteBanque.id,
-                    date: docAEnregistrer.date,
-                    description: `${docAEnregistrer.lines[0]?.description || 'Dépense'} — ${fournisseur.name}`,
-                    payeeName: fournisseur.name,
-                    amountCents: -docAEnregistrer.totalCents,
-                    currency: compteBanque.currency,
-                    status: 'catégorisée' as const,
-                    matchedDocId: docAEnregistrer.id,
-                    matchedDocType: 'depense' as const,
-                    categoryAccountId: docAEnregistrer.lines[0]?.accountId,
-                    journalEntryId: nouvelleEcriture.id,
-                  },
-                  ...comp.bankTransactions,
-                ]
-              : comp.bankTransactions;
-
-          return {
-            ...comp,
-            purchaseDocuments: existe
-              ? comp.purchaseDocuments.map((d) => (d.id === docAEnregistrer.id ? docAEnregistrer : d))
-              : [docAEnregistrer, ...comp.purchaseDocuments],
-            journalEntries: nouvelleEcriture
-              ? ajouterEcritureScellee(comp.journalEntries, nouvelleEcriture)
-              : comp.journalEntries,
-            bankTransactions: txsBanqueSuppl,
-            settings: {
-              ...comp.settings,
-              onboardingSteps: { ...comp.settings.onboardingSteps, firstExpense: true },
-            },
-            auditLogs: ajouterJournalAuditScelle(
-              comp.auditLogs,
-              ctx.creerAudit(
-                existe ? 'modification' : 'création',
-                "Document d'achat",
-                docAEnregistrer.id,
-                docAEnregistrer.number,
-                `Statut : ${docAEnregistrer.status}`
-              )
-            ),
-          };
-        }, true);
-
-        etat.afficherNotification({
-          title: approbationRequise
-            ? traduire('notifications.docSoumisApprobation', { num: docAEnregistrer.number })
-            : traduire('notifications.docComptabilise', { num: docAEnregistrer.number }),
-          variant: approbationRequise ? 'info' : 'succes',
-          canUndo: true,
-        });
+        if (afficherSucces) {
+          etat.afficherNotification({
+            title: enAttenteApprobation
+              ? traduire('notifications.docSoumisApprobation', { num: resultatServeur.number || doc.number })
+              : resultatServeur.journalEntryId
+                ? traduire('notifications.docComptabilise', { num: resultatServeur.number || doc.number })
+                : traduire('notifications.docEnregistre', { num: resultatServeur.number || doc.number }),
+            variant: enAttenteApprobation ? 'info' : 'succes',
+          });
+        }
         return { ok: true };
       } catch (err) {
-        const notifDict = obtenirDictionnaire().notifications;
         const msg = err instanceof Error ? err.message : notifDict.erreurComptable;
         etat.afficherNotification({
           title: notifDict.enregistrementRefuse,
@@ -175,14 +130,31 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
       }
     },
 
-    approuverDocumentAchat: (docId) => {
+    approuverDocumentAchat: async (docId) => {
       const etat = ctx.lireEtat();
+      const notifDict = obtenirDictionnaire().notifications;
       const doc = etat.obtenirEntrepriseActive().purchaseDocuments.find((d) => d.id === docId);
-      if (!doc) return { ok: false, error: obtenirDictionnaire().notifications.documentIntrouvable };
-      return etat.enregistrerDocumentAchat(
-        { ...doc, status: doc.type === 'depense' ? 'payée' : 'approuvée' },
-        true
-      );
+      if (!doc) return { ok: false, error: notifDict.documentIntrouvable };
+      try {
+        const resultatServeur = await clientApi.approuverDocumentAchatServeur(docId);
+        if (!resultatServeur.ok) {
+          throw new Error(resultatServeur.error || notifDict.erreurComptable);
+        }
+        await etat.initialiserDepuisApi();
+        etat.afficherNotification({
+          title: traduire('notifications.docComptabilise', { num: doc.number }),
+          variant: 'succes',
+        });
+        return { ok: true };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : notifDict.erreurComptable;
+        etat.afficherNotification({
+          title: notifDict.enregistrementRefuse,
+          description: message,
+          variant: 'erreur',
+        });
+        return { ok: false, error: message };
+      }
     },
 
     enregistrerPaiementFournisseur: (paiement) => {
@@ -409,7 +381,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
       }
     },
 
-    convertirBonCommandeEnFacture: (poId, date) => {
+    convertirBonCommandeEnFacture: async (poId, date) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const bc = (entreprise.purchaseOrders || []).find((p) => p.id === poId);
@@ -510,7 +482,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
           return { ok: false, error: msg };
         }
       } else {
-        const res = etat.enregistrerDocumentAchat(factureFourn, true);
+        const res = await etat.enregistrerDocumentAchat(factureFourn, true);
         if (!res.ok) return res;
         ctx.modifierEntrepriseActive((comp) => ({
           ...comp,
@@ -799,7 +771,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
       }
     },
 
-    comptabiliserLotDepenses: (lignes) => {
+    comptabiliserLotDepenses: async (lignes) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
       const valides = lignes.filter((r) => r.vendorId && r.amountCents > 0);
@@ -849,7 +821,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
           status: 'payée',
           createdAt: new Date().toISOString(),
         };
-        const res = etat.enregistrerDocumentAchat(pdoc, true);
+        const res = await etat.enregistrerDocumentAchat(pdoc, true);
         if (!res.ok) return { ok: false, created: creees, error: res.error };
         creees += 1;
       }
