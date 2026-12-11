@@ -20,6 +20,12 @@ import {
   calculerCompteResultat,
   calculerFluxTresorerie,
 } from '../moteur/moteurComptable';
+import { calculerRapportsOperationnels } from '../moteur/rapportsOperationnels';
+import {
+  SectionVentesAchatsRapports,
+  type FluxRapportOperationnel,
+  type VueRapportOperationnel,
+} from '../composants/rapports/SectionVentesAchatsRapports';
 import type { VueRapportEnregistree } from '../types/comptabilite';
 import {
   exporterVersCsv,
@@ -84,6 +90,10 @@ export function PageRapports() {
   const [newViewName, setNewViewName] = useState('');
   const [favorites, setFavorites] = useState<string[]>(['resultat', 'bilan']);
   const [customCols, setCustomCols] = useState({ code: true, nature: true, debit: true, credit: true, net: true });
+  const [opFlux, setOpFlux] = useState<FluxRapportOperationnel>('ventes');
+  const [opVue, setOpVue] = useState<VueRapportOperationnel>('article');
+  const [opIncludePos, setOpIncludePos] = useState(true);
+  const [opRecherche, setOpRecherche] = useState('');
 
   const pnl = useMemo(
     () =>
@@ -153,6 +163,46 @@ export function PageRapports() {
     [company.costCenters, company.accounts, company.journalEntries, startDate, endDate]
   );
 
+  const operationalReports = useMemo(
+    () =>
+      calculerRapportsOperationnels({
+        salesDocuments: company.salesDocuments || [],
+        purchaseDocuments: company.purchaseDocuments || [],
+        products: company.products || [],
+        customers: company.customers || [],
+        vendors: company.vendors || [],
+        accounts: company.accounts || [],
+        options: {
+          startDate,
+          endDate,
+          locationId: locationId || undefined,
+          costCenterId: costCenterId || undefined,
+          includePos: opIncludePos,
+          uncategorizedLabel: rp.nonCategorise,
+          walkInCustomerLabel: rp.clientComptoir,
+          unknownVendorLabel: rp.fournisseurInconnu,
+          shippingItemLabel: rp.fraisLivraison,
+        },
+      }),
+    [
+      company.salesDocuments,
+      company.purchaseDocuments,
+      company.products,
+      company.customers,
+      company.vendors,
+      company.accounts,
+      startDate,
+      endDate,
+      locationId,
+      costCenterId,
+      opIncludePos,
+      rp.nonCategorise,
+      rp.clientComptoir,
+      rp.fournisseurInconnu,
+      rp.fraisLivraison,
+    ]
+  );
+
   const pctCa = (valCents: number) =>
     pnl.totalRevenueCents > 0 ? `${((valCents / pnl.totalRevenueCents) * 100).toFixed(1)} %` : '—';
 
@@ -170,6 +220,128 @@ export function PageRapports() {
 
   const handleExportCurrent = (fmt: 'pdf' | 'excel' | 'csv') => {
     const colMontant = t('rapports.exportMontantCol', '', { devise: baseCurrency });
+    if (tab === 'ventes_achats') {
+      const bloc = opFlux === 'ventes' ? operationalReports.sales : operationalReports.purchases;
+      const q = opRecherche.trim().toLowerCase();
+      const vueSuffix =
+        opVue === 'article' ? 'article' : opVue === 'categorie' ? 'categorie' : opFlux === 'ventes' ? 'client' : 'fournisseur';
+      const baseFilename = `${opFlux}_par_${vueSuffix}`;
+      const titrePdf =
+        opFlux === 'ventes'
+          ? `${rp.fluxVentes} - ${opVue === 'article' ? rp.parArticle : opVue === 'categorie' ? rp.parCategorie : rp.parClient}`
+          : `${rp.fluxAchats} - ${opVue === 'article' ? rp.parArticle : opVue === 'categorie' ? rp.parCategorie : rp.parFournisseur}`;
+      const sousTitrePdf = t('rapports.duAu', '', {
+        debut: formaterDateFr(startDate),
+        fin: formaterDateFr(endDate),
+      });
+
+      if (opVue === 'article') {
+        const filtered = q
+          ? bloc.byItem.filter(
+              (r) =>
+                r.name.toLowerCase().includes(q) ||
+                r.sku.toLowerCase().includes(q) ||
+                r.category.toLowerCase().includes(q)
+            )
+          : bloc.byItem;
+        const rows = filtered.map((r) => ({
+          [rp.colSkuCode]: r.sku,
+          [rp.colArticle]: r.name,
+          [rp.colCategorie]: r.category,
+          [rp.colQte]: r.quantity,
+          [rp.colPuMoyen]: depuisCentimes(r.averageUnitPriceCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colNbDocs]: r.documentCount,
+          [rp.colTotalHt]: depuisCentimes(r.subtotalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTaxes]: depuisCentimes(r.taxCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTotalTtc]: depuisCentimes(r.totalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colPartPct]: `${r.sharePercent.toFixed(1)}%`,
+        }));
+        if (fmt === 'excel') exporterVersExcel(`${baseFilename}.xlsx`, titrePdf, rows);
+        else if (fmt === 'csv') exporterVersCsv(`${baseFilename}.csv`, rows);
+        else
+          genererPdfRapportSimple({
+            title: titrePdf,
+            subtitle: sousTitrePdf,
+            companyName: company.settings.name,
+            columns: [rp.colSkuCode, rp.colArticle, rp.colCategorie, rp.colQte, rp.colTotalHt, rp.colPartPct],
+            rows: filtered.map((r) => [
+              r.sku,
+              r.name,
+              r.category,
+              String(r.quantity),
+              formaterMontant(r.subtotalCents, baseCurrency),
+              `${r.sharePercent.toFixed(1)}%`,
+            ]),
+          });
+      } else if (opVue === 'categorie') {
+        const filtered = q
+          ? bloc.byCategory.filter((r) => r.category.toLowerCase().includes(q))
+          : bloc.byCategory;
+        const rows = filtered.map((r) => ({
+          [rp.colCategorie]: r.category,
+          [rp.colNbArticles]: r.itemCount,
+          [rp.colNbDocs]: r.documentCount,
+          [rp.colQte]: r.quantity,
+          [rp.colTotalHt]: depuisCentimes(r.subtotalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTaxes]: depuisCentimes(r.taxCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTotalTtc]: depuisCentimes(r.totalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colPartPct]: `${r.sharePercent.toFixed(1)}%`,
+        }));
+        if (fmt === 'excel') exporterVersExcel(`${baseFilename}.xlsx`, titrePdf, rows);
+        else if (fmt === 'csv') exporterVersCsv(`${baseFilename}.csv`, rows);
+        else
+          genererPdfRapportSimple({
+            title: titrePdf,
+            subtitle: sousTitrePdf,
+            companyName: company.settings.name,
+            columns: [rp.colCategorie, rp.colNbArticles, rp.colQte, rp.colTotalHt, rp.colTotalTtc, rp.colPartPct],
+            rows: filtered.map((r) => [
+              r.category,
+              String(r.itemCount),
+              String(r.quantity),
+              formaterMontant(r.subtotalCents, baseCurrency),
+              formaterMontant(r.totalCents, baseCurrency),
+              `${r.sharePercent.toFixed(1)}%`,
+            ]),
+          });
+      } else {
+        const filtered = q
+          ? bloc.byParty.filter(
+              (r) => r.name.toLowerCase().includes(q) || r.code.toLowerCase().includes(q)
+            )
+          : bloc.byParty;
+        const colTiers = opFlux === 'ventes' ? rp.colClient : rp.colFournisseur;
+        const rows = filtered.map((r) => ({
+          [rp.colCode]: r.code,
+          [colTiers]: r.name,
+          [rp.colNbDocs]: r.documentCount,
+          [rp.colQte]: r.quantity,
+          [rp.colTotalHt]: depuisCentimes(r.subtotalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTaxes]: depuisCentimes(r.taxCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colTotalTtc]: depuisCentimes(r.totalCents, baseCurrency).toFixed(baseDecimals),
+          [rp.colPartPct]: `${r.sharePercent.toFixed(1)}%`,
+        }));
+        if (fmt === 'excel') exporterVersExcel(`${baseFilename}.xlsx`, titrePdf, rows);
+        else if (fmt === 'csv') exporterVersCsv(`${baseFilename}.csv`, rows);
+        else
+          genererPdfRapportSimple({
+            title: titrePdf,
+            subtitle: sousTitrePdf,
+            companyName: company.settings.name,
+            columns: [rp.colCode, colTiers, rp.colNbDocs, rp.colQte, rp.colTotalHt, rp.colPartPct],
+            rows: filtered.map((r) => [
+              r.code,
+              r.name,
+              String(r.documentCount),
+              String(r.quantity),
+              formaterMontant(r.subtotalCents, baseCurrency),
+              `${r.sharePercent.toFixed(1)}%`,
+            ]),
+          });
+      }
+      return;
+    }
+
     if (tab === 'bilan') {
       const rows = [
         ...balanceSheet.currentAssets.map((r) => ({ [rp.exportSectionCol]: rp.actifCourant, [rp.exportCompteCol]: `${r.code} ${r.name}`, [colMontant]: depuisCentimes(r.netBalanceCents, baseCurrency).toFixed(baseDecimals) })),
@@ -357,7 +529,11 @@ export function PageRapports() {
                     newViewName.trim() ||
                     t('rapports.vueParDefaut', '', { tab, date: formaterDateFr(endDate) });
                   const reportTab: VueRapportEnregistree['reportTab'] =
-                    tab === 'bilan' || tab === 'tresorerie' || tab === 'constructeur' || tab === 'analytique'
+                    tab === 'bilan' ||
+                    tab === 'tresorerie' ||
+                    tab === 'constructeur' ||
+                    tab === 'analytique' ||
+                    tab === 'ventes_achats'
                       ? tab
                       : 'resultat';
                   enregistrerVueRapport({
@@ -385,6 +561,7 @@ export function PageRapports() {
         onChange={(id) => definirSousOnglet(id)}
         tabs={[
           { id: 'resultat', label: rp.tabResultat },
+          { id: 'ventes_achats', label: rp.tabVentesAchats },
           { id: 'bilan', label: rp.tabBilan },
           { id: 'tresorerie', label: rp.tabTresorerie },
           { id: 'analytique', label: rp.tabAnalytique },
@@ -816,6 +993,24 @@ export function PageRapports() {
             )}
           </Carte>
         </div>
+      )}
+
+      {/* 5. VENTES & ACHATS (PAR ARTICLE, CATÉGORIE, CLIENT / FOURNISSEUR) */}
+      {tab === 'ventes_achats' && (
+        <SectionVentesAchatsRapports
+          resultat={operationalReports}
+          flux={opFlux}
+          onChangeFlux={setOpFlux}
+          vue={opVue}
+          onChangeVue={setOpVue}
+          includePos={opIncludePos}
+          onChangeIncludePos={setOpIncludePos}
+          recherche={opRecherche}
+          onChangeRecherche={setOpRecherche}
+          baseCurrency={baseCurrency}
+          startDate={startDate}
+          endDate={endDate}
+        />
       )}
     </div>
   );

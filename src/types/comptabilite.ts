@@ -791,7 +791,7 @@ export interface NoteFraisEmploye {
 export interface VueRapportEnregistree {
   id: string;
   name: string;
-  reportTab: 'resultat' | 'bilan' | 'tresorerie' | 'constructeur' | 'analytique';
+  reportTab: 'resultat' | 'bilan' | 'tresorerie' | 'constructeur' | 'analytique' | 'ventes_achats';
   startDate: string;
   endDate: string;
   costCenterId?: string;
