@@ -72,3 +72,20 @@ class GoogleOAuthRedirectTests(APITestCase):
             token_data["redirect_uri"],
             "https://www.clairlivre.test/api/v1/auth/google/callback/",
         )
+
+    @patch("apps.utilisateurs.views.http_requests.post")
+    def test_callback_google_journalise_le_motif_sans_le_code_oauth(self, mock_post):
+        login_response = self.client.get("/api/v1/auth/google/login/", {"flow": "login"})
+        state = parse_qs(urlparse(login_response["Location"]).query)["state"][0]
+        mock_post.return_value.status_code = 400
+        mock_post.return_value.json.return_value = {"error": "invalid_grant"}
+
+        with self.assertLogs("clairlivre.auth", level="WARNING") as logs:
+            response = self.client.get(
+                "/api/v1/auth/google/callback/",
+                {"code": "authorization-code-secret", "state": state},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("invalid_grant", logs.output[0])
+        self.assertNotIn("authorization-code-secret", logs.output[0])

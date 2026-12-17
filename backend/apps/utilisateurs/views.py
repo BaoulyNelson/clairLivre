@@ -2649,6 +2649,20 @@ class GoogleOAuthCallbackView(APIView):
             return _rediriger_frontend_google_erreur("Impossible de joindre Google pour finaliser la connexion.")
 
         if token_response.status_code != status.HTTP_200_OK:
+            try:
+                token_error_payload = token_response.json()
+            except ValueError:
+                token_error_payload = {}
+            google_error = (
+                token_error_payload.get("error")
+                if isinstance(token_error_payload, dict)
+                else None
+            )
+            logger.warning(
+                "Échange du code OAuth Google refusé (HTTP %s, erreur=%s).",
+                token_response.status_code,
+                google_error or "inconnue",
+            )
             return _rediriger_frontend_google_erreur("Google a refusé le code de connexion.")
 
         try:
