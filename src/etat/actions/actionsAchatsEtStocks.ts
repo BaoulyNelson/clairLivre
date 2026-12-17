@@ -369,15 +369,40 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
     comptabiliserLotDepenses: async (lignes) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
-      const valides = lignes.filter((r) => r.vendorId && r.amountCents > 0);
-      if (valides.length === 0) {
+      const notifDict = obtenirDictionnaire().notifications;
+      const lignesAvecMontant = lignes.filter((r) => r.vendorId && r.amountCents > 0);
+      if (lignesAvecMontant.length === 0) {
+        etat.afficherNotification({
+          title: notifDict.aucuneDepenseValide,
+          variant: 'erreur',
+        });
         return {
           ok: false,
           created: 0,
-          error: obtenirDictionnaire().notifications.aucuneDepenseValide,
+          error: notifDict.aucuneDepenseValide,
         };
       }
-
+      if (entreprise.bankAccounts.length === 0 || lignesAvecMontant.some((r) => !r.bankAccountId)) {
+        const error = obtenirDictionnaire().modalesTx.encaissement.aucunCompteTresorerieConfigure;
+        etat.afficherNotification({
+          title: error,
+          variant: 'erreur',
+        });
+        return { ok: false, created: 0, error };
+      }
+      const valides = lignesAvecMontant.filter(
+        (r) =>
+          r.accountId &&
+          entreprise.accounts.some((account) => account.id === r.accountId && account.nature === 'charges') &&
+          entreprise.bankAccounts.some((account) => account.id === r.bankAccountId)
+      );
+      if (valides.length !== lignesAvecMontant.length) {
+        etat.afficherNotification({
+          title: notifDict.erreurComptable,
+          variant: 'erreur',
+        });
+        return { ok: false, created: 0, error: notifDict.erreurComptable };
+      }
       let creees = 0;
       for (const r of valides) {
         const tr = entreprise.taxRates.find((t) => t.id === r.taxRateId);
@@ -393,7 +418,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
           currency: entreprise.settings.primaryCurrency,
           exchangeRate: 1,
           paymentMethod: 'virement',
-          bankAccountId: r.bankAccountId || entreprise.bankAccounts[0]?.id,
+          bankAccountId: r.bankAccountId,
           lines: [
             {
               id: identifiantSuivantMoteur('pl'),
@@ -402,7 +427,7 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
               unitPriceCents: r.amountCents,
               discountPercent: 0,
               taxRateId: r.taxRateId,
-              accountId: r.accountId || 'acc_6140',
+              accountId: r.accountId,
               subtotalCents: r.amountCents,
               taxCents: taxe,
               totalCents: r.amountCents + taxe,
@@ -417,7 +442,13 @@ export function creerActionsAchatsEtStocks(ctx: ContexteActionsMagasin): Actions
           createdAt: new Date().toISOString(),
         };
         const res = await etat.enregistrerDocumentAchat(pdoc, true);
-        if (!res.ok) return { ok: false, created: creees, error: res.error };
+        if (!res.ok) {
+          etat.afficherNotification({
+            title: res.error || notifDict.erreurComptable,
+            variant: 'erreur',
+          });
+          return { ok: false, created: creees, error: res.error };
+        }
         creees += 1;
       }
       return { ok: true, created: creees };

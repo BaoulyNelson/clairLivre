@@ -56,7 +56,7 @@ export function OngletNotesFrais() {
   );
   const [projetId, setProjetId] = useState('');
   const [description, setDescription] = useState('');
-  const [montantHt, setMontantHt] = useState('150');
+  const [montantHt, setMontantHt] = useState('');
 
   const [cibleRemboursement, setCibleRemboursement] = useState<NoteFraisEmploye | null>(null);
   const [banqueRemboursementId, setBanqueRemboursementId] = useState(entreprise.bankAccounts[0]?.id || '');

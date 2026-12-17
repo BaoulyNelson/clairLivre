@@ -1331,7 +1331,13 @@ export function ModaleEditeurAchat({
   docType: TypeDocumentAchat;
   onClose: () => void;
 }) {
-  const { obtenirEntrepriseActive, enregistrerDocumentAchat, ajouterPieceJointe, afficherNotification } = utiliserMagasinApplication();
+  const {
+    obtenirEntrepriseActive,
+    enregistrerDocumentAchat,
+    ajouterPieceJointe,
+    currentUserName,
+    afficherNotification,
+  } = utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
@@ -1345,11 +1351,12 @@ export function ModaleEditeurAchat({
   const [compteBancaireId, setCompteBancaireId] = useState(entreprise.bankAccounts[0]?.id || '');
   const [compteId, setCompteId] = useState(entreprise.vendors[0]?.defaultExpenseAccountId || 'acc_6140');
   const [description, setDescription] = useState(dict.modalesTx.achat.descriptionDefaut);
-  const [saisieMontant, setSaisieMontant] = useState('8500');
+  const [saisieMontant, setSaisieMontant] = useState('');
   const [tauxTaxeId, setTauxTaxeId] = useState(defaultTaxId);
   const [estRefacturable, setEstRefacturable] = useState(false);
   const [clientRefacturableId, setClientRefacturableId] = useState(entreprise.customers[0]?.id || '');
-  const [statutOcr, setStatutOcr] = useState<string | null>(null);
+  const [attachmentId, setAttachmentId] = useState<string>();
+  const [statutPieceJointe, setStatutPieceJointe] = useState<string | null>(null);
 
   const fournisseur = entreprise.vendors.find((v) => v.id === fournisseurId);
   const devise = fournisseur?.currency || baseCurrency;
@@ -1371,33 +1378,17 @@ export function ModaleEditeurAchat({
     isWithholding: taxe?.isWithholding,
   });
 
-  // Simulation d'extraction OCR lors du dépôt d'une photo ou d'un PDF de reçu
-  const gererDepotRecu = (fichier: File) => {
-    const fournisseurSimule = entreprise.vendors[Math.floor(fichier.name.length) % entreprise.vendors.length];
-    const montantSimule = 14_250;
-    const devOcr = fournisseurSimule.currency || baseCurrency;
-    setFournisseurId(fournisseurSimule.id);
-    setCompteId(fournisseurSimule.defaultExpenseAccountId);
-    const nomFichierCourt = fichier.name.replace(/\.[^.]+$/, '');
-    const montantFmt = formaterMontant(versCentimes(montantSimule, devOcr), devOcr);
-    setDescription(t('modalesTx.achat.ocrExtraitDefaut', { nom: nomFichierCourt }));
-    setSaisieMontant(String(montantSimule));
-    setStatutOcr(
-      t('modalesTx.achat.ocrSucces', { fournisseur: fournisseurSimule.name, montant: montantFmt })
-    );
-
-    ajouterPieceJointe({
-      id: identifiantSuivantMoteur('att'),
+  const gererDepotRecu = async (fichier: File) => {
+    const resultat = await ajouterPieceJointe({
       fileName: fichier.name,
       fileType: fichier.type || 'application/pdf',
       sizeBytes: fichier.size,
       fiscalYear: entreprise.settings.fiscalYearLabel,
-      uploadedAt: new Date().toISOString(),
-      uploadedBy: dict.modalesTx.achat.utilisateurActuel,
-      extractedVendor: fournisseurSimule.name,
-      extractedDate: date,
-      extractedAmountCents: versCentimes(montantSimule, devOcr),
-    });
+      uploadedBy: currentUserName,
+    }, fichier);
+    if (!resultat.ok) return;
+    setAttachmentId(resultat.id);
+    setStatutPieceJointe(t('modalesTx.achat.fichierJointAjoute'));
   };
 
   const gererSoumission = async (e: React.FormEvent) => {
@@ -1439,6 +1430,7 @@ export function ModaleEditeurAchat({
       status: typeDoc === 'depense' ? 'payée' : 'approuvée',
       isBillableToCustomer: estRefacturable,
       billableCustomerId: estRefacturable ? clientRefacturableId : undefined,
+      attachmentId,
       createdAt: new Date().toISOString(),
     };
 
@@ -1484,16 +1476,16 @@ export function ModaleEditeurAchat({
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) gererDepotRecu(f);
+              if (f) void gererDepotRecu(f);
             }}
           />
           <FileUp className="w-5 h-5 mx-auto text-emerald-600 mb-1" />
           <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
             {dict.modalesTx.achat.depotRecu}
           </div>
-          {statutOcr && (
+          {statutPieceJointe && (
             <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
-              <Sparkles className="w-3.5 h-3.5" /> {statutOcr}
+              <CheckCircle2 className="w-3.5 h-3.5" /> {statutPieceJointe}
             </div>
           )}
         </label>
@@ -1576,6 +1568,8 @@ export function ModaleEditeurAchat({
             <input
               type="number"
               step={stepDevise}
+              min={stepDevise}
+              required
               value={saisieMontant}
               onChange={(e) => setSaisieMontant(e.target.value)}
               className="w-full px-2.5 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
@@ -1636,7 +1630,17 @@ export function ModaleEditeurAchat({
 
         <div className="flex justify-end gap-2">
           <BoutonSecondaire onClick={onClose}>{dict.modalesTx.achat.annuler}</BoutonSecondaire>
-          <BoutonPrincipal type="submit">{dict.modalesTx.achat.valider}</BoutonPrincipal>
+          {typeDoc === 'depense' && !compteBancaireId && (
+            <p role="alert" className="self-center text-xs text-amber-700 dark:text-amber-400">
+              {dict.modalesTx.encaissement.aucunCompteTresorerieConfigure}
+            </p>
+          )}
+          <BoutonPrincipal
+            type="submit"
+            disabled={typeDoc === 'depense' && !compteBancaireId}
+          >
+            {dict.modalesTx.achat.valider}
+          </BoutonPrincipal>
         </div>
       </form>
     </Modale>

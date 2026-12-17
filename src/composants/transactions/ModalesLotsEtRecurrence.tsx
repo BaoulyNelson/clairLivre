@@ -50,7 +50,7 @@ export function ModaleRecuVenteComptoir({ onClose }: { onClose: () => void }) {
   const pack = obtenirPackPays(entreprise.settings.countryPackCode || entreprise.settings.countryCode);
   const taxLabel = entreprise.settings.indirectTaxLabel || pack.indirectTaxName;
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const defaultTaxId = entreprise.taxRates.find((tx) => !tx.isWithholding)?.id || 'tax_exonere';
+  const defaultTaxId = entreprise.taxRates.find((tx) => !tx.isWithholding)?.id || '';
 
   const [clientId, setClientId] = useState(entreprise.customers[0]?.id || '');
   const [date, setDate] = useState(todayIso);
@@ -604,17 +604,9 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
   const [lignesVentes, setLignesVentes] = useState([
     {
       id: identifiantSuivantMoteur('bs'),
-      customerId: entreprise.customers[0]?.id || '',
-      description: dict.modalesTx.lots.defautPrestation,
-      amount: '15000',
-      taxRateId: defaultTaxId,
-      date: todayIso,
-    },
-    {
-      id: identifiantSuivantMoteur('bs'),
-      customerId: entreprise.customers[1]?.id || entreprise.customers[0]?.id || '',
-      description: dict.modalesTx.lots.defautSupport,
-      amount: '10000',
+      customerId: '',
+      description: '',
+      amount: '',
       taxRateId: defaultTaxId,
       date: todayIso,
     },
@@ -623,11 +615,11 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
   const [lignesDepenses, setLignesDepenses] = useState([
     {
       id: identifiantSuivantMoteur('be'),
-      vendorId: entreprise.vendors[0]?.id || '',
-      accountId: 'acc_6140',
-      bankAccountId: entreprise.bankAccounts[0]?.id || '',
-      description: dict.modalesTx.lots.defautFournitures,
-      amount: '4500',
+      vendorId: '',
+      accountId: '',
+      bankAccountId: '',
+      description: '',
+      amount: '',
       taxRateId: defaultTaxId,
       date: todayIso,
     },
@@ -714,12 +706,14 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                   <tr key={r.id}>
                     <td className="p-1.5">
                       <select
+                        required
                         value={r.customerId}
                         onChange={(e) =>
                           setLignesVentes((prev) => prev.map((x) => (x.id === r.id ? { ...x, customerId: e.target.value } : x)))
                         }
                         className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
+                        <option value="" disabled>{dict.modalesTx.lots.colClient}</option>
                         {entreprise.customers.map((c) => (
                           <option key={c.id} value={c.id}>{c.name}</option>
                         ))}
@@ -728,6 +722,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                     <td className="p-1.5">
                       <input
                         type="date"
+                        required
                         value={r.date}
                         onChange={(e) =>
                           setLignesVentes((prev) => prev.map((x) => (x.id === r.id ? { ...x, date: e.target.value } : x)))
@@ -737,6 +732,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                     </td>
                     <td className="p-1.5">
                       <input
+                        required
                         value={r.description}
                         onChange={(e) =>
                           setLignesVentes((prev) => prev.map((x) => (x.id === r.id ? { ...x, description: e.target.value } : x)))
@@ -748,6 +744,8 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                       <input
                         type="number"
                         step={baseStep}
+                        min={baseStep}
+                        required
                         value={r.amount}
                         onChange={(e) =>
                           setLignesVentes((prev) => prev.map((x) => (x.id === r.id ? { ...x, amount: e.target.value } : x)))
@@ -763,6 +761,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                         }
                         className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
+                        <option value="">{dict.modalesTx.lots.colTaxe}</option>
                         {entreprise.taxRates.filter((tx) => !tx.isWithholding).map((tx) => (
                           <option key={tx.id} value={tx.id}>{tx.name}</option>
                         ))}
@@ -791,6 +790,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                   <th className="px-2 py-2 text-left">{dict.modalesTx.lots.colCompteCharge}</th>
                   <th className="px-2 py-2 text-left">{dict.modalesTx.lots.colLibelle}</th>
                   <th className="px-2 py-2 text-right">{dict.modalesTx.lots.colMontantHt}</th>
+                  <th className="px-2 py-2 text-left">{dict.modalesTx.lots.colTaxe}</th>
                   <th className="px-2 py-2 text-left">{dict.modalesTx.lots.colPayePar}</th>
                   <th className="px-2 py-2 w-8" />
                 </tr>
@@ -800,12 +800,14 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                   <tr key={r.id}>
                     <td className="p-1.5">
                       <select
+                        required
                         value={r.vendorId}
                         onChange={(e) =>
                           setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, vendorId: e.target.value } : x)))
                         }
                         className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
+                        <option value="" disabled>{dict.modalesTx.lots.colFournisseur}</option>
                         {entreprise.vendors.map((v) => (
                           <option key={v.id} value={v.id}>{v.name}</option>
                         ))}
@@ -813,12 +815,14 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                     </td>
                     <td className="p-1.5">
                       <select
+                        required
                         value={r.accountId}
                         onChange={(e) =>
                           setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, accountId: e.target.value } : x)))
                         }
                         className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
+                        <option value="" disabled>{dict.modalesTx.lots.colCompteCharge}</option>
                         {entreprise.accounts.filter((a) => a.nature === 'charges').map((a) => (
                           <option key={a.id} value={a.id}>{a.code} {a.name}</option>
                         ))}
@@ -826,6 +830,7 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                     </td>
                     <td className="p-1.5">
                       <input
+                        required
                         value={r.description}
                         onChange={(e) =>
                           setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, description: e.target.value } : x)))
@@ -837,6 +842,8 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                       <input
                         type="number"
                         step={baseStep}
+                        min={baseStep}
+                        required
                         value={r.amount}
                         onChange={(e) =>
                           setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, amount: e.target.value } : x)))
@@ -846,12 +853,28 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                     </td>
                     <td className="p-1.5">
                       <select
+                        value={r.taxRateId}
+                        onChange={(e) =>
+                          setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, taxRateId: e.target.value } : x)))
+                        }
+                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                      >
+                        <option value="">{dict.modalesTx.lots.colTaxe}</option>
+                        {entreprise.taxRates.filter((tx) => !tx.isWithholding).map((tx) => (
+                          <option key={tx.id} value={tx.id}>{tx.name}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="p-1.5">
+                      <select
+                        required
                         value={r.bankAccountId}
                         onChange={(e) =>
                           setLignesDepenses((prev) => prev.map((x) => (x.id === r.id ? { ...x, bankAccountId: e.target.value } : x)))
                         }
                         className="w-full px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
+                        <option value="" disabled>{dict.modalesTx.lots.colPayePar}</option>
                         {entreprise.bankAccounts.map((b) => (
                           <option key={b.id} value={b.id}>{b.name}</option>
                         ))}
@@ -883,9 +906,9 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                   ...prev,
                   {
                     id: identifiantSuivantMoteur('bs'),
-                    customerId: entreprise.customers[0]?.id || '',
-                    description: dict.modalesTx.lots.defautComplementaire,
-                    amount: '5000',
+                    customerId: '',
+                    description: '',
+                    amount: '',
                     taxRateId: defaultTaxId,
                     date: todayIso,
                   },
@@ -895,11 +918,11 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
                   ...prev,
                   {
                     id: identifiantSuivantMoteur('be'),
-                    vendorId: entreprise.vendors[0]?.id || '',
-                    accountId: 'acc_6140',
-                    bankAccountId: entreprise.bankAccounts[0]?.id || '',
-                    description: dict.modalesTx.lots.defautDepenseCourante,
-                    amount: '2500',
+                    vendorId: '',
+                    accountId: '',
+                    bankAccountId: '',
+                    description: '',
+                    amount: '',
                     taxRateId: defaultTaxId,
                     date: todayIso,
                   },
@@ -912,13 +935,18 @@ export function ModaleSaisieParLots({ onClose }: { onClose: () => void }) {
 
           <div className="flex items-center gap-2">
             <BoutonSecondaire onClick={onClose}>{dict.modalesTx.lots.annuler}</BoutonSecondaire>
-            <BoutonPrincipal type="submit">
+            <BoutonPrincipal type="submit" disabled={mode === 'depenses' && entreprise.bankAccounts.length === 0}>
               {t('modalesTx.lots.validerLot', {
                 count: mode === 'factures' ? lignesVentes.length : lignesDepenses.length,
               })}
             </BoutonPrincipal>
           </div>
         </div>
+        {mode === 'depenses' && entreprise.bankAccounts.length === 0 && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300">
+            {dict.modalesTx.encaissement.aucunCompteTresorerieConfigure}
+          </p>
+        )}
       </form>
     </Modale>
   );
@@ -934,7 +962,7 @@ export function ModaleModeleRecurrent({ onClose }: { onClose: () => void }) {
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const defaultTaxId = entreprise.taxRates.find((tx) => !tx.isWithholding)?.id || 'tax_exonere';
+  const defaultTaxId = entreprise.taxRates.find((tx) => !tx.isWithholding)?.id || '';
 
   const [nom, setNom] = useState('');
   const [categorieDoc, setCategorieDoc] = useState<ModeleRecurrent['docCategory']>('facture');
@@ -942,9 +970,12 @@ export function ModaleModeleRecurrent({ onClose }: { onClose: () => void }) {
   const [prochaineDate, setProchaineDate] = useState(todayIso);
   const [contactId, setContactId] = useState(entreprise.customers[0]?.id || '');
   const [description, setDescription] = useState(dict.modalesTx.recurrent.abonnementDefaut);
-  const [montant, setMontant] = useState('25000');
+  const [montant, setMontant] = useState('');
   const [tauxTaxeId, setTauxTaxeId] = useState(defaultTaxId);
-  const [compteId, setCompteId] = useState('acc_4120');
+  const [compteId, setCompteId] = useState(
+    entreprise.accounts.find((account) => account.nature === 'produits')?.id || ''
+  );
+  const [compteCreditId, setCompteCreditId] = useState('');
 
   const estVente = categorieDoc === 'facture';
   const contacts = estVente ? entreprise.customers : entreprise.vendors;
@@ -991,8 +1022,8 @@ export function ModaleModeleRecurrent({ onClose }: { onClose: () => void }) {
       journalLines:
         categorieDoc === 'ecriture'
           ? [
-              { accountId: 'acc_6110', description: description || nom.trim(), debitCents: sousTotalCentimes, creditCents: 0 },
-              { accountId: 'acc_4860', description: description || nom.trim(), debitCents: 0, creditCents: sousTotalCentimes },
+              { accountId: compteId, description: description || nom.trim(), debitCents: sousTotalCentimes, creditCents: 0 },
+              { accountId: compteCreditId, description: description || nom.trim(), debitCents: 0, creditCents: sousTotalCentimes },
             ]
           : undefined,
       memo: description || nom.trim(),
@@ -1031,12 +1062,17 @@ export function ModaleModeleRecurrent({ onClose }: { onClose: () => void }) {
               onChange={(e) => {
                 const suivant = e.target.value as ModeleRecurrent['docCategory'];
                 setCategorieDoc(suivant);
-                if (suivant === 'facture') {
+                if (suivant === 'ecriture') {
+                  setCompteId('');
+                  setCompteCreditId('');
+                } else if (suivant === 'facture') {
                   setContactId(entreprise.customers[0]?.id || '');
-                  setCompteId('acc_4120');
+                  setCompteId(entreprise.accounts.find((account) => account.nature === 'produits')?.id || '');
+                  setCompteCreditId('');
                 } else {
                   setContactId(entreprise.vendors[0]?.id || '');
-                  setCompteId('acc_6110');
+                  setCompteId(entreprise.accounts.find((account) => account.nature === 'charges')?.id || '');
+                  setCompteCreditId('');
                 }
               }}
               className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
@@ -1105,38 +1141,83 @@ export function ModaleModeleRecurrent({ onClose }: { onClose: () => void }) {
             <input
               type="number"
               step={baseStep}
+              min={baseStep}
               required
               value={montant}
               onChange={(e) => setMontant(e.target.value)}
               className="w-full px-2.5 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
           </div>
-          <div>
-            <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.compteLabel}</label>
-            <select
-              value={compteId}
-              onChange={(e) => setCompteId(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              {entreprise.accounts
-                .filter((a) => (estVente ? a.nature === 'produits' : a.nature === 'charges'))
-                .map((a) => (
-                  <option key={a.id} value={a.id}>{a.code} {a.name}</option>
-                ))}
-            </select>
-          </div>
-          <div>
-            <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.taxeLabel}</label>
-            <select
-              value={tauxTaxeId}
-              onChange={(e) => setTauxTaxeId(e.target.value)}
-              className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              {entreprise.taxRates.filter((tx) => !tx.isWithholding).map((tx) => (
-                <option key={tx.id} value={tx.id}>{tx.name}</option>
-              ))}
-            </select>
-          </div>
+          {categorieDoc === 'ecriture' ? (
+            <>
+              <div>
+                <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.compteDebitLabel}</label>
+                <select
+                  required
+                  value={compteId}
+                  onChange={(e) => setCompteId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="" disabled>{dict.modalesTx.recurrent.selectionnerCompte}</option>
+                  {entreprise.accounts.map((account) => (
+                    <option key={account.id} value={account.id} disabled={account.id === compteCreditId}>
+                      {account.code} {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.compteCreditLabel}</label>
+                <select
+                  required
+                  value={compteCreditId}
+                  onChange={(e) => setCompteCreditId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="" disabled>{dict.modalesTx.recurrent.selectionnerCompte}</option>
+                  {entreprise.accounts.map((account) => (
+                    <option key={account.id} value={account.id} disabled={account.id === compteId}>
+                      {account.code} {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.compteLabel}</label>
+                <select
+                  required
+                  value={compteId}
+                  onChange={(e) => setCompteId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="" disabled>{dict.modalesTx.recurrent.selectionnerCompte}</option>
+                  {entreprise.accounts
+                    .filter((account) => account.nature === (estVente ? 'produits' : 'charges'))
+                    .map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {account.code} {account.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{dict.modalesTx.recurrent.taxeLabel}</label>
+                <select
+                  value={tauxTaxeId}
+                  onChange={(e) => setTauxTaxeId(e.target.value)}
+                  className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="">{dict.modalesTx.recurrent.sansTaxe}</option>
+                  {entreprise.taxRates.filter((tx) => !tx.isWithholding).map((tx) => (
+                    <option key={tx.id} value={tx.id}>{tx.name}</option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
         </div>
 
         <div className="flex justify-end gap-2 pt-2">

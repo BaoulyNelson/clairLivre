@@ -38,6 +38,7 @@ class LigneEcritureSerializer(serializers.ModelSerializer):
         model = LigneEcriture
         fields = [
             "id",
+            "line_index",
             "account",
             "account_code",
             "account_name",
@@ -54,6 +55,7 @@ class LigneEcritureSerializer(serializers.ModelSerializer):
             "project_id",
             "tax_rate_id",
         ]
+        read_only_fields = ["line_index"]
 
     def validate(self, attrs: dict) -> dict:
         entreprise = obtenir_entreprise_contexte(self)

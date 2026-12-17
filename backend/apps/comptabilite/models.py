@@ -128,8 +128,8 @@ class EcritureComptable(ModeleEntreprise):
         )
         ecriture._creation_via_service = True
         ecriture.save(force_insert=True)
-        for ligne in lignes_actives:
-            LigneEcriture.objects.create(ecriture=ecriture, **ligne)
+        for line_index, ligne in enumerate(lignes_actives):
+            LigneEcriture.objects.create(ecriture=ecriture, line_index=line_index, **ligne)
 
         charge = json.dumps(
             {
@@ -187,6 +187,7 @@ class LigneEcriture(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     ecriture = models.ForeignKey(EcritureComptable, on_delete=models.CASCADE, related_name="lines")
     account = models.ForeignKey(CompteComptable, on_delete=models.PROTECT)
+    line_index = models.PositiveSmallIntegerField(default=0)
     account_code = models.CharField(max_length=20)
     account_name = models.CharField(max_length=160)
     description = models.CharField(max_length=255, blank=True, default="")
@@ -203,6 +204,7 @@ class LigneEcriture(models.Model):
     tax_rate_id = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
+        ordering = ["line_index", "id"]
         constraints = [
             models.CheckConstraint(
                 check=(

@@ -514,13 +514,28 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
     comptabiliserLotFacturesVente: async (lignes) => {
       const etat = ctx.lireEtat();
       const entreprise = etat.obtenirEntrepriseActive();
+      const notifDict = obtenirDictionnaire().notifications;
       const valides = lignes.filter((r) => r.customerId && r.amountCents > 0);
       if (valides.length === 0) {
+        etat.afficherNotification({
+          title: notifDict.aucuneLigneFacturer,
+          variant: 'erreur',
+        });
         return {
           ok: false,
           created: 0,
-          error: obtenirDictionnaire().notifications.aucuneLigneFacturer,
+          error: notifDict.aucuneLigneFacturer,
         };
+      }
+      const compteVente =
+        entreprise.accounts.find((account) => account.code === '4120' && account.nature === 'produits') ||
+        entreprise.accounts.find((account) => account.code.startsWith('41') && account.nature === 'produits');
+      if (!compteVente) {
+        etat.afficherNotification({
+          title: notifDict.erreurComptable,
+          variant: 'erreur',
+        });
+        return { ok: false, created: 0, error: notifDict.erreurComptable };
       }
 
       let creees = 0;
@@ -546,7 +561,7 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
               unitPriceCents: r.amountCents,
               discountPercent: 0,
               taxRateId: r.taxRateId,
-              accountId: 'acc_4120',
+              accountId: compteVente.id,
               subtotalCents: r.amountCents,
               taxCents: taxe,
               totalCents: r.amountCents + taxe,
@@ -566,7 +581,13 @@ export function creerActionsVentes(ctx: ContexteActionsMagasin): ActionsVentes {
           createdAt: new Date().toISOString(),
         };
         const res = await etat.enregistrerDocumentVente(doc, true);
-        if (!res.ok) return { ok: false, created: creees, error: res.error };
+        if (!res.ok) {
+          etat.afficherNotification({
+            title: res.error || notifDict.erreurComptable,
+            variant: 'erreur',
+          });
+          return { ok: false, created: creees, error: res.error };
+        }
         creees += 1;
       }
       return { ok: true, created: creees };

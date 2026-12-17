@@ -93,6 +93,7 @@ import {
   calculerEcartRapprochement,
   calculerFluxTresorerie,
   calculerIriMensuelCentimes,
+  calculerEmpreinteEcritureDjangoV1,
   calculerMontantsBulletinPaie,
   calculerSoldeBancaireGrandLivreCentimes,
   calculerSyntheseTaxes,
@@ -1515,7 +1516,7 @@ test('58a. La réconciliation valorise le stock comme le rapport et signale les 
       (s, p) =>
         s +
         Math.round(
-          Math.max(0, p.stockQty) * Math.max(0, Math.round(Number(p.purchaseCostCents || 0)))
+          p.stockQty * Math.max(0, Math.round(Number(p.purchaseCostCents || 0)))
         ),
       0
     );
@@ -1567,6 +1568,28 @@ test('60a. La chaîne Django vérifie les liens sans déclarer recalculables ses
   const broken = verifierChaineEcritures([first, second]);
   assert.equal(broken.valid, false);
   assert.match(broken.reason ?? '', /Chaînage précédent rompu/);
+});
+
+test('60b. La chaîne Django recalcule une empreinte lorsque l’ordre des lignes est enregistré', () => {
+  const demo = construireEntrepriseDemoPrincipale();
+  const entry = JSON.parse(JSON.stringify(demo.journalEntries[0])) as typeof demo.journalEntries[number];
+  entry.chainIndex = 0;
+  entry.previousHash = 'GENESIS';
+  entry.hashAlgorithm = 'django-v1';
+  entry.lines.forEach((line, index) => {
+    line.lineIndex = index;
+  });
+  entry.hash = calculerEmpreinteEcritureDjangoV1(entry);
+
+  const chain = verifierChaineEcritures([entry]);
+  assert.equal(chain.valid, true);
+  assert.equal(chain.contentHashesVerified, 1);
+  assert.equal(chain.contentHashesUnverifiable, 0);
+
+  entry.lines[0].accountCode = '9999';
+  const broken = verifierChaineEcritures([entry]);
+  assert.equal(broken.valid, false);
+  assert.match(broken.reason ?? '', /Empreinte SHA-256 invalide/);
 });
 
 test('61. Chaîne SHA-256 de la piste d’audit détecte toute modification d’un libellé', () => {

@@ -6,12 +6,11 @@ import React, { useState } from 'react';
 import { FileUp } from 'lucide-react';
 import { EntetePage, TableauDonnees } from '../composants/interface/ComposantsCommuns';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
-import { identifiantSuivantMoteur } from '../moteur/moteurComptable';
 import { utiliserTraduction } from '../traductions';
-import { dateDuJourDansFuseau, formaterDateFr, formaterMontant, versCentimes } from '../utilitaires/monnaie';
+import { dateDuJourDansFuseau, formaterDateFr, formaterMontant } from '../utilitaires/monnaie';
 
 export function PageDocuments() {
-  const { obtenirEntrepriseActive, ajouterPieceJointe } = utiliserMagasinApplication();
+  const { obtenirEntrepriseActive, ajouterPieceJointe, currentUserName } = utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const dp = dict.documentsPage;
   const company = obtenirEntrepriseActive();
@@ -31,19 +30,14 @@ export function PageDocuments() {
     yearFilter === 'tous' ? true : a.fiscalYear === yearFilter
   );
 
-  const handleUpload = (file: File) => {
-    ajouterPieceJointe({
-      id: identifiantSuivantMoteur('att'),
+  const handleUpload = async (file: File) => {
+    await ajouterPieceJointe({
       fileName: file.name,
       fileType: file.type || 'application/pdf',
       sizeBytes: file.size,
       fiscalYear: company.settings.fiscalYearLabel || `${todayIso.slice(0, 4)}`,
-      uploadedAt: new Date().toISOString(),
-      uploadedBy: dp.utilisateurActuel,
-      extractedVendor: dp.extractionSimulee,
-      extractedDate: todayIso,
-      extractedAmountCents: versCentimes(12_500, baseCurrency),
-    });
+      uploadedBy: currentUserName,
+    }, file);
   };
 
   return (
@@ -55,10 +49,13 @@ export function PageDocuments() {
           <label className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
             <input
               type="file"
+              accept="image/*,.pdf"
               className="hidden"
               onChange={(e) => {
+                const input = e.currentTarget;
                 const f = e.target.files?.[0];
-                if (f) handleUpload(f);
+                if (f) void handleUpload(f);
+                input.value = '';
               }}
             />
             <FileUp className="w-4 h-4" /> {dp.importerJustificatif}

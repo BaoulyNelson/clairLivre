@@ -362,7 +362,7 @@ const fr = {
     colStatut: 'Statut',
     infoIntegriteTitre: 'Intégrité serveur API + SHA-256 :',
     infoIntegriteTexte:
-      "la chaîne de hachage SHA-256 détecte toute modification d'une écriture, d'une ligne ou d'un journal d'audit isolé, ainsi que toute altération d'un fichier de sauvegarde JSON. Conservez vos sauvegardes JSON horodatées hors navigateur.",
+      "les événements du journal d'audit, les sauvegardes JSON et les lignes du grand livre sont vérifiés par SHA-256. L'ordre des lignes est enregistré pour recalculer chaque empreinte. Conservez vos sauvegardes JSON horodatées hors navigateur.",
     inviterAjouterTitre: 'Inviter ou ajouter un membre',
     inviterAjouterSousTitre: "Générez un code d'invitation ou créez un compte directement",
     modeInviter: 'Inviter par code',
@@ -1168,7 +1168,7 @@ const en: typeof fr = {
     colStatut: 'Status',
     infoIntegriteTitre: 'API Server + SHA-256 Integrity:',
     infoIntegriteTexte:
-      'the SHA-256 hash chain detects any tampering with an entry, line, audit event, or exported JSON backup. Store timestamped JSON backups off-browser.',
+      'Audit-trail events, JSON backups, and ledger lines are checked with SHA-256. Line order is stored so every fingerprint can be recomputed. Keep timestamped JSON backups outside the browser.',
     inviterAjouterTitre: 'Invite or add a team member',
     inviterAjouterSousTitre: 'Generate an invite code or create an account directly',
     modeInviter: 'Invite via code',
@@ -1973,7 +1973,7 @@ const ht: typeof fr = {
     colStatut: 'Estati',
     infoIntegriteTitre: 'Entegrite sèvè API + SHA-256 :',
     infoIntegriteTexte:
-      'chèn achaj SHA-256 la detekte nenpòt modifikasyon nan yon ekriti, yon liy oswa yon jounal odit izole, ak tout alterasyon nan yon fichye sovgad JSON. Konsève sovgad JSON ou yo deyò navigatè a.',
+      'Evènman pis odit la, sovgad JSON ak liy gran liv la verifye ak SHA-256. Lòd liy yo anrejistre pou chak anprent ka rekalkile. Konsève sovgad JSON ki gen dat deyò navigatè a.',
     inviterAjouterTitre: 'Envite oswa ajoute yon manm',
     inviterAjouterSousTitre: 'Jenere yon kòd envitasyon oswa kreye yon kont dirèkteman',
     modeInviter: 'Envite pa kòd',
@@ -2778,7 +2778,7 @@ const es: typeof fr = {
     colStatut: 'Estado',
     infoIntegriteTitre: 'Integridad API servidor + SHA-256:',
     infoIntegriteTexte:
-      'la cadena de hash SHA-256 detecta cualquier modificación de un asiento, línea, registro de auditoría o respaldo JSON. Conserve respaldos JSON con sello de tiempo fuera del navegador.',
+      'Los eventos del registro de auditoría, las copias JSON y las líneas del libro mayor se verifican con SHA-256. El orden de las líneas se guarda para recalcular cada huella. Conserve copias JSON con fecha fuera del navegador.',
     inviterAjouterTitre: 'Invitar o agregar un miembro',
     inviterAjouterSousTitre: 'Genere un código de invitación o cree una cuenta directamente',
     modeInviter: 'Invitar por código',

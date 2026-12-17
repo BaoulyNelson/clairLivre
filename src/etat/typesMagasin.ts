@@ -900,7 +900,10 @@ export interface EtatMagasinApplication {
   ) => Promise<{ ok: boolean; error?: string }>;
 
   // Automatisation, Documents, Espace comptable, Dimensions & Rapports
-  ajouterPieceJointe: (piece: PieceJointe) => void;
+  ajouterPieceJointe: (
+    piece: Omit<PieceJointe, 'id' | 'uploadedAt'>,
+    fichier: File
+  ) => Promise<{ ok: boolean; id?: string; error?: string }>;
   basculerIntegration: (id: string) => void;
   configurerIntegration: (parametres: {
     integrationId: string;
