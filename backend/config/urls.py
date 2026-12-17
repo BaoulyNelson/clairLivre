@@ -143,6 +143,7 @@ urlpatterns = [
     path("api/v1/achats/", include("apps.achats.urls")),
     path("api/v1/banque/", include("apps.banque.urls")),
     path("api/v1/paie-projets/", include("apps.paie_projets.urls")),
+    path("confidentialite", PolitiqueConfidentialiteView.as_view(), name="confidentialite-no-slash"),
     path("confidentialite/", PolitiqueConfidentialiteView.as_view(), name="confidentialite"),
 ]
 
