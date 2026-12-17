@@ -1,0 +1,171 @@
+{% extends "admin/base.html" %}
+{% load i18n static %}
+
+{% block title %}{% if subtitle %}{{ subtitle }} | {% endif %}{{ title }} | {{ clairlivre_platform_name|default:"ClairLivre" }} Administration{% endblock %}
+
+{% block extrahead %}
+  {{ block.super }}
+  <style>
+    .clairlivre-password-wrap {
+      display: inline-grid;
+      grid-template-columns: minmax(0, 1fr);
+      max-width: 100%;
+      position: relative;
+      vertical-align: middle;
+    }
+
+    .clairlivre-password-input {
+      grid-area: 1 / 1;
+      padding-right: 2.5rem !important;
+    }
+
+    .clairlivre-password-toggle {
+      align-items: center;
+      background: transparent;
+      border: 0;
+      border-radius: 0.25rem;
+      color: #64748b;
+      cursor: pointer;
+      display: inline-flex;
+      height: 1.75rem;
+      justify-content: center;
+      padding: 0;
+      position: absolute;
+      right: 0.35rem;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 1.75rem;
+    }
+
+    .clairlivre-password-toggle:hover {
+      color: #0f172a;
+    }
+
+    .clairlivre-password-toggle:focus-visible {
+      outline: 2px solid #059669;
+      outline-offset: 1px;
+    }
+
+    .clairlivre-password-toggle svg {
+      fill: none;
+      height: 1rem;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 1.75;
+      width: 1rem;
+    }
+  </style>
+  <script>
+    (() => {
+      const iconVisible =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>';
+      const iconMasque =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"/><path d="M10.6 6.1A10.7 10.7 0 0 1 12 6c6.4 0 10 6 10 6a16 16 0 0 1-3.1 3.6M6.2 6.2C3.5 8 2 12 2 12s3.6 6 10 6a10.7 10.7 0 0 0 3-.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+
+      function ajouterBoutonVisibilite(champ) {
+        if (champ.dataset.clairlivrePasswordToggle === 'true') return;
+        champ.dataset.clairlivrePasswordToggle = 'true';
+
+        const enveloppe = document.createElement('span');
+        enveloppe.className = 'clairlivre-password-wrap';
+        champ.parentNode.insertBefore(enveloppe, champ);
+        enveloppe.append(champ);
+        champ.classList.add('clairlivre-password-input');
+
+        const bouton = document.createElement('button');
+        bouton.type = 'button';
+        bouton.className = 'clairlivre-password-toggle';
+        bouton.setAttribute('aria-label', 'Afficher le mot de passe');
+        bouton.setAttribute('aria-pressed', 'false');
+        bouton.title = 'Afficher le mot de passe';
+        bouton.innerHTML = iconVisible;
+        if (champ.id) bouton.setAttribute('aria-controls', champ.id);
+
+        bouton.addEventListener('mousedown', (event) => event.preventDefault());
+        bouton.addEventListener('click', () => {
+          const visible = champ.type === 'password';
+          champ.type = visible ? 'text' : 'password';
+          bouton.setAttribute('aria-label', visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe');
+          bouton.setAttribute('aria-pressed', String(visible));
+          bouton.title = visible ? 'Masquer le mot de passe' : 'Afficher le mot de passe';
+          bouton.innerHTML = visible ? iconMasque : iconVisible;
+          champ.focus({ preventScroll: true });
+        });
+
+        enveloppe.append(bouton);
+      }
+
+      function analyserNoeud(noeud) {
+        if (!(noeud instanceof Element)) return;
+        if (noeud.matches('input[type="password"]')) ajouterBoutonVisibilite(noeud);
+        noeud.querySelectorAll('input[type="password"]').forEach(ajouterBoutonVisibilite);
+      }
+
+      function initialiser() {
+        analyserNoeud(document.documentElement);
+        new MutationObserver((mutations) => {
+          mutations.forEach((mutation) => mutation.addedNodes.forEach(analyserNoeud));
+        }).observe(document.body, { childList: true, subtree: true });
+      }
+
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initialiser, { once: true });
+      } else {
+        initialiser();
+      }
+    })();
+  </script>
+  {% if clairlivre_logo_url %}
+    <link rel="icon" href="{{ clairlivre_logo_url }}">
+    <link rel="icon" href="{{ clairlivre_logo_data_url }}">
+  {% else %}
+    <link rel="icon" type="image/svg+xml" href="{% static 'favicon.svg' %}">
+    <link rel="icon" type="image/png" sizes="32x32" href="{% static 'favicon-32x32.png' %}">
+    <link rel="icon" type="image/png" sizes="16x16" href="{% static 'favicon-16x16.png' %}">
+  {% endif %}
+{% endblock %}
+
+{% block branding %}
+<div id="site-name" style="display:flex;align-items:center;gap:10px;">
+  <a href="{% url 'admin:index' %}" style="display:inline-flex;align-items:center;gap:10px;text-decoration:none;">
+    {% if clairlivre_logo_data_url %}
+      <img
+        class="clairlivre-admin-logo"
+        src="{{ clairlivre_logo_data_url }}"
+        alt="{{ clairlivre_platform_name|default:'ClairLivre' }}"
+        style="height:32px;width:auto;max-width:160px;border-radius:4px;object-fit:contain;background:#ffffff;padding:2px;box-shadow:0 1px 2px rgba(0,0,0,0.18);"
+      />
+    {% else %}
+      <img
+        src="{% static 'favicon.svg' %}"
+        alt="{{ clairlivre_platform_name|default:'ClairLivre' }}"
+        style="height:28px;width:28px;border-radius:7px;object-fit:contain;background:#ffffff;padding:2px;box-shadow:0 1px 2px rgba(0,0,0,0.18);"
+      />
+    {% endif %}
+    <span style="font-weight:700;letter-spacing:-0.01em;">{{ clairlivre_platform_name|default:"ClairLivre" }} — Administration</span>
+  </a>
+</div>
+{% if user.is_anonymous %}
+  {% include "admin/color_theme_toggle.html" %}
+{% endif %}
+{% endblock %}
+
+{% block welcome-msg %}
+  <span style="display:inline-flex;align-items:center;gap:8px;vertical-align:middle;">
+    {% if clairlivre_admin_avatar_data_url %}
+      <img
+        src="{{ clairlivre_admin_avatar_data_url }}"
+        alt="Photo de profil de {{ user.full_name|default:user.get_username }}"
+        style="height:28px;width:28px;border-radius:50%;object-fit:cover;vertical-align:middle;"
+      />
+    {% endif %}
+    <span>{% translate 'Welcome,' %} <strong>{% firstof user.full_name user.get_short_name user.get_username %}</strong>.</span>
+  </span>
+{% endblock %}
+
+{% block nav-global %}
+  <a href="/#/admin-plateforme" style="margin-right:12px;font-size:12px;font-weight:600;text-decoration:underline;">
+    Console plateforme
+  </a>
+{% endblock %}

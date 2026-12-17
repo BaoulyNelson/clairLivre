@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" role="img" aria-label="Google Pay">
+  <rect width="64" height="40" rx="6" fill="#FFFFFF" stroke="#E2E8F0"/>
+  <path d="M24.2 20.2C24.2 19.6 24.1 19 24 18.5H17.5V21.7H21.3C21.1 22.7 20.5 23.6 19.6 24.2V26.2H22.2C23.7 24.8 24.2 22.7 24.2 20.2Z" fill="#4285F4"/>
+  <path d="M17.5 27C19.4 27 21 26.4 22.2 25.2L19.6 23.2C18.9 23.7 18.3 24 17.5 24C15.6 24 14.1 22.7 13.5 21H10.8V23.1C12 25.4 14.5 27 17.5 27Z" fill="#34A853"/>
+  <path d="M13.5 21C13.3 20.5 13.2 20 13.2 19.5C13.2 19 13.3 18.5 13.5 18V15.9H10.8C10.3 17 10 18.2 10 19.5C10 20.8 10.3 22 10.8 23.1L13.5 21Z" fill="#FBBC05"/>
+  <path d="M17.5 15C18.6 15 19.5 15.4 20.2 16.1L22.3 14C21 12.8 19.4 12 17.5 12C14.5 12 12 13.6 10.8 15.9L13.5 18C14.1 16.3 15.6 15 17.5 15Z" fill="#EA4335"/>
+  <text x="41.5" y="24" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-weight="600" font-size="13" fill="#475569">Pay</text>
+</svg>

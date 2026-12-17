@@ -1,0 +1,762 @@
+// ============================================================================
+// MOTEUR MÉTIER DES FORFAITS, ESSAIS, FRÉQUENCES & ABONNEMENTS — CLAIRLIVRE
+// Aucun tarif fictif ou remise inventée : les prix payants proviennent de la
+// configuration administrateur (base / environnement).
+// ============================================================================
+
+import { obtenirDictionnaire, traduire } from '../traductions';
+import type {
+  AbonnementEntreprise,
+  CodeDevise,
+  DevisSouscription,
+  DossierEntreprise,
+  FrequenceFacturation,
+  HistoriqueAbonnement,
+  ModaliteSouscription,
+  PlanAbonnement,
+} from '../types/comptabilite';
+import { formaterMontant } from '../utilitaires/monnaie';
+
+export const JOURS_ALERTE_PRE_EXPIRATION = 5;
+
+function lirePrixEnvCentimes(nom: string, defaut = 0): number {
+  if (typeof process !== 'undefined' && process.env && process.env[nom]) {
+    const val = Number(process.env[nom]);
+    if (Number.isFinite(val) && val >= 0) {
+      return Math.round(val);
+    }
+  }
+  return defaut;
+}
+
+export function construirePlansAbonnementParDefaut(
+  nowIso = new Date().toISOString(),
+  defaultCurrency: CodeDevise = 'USD'
+): PlanAbonnement[] {
+  const proMensuel = lirePrixEnvCentimes('CLAIRLIVRE_PRO_MONTHLY_PRICE_CENTS', 0);
+  const proAnnuel = lirePrixEnvCentimes('CLAIRLIVRE_PRO_ANNUAL_PRICE_CENTS', 0);
+  const envDevise =
+    typeof process !== 'undefined' && process.env?.CLAIRLIVRE_SUBSCRIPTION_CURRENCY
+      ? process.env.CLAIRLIVRE_SUBSCRIPTION_CURRENCY.trim().toUpperCase()
+      : defaultCurrency;
+
+  return [
+    {
+      code: 'gratuit_limite',
+      name: 'Gratuit limité',
+      description: 'Démarrage comptable essentiel en partie double pour un utilisateur unique.',
+      tagline: 'Démarrage simplifié sans facturation',
+      currency: envDevise,
+      monthlyPriceCents: 0,
+      annualPriceCents: 0,
+      allowsMonthly: false,
+      allowsAnnual: false,
+      trialEligible: false,
+      trialDurationDays: 0,
+      isFree: true,
+      isActive: true,
+      displayOrder: 1,
+      features: [
+        'Comptabilité en partie double (plan comptable, écritures, grand livre)',
+        'Ventes, clients et dépenses fournisseurs de base',
+        'Rapports essentiels (bilan et compte de résultat)',
+        '1 utilisateur actif sur le dossier',
+      ],
+      limits: {
+        maxUsers: 1,
+        maxCompanies: 1,
+        multiCurrency: false,
+        payroll: false,
+        projects: false,
+        automation: false,
+        externalAccountant: false,
+        bankReconciliation: false,
+        inventoryAdvanced: false,
+      },
+      updatedAt: nowIso,
+    },
+    {
+      code: 'pro',
+      name: 'Formule Pro PME',
+      description:
+        'Gestion comptable complète : multi-devises, rapprochement bancaire, paie, projets, stocks avancés et portail comptable.',
+      tagline: 'Multi-devises, paie, projets, stocks & collaboration équipe',
+      currency: envDevise,
+      monthlyPriceCents: proMensuel,
+      annualPriceCents: proAnnuel,
+      allowsMonthly: true,
+      allowsAnnual: true,
+      trialEligible: true,
+      trialDurationDays: 30,
+      isFree: false,
+      isActive: true,
+      displayOrder: 2,
+      features: [
+        'Tout le forfait Gratuit limité',
+        'Multi-devises ISO (USD, EUR, CAD, HTG, XOF...) et réévaluation',
+        'Rapprochement bancaire, règles et chèques',
+        'Stocks avancés (CMUP/FIFO), bons de commande et réceptions',
+        'Paie mensuelle, employés et notes de frais',
+        'Temps, projets facturables, budgets et immobilisations',
+        'Équipe multi-utilisateurs (9 rôles RBAC) et comptable externe',
+      ],
+      limits: {
+        maxUsers: null,
+        maxCompanies: null,
+        multiCurrency: true,
+        payroll: true,
+        projects: true,
+        automation: true,
+        externalAccountant: true,
+        bankReconciliation: true,
+        inventoryAdvanced: true,
+      },
+      updatedAt: nowIso,
+    },
+  ];
+}
+
+export function obtenirCataloguePlans(plans?: PlanAbonnement[]): PlanAbonnement[] {
+  const base = plans && plans.length > 0 ? plans : construirePlansAbonnementParDefaut();
+  return [...base].sort((a, b) => a.displayOrder - b.displayOrder);
+}
+
+export function trouverPlanParCode(
+  plans: PlanAbonnement[] | undefined,
+  codeOuLegacy?: string
+): PlanAbonnement | undefined {
+  const catalogue = obtenirCataloguePlans(plans);
+  const norm = String(codeOuLegacy || '').trim().toLowerCase();
+  if (norm === 'essai_30j') {
+    return catalogue.find((p) => p.code === 'pro') || catalogue[0];
+  }
+  return catalogue.find((p) => p.code.toLowerCase() === norm);
+}
+
+export function ajouterJoursIso(isoDate: string, jours: number): string {
+  const d = new Date(isoDate);
+  d.setUTCDate(d.getUTCDate() + jours);
+  return d.toISOString();
+}
+
+export function ajouterMoisIso(isoDate: string, mois: number): string {
+  const d = new Date(isoDate);
+  d.setUTCMonth(d.getUTCMonth() + mois);
+  return d.toISOString();
+}
+
+export function resoudreChoixDepuisLegacy(parametres: {
+  planCode?: string;
+  planTier?: string;
+  modality?: ModaliteSouscription;
+  billingCycle?: FrequenceFacturation;
+}): {
+  planCode: string;
+  modality: ModaliteSouscription;
+  billingCycle: FrequenceFacturation;
+} {
+  const brutTier = String(parametres.planTier || '').trim().toLowerCase();
+  const brutCode = String(parametres.planCode || '').trim().toLowerCase();
+
+  if (brutCode === 'gratuit_limite' || (!brutCode && brutTier === 'gratuit_limite')) {
+    return { planCode: 'gratuit_limite', modality: 'gratuit', billingCycle: 'aucun' };
+  }
+
+  if (brutCode === 'pro') {
+    const mod: ModaliteSouscription =
+      parametres.modality === 'achat' || parametres.modality === 'essai'
+        ? parametres.modality
+        : 'essai';
+    const cycle: FrequenceFacturation =
+      parametres.billingCycle === 'annuel' || parametres.billingCycle === 'mensuel'
+        ? parametres.billingCycle
+        : 'mensuel';
+    return { planCode: 'pro', modality: mod, billingCycle: cycle };
+  }
+
+  if (brutTier === 'pro') {
+    return {
+      planCode: 'pro',
+      modality: parametres.modality || 'achat',
+      billingCycle: parametres.billingCycle || 'mensuel',
+    };
+  }
+
+  if (brutTier === 'essai_30j' || !brutCode) {
+    return {
+      planCode: 'pro',
+      modality: parametres.modality || 'essai',
+      billingCycle: parametres.billingCycle || 'mensuel',
+    };
+  }
+
+  return {
+    planCode: brutCode,
+    modality: parametres.modality || 'achat',
+    billingCycle: parametres.billingCycle || 'mensuel',
+  };
+}
+
+export function calculerDevisSouscription(parametres: {
+  plan: PlanAbonnement;
+  modality: ModaliteSouscription;
+  billingCycle: FrequenceFacturation;
+  nowIso?: string;
+}): { ok: true; devis: DevisSouscription } | { ok: false; error: string } {
+  const { plan, modality, billingCycle } = parametres;
+  const nowIso = parametres.nowIso || new Date().toISOString();
+
+  if (!plan.isActive) {
+    return { ok: false, error: traduire('serviceAbonnement.planIndisponible', { nom: plan.name }) };
+  }
+
+  if (plan.isFree) {
+    return {
+      ok: true,
+      devis: {
+        planCode: plan.code,
+        planName: plan.name,
+        isFree: true,
+        modality: 'gratuit',
+        billingCycle: 'aucun',
+        currency: plan.currency,
+        unitPriceCents: 0,
+        immediateAmountCents: 0,
+        annualSavingsCents: 0,
+        annualSavingsPercent: null,
+        trialDays: 0,
+        startDate: nowIso,
+        trialEndDate: null,
+        endOrRenewalDate: null,
+        nextBillingDate: null,
+        requiresPaymentGateway: false,
+        pricingConfigured: true,
+      },
+    };
+  }
+
+  if (modality === 'gratuit') {
+    return { ok: false, error: traduire('serviceAbonnement.planPayantReq', { nom: plan.name }) };
+  }
+
+  if (modality === 'essai' && !plan.trialEligible) {
+    return { ok: false, error: traduire('serviceAbonnement.planSansEssai', { nom: plan.name }) };
+  }
+
+  const cycleResolu: FrequenceFacturation =
+    billingCycle === 'annuel' && plan.allowsAnnual
+      ? 'annuel'
+      : billingCycle === 'mensuel' && plan.allowsMonthly
+        ? 'mensuel'
+        : plan.allowsMonthly
+          ? 'mensuel'
+          : plan.allowsAnnual
+            ? 'annuel'
+            : 'aucun';
+
+  if (cycleResolu === 'aucun') {
+    return { ok: false, error: traduire('serviceAbonnement.aucuneFrequence', { nom: plan.name }) };
+  }
+  if (billingCycle === 'mensuel' && !plan.allowsMonthly) {
+    return { ok: false, error: traduire('serviceAbonnement.mensuelleDesactivee', { nom: plan.name }) };
+  }
+  if (billingCycle === 'annuel' && !plan.allowsAnnual) {
+    return { ok: false, error: traduire('serviceAbonnement.annuelleDesactivee', { nom: plan.name }) };
+  }
+
+  const unitPriceCents =
+    cycleResolu === 'annuel' ? Math.max(0, plan.annualPriceCents) : Math.max(0, plan.monthlyPriceCents);
+  const pricingConfigured = unitPriceCents > 0;
+
+  // Calcul réel et transparent des économies annuelles : uniquement si les deux tarifs sont > 0 et annual < monthly * 12
+  let annualSavingsCents = 0;
+  let annualSavingsPercent: number | null = null;
+  if (
+    plan.allowsMonthly &&
+    plan.allowsAnnual &&
+    plan.monthlyPriceCents > 0 &&
+    plan.annualPriceCents > 0 &&
+    plan.annualPriceCents < plan.monthlyPriceCents * 12
+  ) {
+    const cout12Mois = plan.monthlyPriceCents * 12;
+    annualSavingsCents = cout12Mois - plan.annualPriceCents;
+    annualSavingsPercent = Math.round((annualSavingsCents / cout12Mois) * 100);
+  }
+
+  if (modality === 'essai') {
+    const trialDays = Math.max(1, plan.trialDurationDays || 30);
+    const trialEndDate = ajouterJoursIso(nowIso, trialDays);
+    return {
+      ok: true,
+      devis: {
+        planCode: plan.code,
+        planName: plan.name,
+        isFree: false,
+        modality: 'essai',
+        billingCycle: cycleResolu,
+        currency: plan.currency,
+        unitPriceCents,
+        immediateAmountCents: 0,
+        annualSavingsCents,
+        annualSavingsPercent,
+        trialDays,
+        startDate: nowIso,
+        trialEndDate,
+        endOrRenewalDate: trialEndDate,
+        nextBillingDate: trialEndDate,
+        requiresPaymentGateway: false,
+        pricingConfigured,
+      },
+    };
+  }
+
+  // Modalité 'achat' (souscription payante immédiate)
+  const periodEnd = cycleResolu === 'annuel' ? ajouterMoisIso(nowIso, 12) : ajouterMoisIso(nowIso, 1);
+  return {
+    ok: true,
+    devis: {
+      planCode: plan.code,
+      planName: plan.name,
+      isFree: false,
+      modality: 'achat',
+      billingCycle: cycleResolu,
+      currency: plan.currency,
+      unitPriceCents,
+      immediateAmountCents: unitPriceCents,
+      annualSavingsCents,
+      annualSavingsPercent,
+      trialDays: 0,
+      startDate: nowIso,
+      trialEndDate: null,
+      endOrRenewalDate: periodEnd,
+      nextBillingDate: periodEnd,
+      requiresPaymentGateway: true,
+      pricingConfigured,
+    },
+  };
+}
+
+export function creerAbonnementInitial(parametres: {
+  companyId: string;
+  plan: PlanAbonnement;
+  devis: DevisSouscription;
+  actorUserId?: string;
+  actorName: string;
+  nowIso?: string;
+}): {
+  subscription: AbonnementEntreprise;
+  historyEntry: HistoriqueAbonnement;
+} {
+  const nowIso = parametres.nowIso || new Date().toISOString();
+  const subId = `sub_${parametres.companyId}`;
+  const { plan, devis } = parametres;
+
+  const status: AbonnementEntreprise['status'] = plan.isFree
+    ? 'gratuit'
+    : devis.modality === 'essai'
+      ? 'essai'
+      : 'en_attente_paiement';
+
+  const subscription: AbonnementEntreprise = {
+    id: subId,
+    companyId: parametres.companyId,
+    planCode: plan.code,
+    planNameSnapshot: plan.name,
+    status,
+    modality: devis.modality,
+    billingCycle: devis.billingCycle,
+    unitPriceCentsSnapshot: devis.unitPriceCents,
+    currencySnapshot: devis.currency,
+    trialDaysSnapshot: devis.trialDays,
+    startedAt: nowIso,
+    trialStartAt: devis.modality === 'essai' ? nowIso : null,
+    trialEndAt: devis.modality === 'essai' ? devis.trialEndDate : null,
+    currentPeriodStart: devis.modality === 'achat' ? null : nowIso,
+    currentPeriodEnd: devis.modality === 'essai' ? devis.trialEndDate : null,
+    nextBillingAt: devis.modality === 'essai' ? devis.nextBillingDate : null,
+    autoRenew: !plan.isFree,
+    cancelAtPeriodEnd: false,
+    cancelledAt: null,
+    expirationNotifiedAt: null,
+    updatedAt: nowIso,
+  };
+
+  const historyEntry: HistoriqueAbonnement = {
+    id: `subh_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    companyId: parametres.companyId,
+    subscriptionId: subId,
+    action: devis.modality === 'essai' ? 'essai_demarre' : 'creation',
+    newPlanCode: plan.code,
+    newStatus: status,
+    newCycle: devis.billingCycle,
+    amountCents: devis.immediateAmountCents,
+    currency: devis.currency,
+    actorUserId: parametres.actorUserId,
+    actorName: parametres.actorName,
+    reason:
+      status === 'gratuit'
+        ? traduire('serviceAbonnement.raisonGratuit', { nom: plan.name })
+        : status === 'essai'
+          ? traduire('serviceAbonnement.raisonEssai', { jours: devis.trialDays, nom: plan.name })
+          : traduire('serviceAbonnement.raisonAchat', { nom: plan.name, cycle: devis.billingCycle }),
+    createdAt: nowIso,
+  };
+
+  return { subscription, historyEntry };
+}
+
+export function construireAbonnementLegacyDepuisDossier(
+  company: DossierEntreprise,
+  plans?: PlanAbonnement[],
+  nowIso = new Date().toISOString()
+): AbonnementEntreprise {
+  const proprietaire =
+    company.users.find((u) => u.role === 'Propriétaire') || company.users[0];
+  const tier = proprietaire?.planTier;
+  const compId = company.settings.id;
+
+  // Préserver les dossiers de démonstration historiques sans blocage brutal
+  const estDemoHistorique = compId === 'comp_caraibe' || compId === 'comp_kreyol_btp';
+
+  if (tier === 'gratuit_limite' && !estDemoHistorique) {
+    const planGratuit = trouverPlanParCode(plans, 'gratuit_limite')!;
+    return {
+      id: `sub_${compId}`,
+      companyId: compId,
+      planCode: planGratuit.code,
+      planNameSnapshot: planGratuit.name,
+      status: 'gratuit',
+      modality: 'gratuit',
+      billingCycle: 'aucun',
+      unitPriceCentsSnapshot: 0,
+      currencySnapshot: planGratuit.currency,
+      trialDaysSnapshot: 0,
+      startedAt: nowIso,
+      trialStartAt: null,
+      trialEndAt: null,
+      currentPeriodStart: nowIso,
+      currentPeriodEnd: null,
+      nextBillingAt: null,
+      autoRenew: false,
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+      expirationNotifiedAt: null,
+      updatedAt: nowIso,
+    };
+  }
+
+  const planPro = trouverPlanParCode(plans, 'pro')!;
+  if (tier === 'essai_30j' && !estDemoHistorique) {
+    const finEssai = ajouterJoursIso(nowIso, planPro.trialDurationDays || 30);
+    return {
+      id: `sub_${compId}`,
+      companyId: compId,
+      planCode: planPro.code,
+      planNameSnapshot: planPro.name,
+      status: 'essai',
+      modality: 'essai',
+      billingCycle: 'mensuel',
+      unitPriceCentsSnapshot: planPro.monthlyPriceCents,
+      currencySnapshot: planPro.currency,
+      trialDaysSnapshot: planPro.trialDurationDays || 30,
+      startedAt: nowIso,
+      trialStartAt: nowIso,
+      trialEndAt: finEssai,
+      currentPeriodStart: nowIso,
+      currentPeriodEnd: finEssai,
+      nextBillingAt: finEssai,
+      autoRenew: true,
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+      expirationNotifiedAt: null,
+      updatedAt: nowIso,
+    };
+  }
+
+  // Compte existant 'pro' / démo historique : actif sans perte d'accès
+  const finPeriode = ajouterMoisIso(nowIso, 1);
+  return {
+    id: `sub_${compId}`,
+    companyId: compId,
+    planCode: planPro.code,
+    planNameSnapshot: planPro.name,
+    status: 'actif',
+    modality: 'achat',
+    billingCycle: 'mensuel',
+    unitPriceCentsSnapshot: planPro.monthlyPriceCents,
+    currencySnapshot: planPro.currency,
+    trialDaysSnapshot: 0,
+    startedAt: nowIso,
+    trialStartAt: null,
+    trialEndAt: null,
+    currentPeriodStart: nowIso,
+    currentPeriodEnd: finPeriode,
+    nextBillingAt: finPeriode,
+    autoRenew: true,
+    cancelAtPeriodEnd: false,
+    cancelledAt: null,
+    expirationNotifiedAt: null,
+    updatedAt: nowIso,
+  };
+}
+
+export function evaluerExpirationAbonnement(parametres: {
+  subscription: AbonnementEntreprise;
+  nowIso?: string;
+}): {
+  changed: boolean;
+  subscription: AbonnementEntreprise;
+  historyEntry?: HistoriqueAbonnement;
+} {
+  const { subscription } = parametres;
+  const nowIso = parametres.nowIso || new Date().toISOString();
+  const nowMs = Date.parse(nowIso);
+
+  if (subscription.status === 'essai' && subscription.trialEndAt) {
+    const finEssaiMs = Date.parse(subscription.trialEndAt);
+    if (!Number.isNaN(finEssaiMs) && nowMs >= finEssaiMs) {
+      const maj: AbonnementEntreprise = {
+        ...subscription,
+        status: 'expire',
+        autoRenew: false,
+        expirationNotifiedAt: subscription.expirationNotifiedAt || nowIso,
+        updatedAt: nowIso,
+      };
+      return {
+        changed: true,
+        subscription: maj,
+        historyEntry: {
+          id: `subh_${Date.now().toString(36)}_exp`,
+          companyId: subscription.companyId,
+          subscriptionId: subscription.id,
+          action: 'essai_expire',
+          previousPlanCode: subscription.planCode,
+          newPlanCode: subscription.planCode,
+          previousStatus: 'essai',
+          newStatus: 'expire',
+          previousCycle: subscription.billingCycle,
+          newCycle: subscription.billingCycle,
+          amountCents: 0,
+          currency: subscription.currencySnapshot,
+          actorName: obtenirDictionnaire().serviceAbonnement.systemeActeur,
+          reason: traduire('serviceAbonnement.essaiExpireRaison', {
+            jours: subscription.trialDaysSnapshot,
+          }),
+          createdAt: nowIso,
+        },
+      };
+    }
+  }
+
+  const estGratuit =
+    subscription.planCode === 'gratuit_limite' ||
+    subscription.modality === 'gratuit' ||
+    subscription.status === 'gratuit';
+
+  if (
+    subscription.status === 'actif' &&
+    !estGratuit &&
+    subscription.currentPeriodEnd
+  ) {
+    const finPeriodeMs = Date.parse(subscription.currentPeriodEnd);
+    if (!Number.isNaN(finPeriodeMs) && nowMs >= finPeriodeMs) {
+      const maj: AbonnementEntreprise = {
+        ...subscription,
+        status: 'expire',
+        autoRenew: false,
+        expirationNotifiedAt: subscription.expirationNotifiedAt || nowIso,
+        updatedAt: nowIso,
+      };
+      return {
+        changed: true,
+        subscription: maj,
+        historyEntry: {
+          id: `subh_${Date.now().toString(36)}_end`,
+          companyId: subscription.companyId,
+          subscriptionId: subscription.id,
+          action: 'essai_expire',
+          previousPlanCode: subscription.planCode,
+          newPlanCode: subscription.planCode,
+          previousStatus: 'actif',
+          newStatus: 'expire',
+          previousCycle: subscription.billingCycle,
+          newCycle: subscription.billingCycle,
+          amountCents: 0,
+          currency: subscription.currencySnapshot,
+          actorName: obtenirDictionnaire().serviceAbonnement.systemeActeur,
+          reason: obtenirDictionnaire().serviceAbonnement.finPeriodeRaison,
+          createdAt: nowIso,
+        },
+      };
+    }
+  }
+
+  return { changed: false, subscription };
+}
+
+/**
+ * Détermine en temps réel (blocage immédiat à J+0) si l'abonnement d'une entreprise
+ * verrouille l'accès à l'interface métier (toutes les données restent préservées).
+ */
+export function estAbonnementVerrouille(
+  subscription?: AbonnementEntreprise | null,
+  nowIso: string = new Date().toISOString()
+): boolean {
+  if (!subscription) return false;
+  if (
+    subscription.status === 'en_attente_paiement' ||
+    subscription.status === 'expire' ||
+    subscription.status === 'annule'
+  ) {
+    return true;
+  }
+  if (
+    subscription.status === 'gratuit' ||
+    subscription.planCode === 'gratuit_limite' ||
+    subscription.modality === 'gratuit'
+  ) {
+    return false;
+  }
+  const nowMs = Date.parse(nowIso);
+  if (Number.isNaN(nowMs)) return false;
+
+  if (subscription.status === 'essai' && subscription.trialEndAt) {
+    const finEssaiMs = Date.parse(subscription.trialEndAt);
+    if (!Number.isNaN(finEssaiMs) && nowMs >= finEssaiMs) {
+      return true;
+    }
+  }
+  if (subscription.status === 'actif' && subscription.currentPeriodEnd) {
+    const finPeriodeMs = Date.parse(subscription.currentPeriodEnd);
+    if (!Number.isNaN(finPeriodeMs) && nowMs >= finPeriodeMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function obtenirDateEcheanceAbonnement(
+  subscription?: AbonnementEntreprise | null
+): string | null {
+  if (!subscription) return null;
+  if (subscription.modality === 'essai' || subscription.trialEndAt) {
+    return subscription.currentPeriodEnd || subscription.trialEndAt || null;
+  }
+  return subscription.currentPeriodEnd || subscription.cancelledAt || null;
+}
+
+export function obtenirAlertePreExpiration(
+  subscription?: AbonnementEntreprise,
+  nowIso = new Date().toISOString()
+): {
+  isWarning: boolean;
+  daysRemaining: number | null;
+  message: string | null;
+} {
+  if (!subscription || subscription.status !== 'essai' || !subscription.trialEndAt) {
+    return { isWarning: false, daysRemaining: null, message: null };
+  }
+  const diffMs = Date.parse(subscription.trialEndAt) - Date.parse(nowIso);
+  if (Number.isNaN(diffMs)) {
+    return { isWarning: false, daysRemaining: null, message: null };
+  }
+  const jours = Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+  if (jours <= JOURS_ALERTE_PRE_EXPIRATION) {
+    return {
+      isWarning: true,
+      daysRemaining: jours,
+      message:
+        jours === 0
+          ? obtenirDictionnaire().serviceAbonnement.alerteAujourdHui
+          : traduire(
+              jours > 1
+                ? 'serviceAbonnement.alerteJoursPluriel'
+                : 'serviceAbonnement.alerteJoursSingulier',
+              { jours }
+            ),
+    };
+  }
+  return { isWarning: false, daysRemaining: jours, message: null };
+}
+
+export type CleFonctionnalitePlan =
+  | 'multiCurrency'
+  | 'payroll'
+  | 'projects'
+  | 'automation'
+  | 'externalAccountant'
+  | 'bankReconciliation'
+  | 'inventoryAdvanced';
+
+export function verifierAccesFonctionnalite(
+  company: DossierEntreprise,
+  plans: PlanAbonnement[] | undefined,
+  featureKey: CleFonctionnalitePlan
+): { allowed: boolean; reason?: string } {
+  const sub = company.subscription;
+  if (!sub) {
+    return { allowed: true };
+  }
+  if (sub.status === 'expire' || sub.status === 'annule') {
+    return {
+      allowed: false,
+      reason: obtenirDictionnaire().serviceAbonnement.gateExpire,
+    };
+  }
+  if (sub.status === 'en_attente_paiement') {
+    return {
+      allowed: false,
+      reason: obtenirDictionnaire().serviceAbonnement.gateAttentePaiement,
+    };
+  }
+  const plan = trouverPlanParCode(plans, sub.planCode);
+  if (!plan) {
+    return { allowed: true };
+  }
+  const autorise = Boolean(plan.limits[featureKey]);
+  if (!autorise) {
+    return {
+      allowed: false,
+      reason: traduire('serviceAbonnement.gatePlanInsuffisant', { nom: plan.name }),
+    };
+  }
+  return { allowed: true };
+}
+
+export function verifierLimiteUtilisateurs(
+  company: DossierEntreprise,
+  plans: PlanAbonnement[] | undefined
+): { allowed: boolean; currentActiveUsers: number; maxUsers: number | null; reason?: string } {
+  const actifs = (company.users || []).filter((u) => u.isActive).length;
+  const sub = company.subscription;
+  if (!sub) {
+    return { allowed: true, currentActiveUsers: actifs, maxUsers: null };
+  }
+  const plan = trouverPlanParCode(plans, sub.planCode);
+  const maxUsers = plan?.limits.maxUsers ?? null;
+
+  if (sub.status === 'expire' || sub.status === 'annule') {
+    return {
+      allowed: false,
+      currentActiveUsers: actifs,
+      maxUsers,
+      reason: obtenirDictionnaire().serviceAbonnement.gateUsersExpire,
+    };
+  }
+  if (maxUsers !== null && actifs >= maxUsers) {
+    return {
+      allowed: false,
+      currentActiveUsers: actifs,
+      maxUsers,
+      reason: traduire('serviceAbonnement.gateUsersLimite', {
+        nom: plan?.name || sub.planNameSnapshot,
+        max: maxUsers,
+      }),
+    };
+  }
+  return { allowed: true, currentActiveUsers: actifs, maxUsers };
+}
+
+export function formaterMontantAbonnement(centimes: number, devise: CodeDevise): string {
+  return formaterMontant(centimes || 0, devise);
+}

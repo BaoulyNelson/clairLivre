@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /clairLivre/
+Disallow: /api/
+
+Sitemap: https://www.clairlivre.com/sitemap.xml
