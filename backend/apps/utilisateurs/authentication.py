@@ -91,6 +91,8 @@ class ClairLivreJWTAuthentication(JWTAuthentication):
         "/api/v1/auth/accepter-invitation/",
         "/api/v1/auth/invitation/verifier/",
         "/api/v1/auth/google/",
+        "/api/v1/auth/google/login/",
+        "/api/v1/auth/google/callback/",
         "/api/v1/auth/deconnexion/",
         "/api/v1/auth/jeton/rafraichir/",
         "/api/v1/auth/mot-de-passe/oublie/",
