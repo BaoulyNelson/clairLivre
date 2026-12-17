@@ -205,6 +205,8 @@ const fr = {
       titre: "Saisie d'une écriture manuelle (Partie double)",
       sousTitre:
         'Seules les écritures strictement équilibrées (Débit = Crédit) sur une période ouverte sont acceptées.',
+      aucunCompteDisponible:
+        'Aucun compte comptable n’est configuré pour cette entreprise. Créez au moins un compte avant de saisir une écriture.',
       dateLabel: 'Date',
       journalLabel: 'Journal',
       journaux: {
@@ -610,6 +612,8 @@ const en: typeof fr = {
     ecriture: {
       titre: 'Manual journal entry (Double-entry)',
       sousTitre: 'Only strictly balanced entries (Debit = Credit) within an open period are accepted.',
+      aucunCompteDisponible:
+        'No accounting account is configured for this company. Create at least one account before entering a journal entry.',
       dateLabel: 'Date',
       journalLabel: 'Journal',
       journaux: {
@@ -1006,6 +1010,8 @@ const ht: typeof fr = {
       titre: 'Antre ekriti manyèl (Pati doub)',
       sousTitre:
         'Sèl ekriti ki ekilibre egzakteman (Debi = Kredi) sou yon peryòd ki louvri yo aksepte.',
+      aucunCompteDisponible:
+        'Pa gen kont kontab ki konfigire pou konpayi sa a. Kreye omwen yon kont anvan ou antre yon ekriti.',
       dateLabel: 'Dat',
       journalLabel: 'Jounal',
       journaux: {
@@ -1402,6 +1408,8 @@ const es: typeof fr = {
     ecriture: {
       titre: 'Asiento manual (Partida doble)',
       sousTitre: 'Solo se aceptan asientos exactamente cuadrados (Débito = Crédito) en períodos abiertos.',
+      aucunCompteDisponible:
+        'No hay cuentas contables configuradas para esta empresa. Cree al menos una cuenta antes de ingresar un asiento.',
       dateLabel: 'Fecha',
       journalLabel: 'Diario',
       journaux: {

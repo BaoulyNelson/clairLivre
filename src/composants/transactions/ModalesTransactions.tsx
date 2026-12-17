@@ -3214,6 +3214,8 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
+  const premierCompte = entreprise.accounts[0];
+  const secondCompte = entreprise.accounts[1] || premierCompte;
 
   const [date, setDate] = useState(todayIso);
   const [journal, setJournal] = useState<CodeJournal>('OD');
@@ -3221,13 +3223,15 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
   const [memo, setMemo] = useState(dict.modalesTx.ecriture.memoDefaut);
   const [lignes, setLignes] = useState<
     { id: string; accountId: string; description: string; debit: string; credit: string }[]
-  >([
-    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
-    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[1]?.id || entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
-  ]);
+  >(premierCompte
+    ? [
+        { id: identifiantSuivantMoteur('jl'), accountId: premierCompte.id, description: '', debit: '0', credit: '0' },
+        { id: identifiantSuivantMoteur('jl'), accountId: secondCompte?.id || premierCompte.id, description: '', debit: '0', credit: '0' },
+      ]
+    : []);
 
-  const lignesConstruites: LigneEcriture[] = lignes.map((l) => {
-    const acc = entreprise.accounts.find((a) => a.id === l.accountId) || entreprise.accounts[0];
+  const lignesConstruites: LigneEcriture[] = premierCompte ? lignes.map((l) => {
+    const acc = entreprise.accounts.find((a) => a.id === l.accountId) || premierCompte;
     return {
       id: l.id,
       accountId: acc.id,
@@ -3238,12 +3242,13 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
       creditCents: versCentimes(parseFloat(l.credit) || 0, baseCurrency),
       currency: baseCurrency,
     };
-  });
+  }) : [];
 
   const verificationEquilibre = verifierEquilibreEcriture(lignesConstruites);
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!premierCompte) return;
     const res = await comptabiliserEcritureManuelle({ date, journal, reference, memo, lines: lignesConstruites });
     if (res.ok) onClose();
   };
@@ -3282,7 +3287,13 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+        {!premierCompte && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
+            {dict.modalesTx.ecriture.aucunCompteDisponible}
+          </p>
+        )}
+
+        {premierCompte && <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
               <tr>
@@ -3341,7 +3352,7 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() =>
-                setLignes((prev) => [...prev, { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' }])
+                setLignes((prev) => [...prev, { id: identifiantSuivantMoteur('jl'), accountId: premierCompte.id, description: '', debit: '0', credit: '0' }])
               }
               className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
             >
@@ -3367,11 +3378,11 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
               </span>
             </div>
           </div>
-        </div>
+        </div>}
 
         <div className="flex justify-end gap-2">
           <BoutonSecondaire onClick={onClose}>{dict.modalesTx.ecriture.annuler}</BoutonSecondaire>
-          <BoutonPrincipal type="submit">{dict.modalesTx.ecriture.valider}</BoutonPrincipal>
+          <BoutonPrincipal type="submit" disabled={!premierCompte}>{dict.modalesTx.ecriture.valider}</BoutonPrincipal>
         </div>
       </form>
     </Modale>
