@@ -149,6 +149,18 @@ class InvitationsEtRbacTests(APITestCase):
         self.assertEqual(set(workspace["companies"]), {str(self.entreprise_a.id)})
         self.assertEqual(workspace["activeCompanyId"], str(self.entreprise_a.id))
 
+    def test_connexion_locale_ignore_un_ancien_jeton_bearer_invalide(self):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION="Bearer stale-session-token")
+
+        response = client.post(
+            "/api/v1/auth/connexion/",
+            {"identifier": self.owner.email, "password": "OwnerPassword!2026"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+
     def test_invitation_cabinet_persistee_email_locmem_et_doublon_bloque(self):
         mail.outbox.clear()
         res = self.client_owner.post(

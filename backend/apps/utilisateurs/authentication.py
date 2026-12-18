@@ -114,6 +114,9 @@ class ClairLivreJWTAuthentication(JWTAuthentication):
         methode = (request.method or "GET").upper()
         via_cookie = False
 
+        if methode == "POST" and chemin == "/api/v1/auth/connexion/":
+            return None
+
         header = self.get_header(request)
         if header is not None:
             raw_token = self.get_raw_token(header)
