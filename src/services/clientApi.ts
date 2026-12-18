@@ -4187,6 +4187,71 @@ export const clientApi = {
     };
   },
 
+  async rechercherProduitsRelatifs(parametres: {
+    query?: string;
+    barcode?: string;
+    brand?: string;
+    imageUrl?: string;
+    imageFileName?: string;
+    exclureProduitId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    queryUsed: string;
+    externalLookupOk: boolean;
+    suggestions: Array<{
+      id: string;
+      name: string;
+      brand?: string;
+      category?: string;
+      imageUrl?: string;
+      barcode?: string;
+      sku?: string;
+      source: 'catalogue' | 'openfoodfacts';
+      alreadyInCatalog: boolean;
+    }>;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      queryUsed?: string;
+      externalLookupOk?: boolean;
+      suggestions?: Array<{
+        id: string;
+        name: string;
+        brand?: string;
+        category?: string;
+        imageUrl?: string;
+        barcode?: string;
+        sku?: string;
+        source: 'catalogue' | 'openfoodfacts';
+        alreadyInCatalog: boolean;
+      }>;
+      detail?: string;
+      error?: string;
+    }>('/api/v1/ventes/produits/rechercher-relatifs/', {
+      method: 'POST',
+      body: JSON.stringify(parametres),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        queryUsed: parametres.query || parametres.barcode || '',
+        externalLookupOk: false,
+        suggestions: [],
+        error: extraireMessageErreurApi(
+          res.data,
+          'Impossible de rechercher des produits relatifs pour le moment.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      queryUsed: String(res.data.queryUsed || ''),
+      externalLookupOk: Boolean(res.data.externalLookupOk),
+      suggestions: Array.isArray(res.data.suggestions) ? res.data.suggestions : [],
+    };
+  },
+
   async genererCodesBarresManquants(simulation = false): Promise<{
     ok: boolean;
     count: number;

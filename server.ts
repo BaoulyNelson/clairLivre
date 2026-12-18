@@ -11162,6 +11162,241 @@ async function demarrerServeur(): Promise<void> {
       });
     });
 
+    app.post('/api/v1/ventes/produits/rechercher-relatifs/', async (req: Request, res: Response) => {
+      const ctx = await verifierAccesCodeBarreSrv(req, res, false);
+      if (!ctx) return;
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, any>;
+      const exclureId = String(body.exclureProduitId || body.excludeProductId || '').trim();
+      const queryBrut = String(body.query || '').trim();
+      const marqueBrute = String(body.brand || '').trim();
+      const imageUrlBrute = String(body.imageUrl || '').trim();
+      const nomFichierBrut = String(body.imageFileName || '').trim();
+      const cbNorm = normaliserCbSrv(String(body.barcode || ''));
+      const barcodeBrut = cbNorm.ok ? cbNorm.code : '';
+
+      const normaliserTexteRecherche = (val: string): string =>
+        val
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ' ')
+          .trim();
+
+      const extraireMotsClesDepuisChemin = (source: string): string => {
+        if (!source) return '';
+        let segment = source;
+        try {
+          if (/^https?:\/\//i.test(source)) {
+            const u = new URL(source);
+            segment = u.pathname.split('/').filter(Boolean).pop() || '';
+          }
+        } catch {
+          segment = source.split('/').filter(Boolean).pop() || source;
+        }
+        return segment
+          .replace(/\.[a-z0-9]{2,5}$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .replace(/\b(img|image|photo|pic|product|produit|thumb|thumbnail|upload|file|copy|final|large|small|medium|scaled|jpg|jpeg|png|webp|gif)\b/gi, ' ')
+          .replace(/\b\d{6,}\b/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 80);
+      };
+
+      const queryCandidate =
+        queryBrut ||
+        extraireMotsClesDepuisChemin(nomFichierBrut) ||
+        extraireMotsClesDepuisChemin(imageUrlBrute);
+      const queryNorm = normaliserTexteRecherche([queryCandidate, marqueBrute].filter(Boolean).join(' '));
+      const tokens = Array.from(new Set(queryNorm.split(' ').filter((t) => t.length >= 2)));
+
+      if (!barcodeBrut && tokens.length === 0) {
+        res.status(400).json({
+          ok: false,
+          detail: 'Saisissez une désignation, un code-barres, une URL d’image descriptive ou téléversez une photo nommée.',
+        });
+        return;
+      }
+
+      const nettoyerUrlExterneImage = (url: unknown): string => {
+        const s = String(url || '').trim();
+        if (!s || s.length > 2048 || /[\s"'<>]/.test(s)) return '';
+        try {
+          const parsed = new URL(s);
+          if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+          if (parsed.username || parsed.password) return '';
+          if (/\.svg(?:[?#]|$)/i.test(parsed.pathname)) return '';
+          return parsed.toString();
+        } catch {
+          return '';
+        }
+      };
+
+      type SuggestionSrv = {
+        id: string;
+        name: string;
+        brand?: string;
+        category?: string;
+        imageUrl?: string;
+        barcode?: string;
+        sku?: string;
+        source: 'catalogue' | 'openfoodfacts';
+        alreadyInCatalog: boolean;
+        score: number;
+      };
+
+      const suggestions: SuggestionSrv[] = [];
+      const clesVues = new Set<string>();
+
+      // 1. Recherche locale dans le catalogue actif (détection de doublons)
+      for (const p of ctx.comp.products || []) {
+        if (!p || (exclureId && p.id === exclureId)) continue;
+        const nomProdNorm = normaliserTexteRecherche(String(p.name || ''));
+        const marqueProdNorm = normaliserTexteRecherche(String(p.brand || ''));
+        const catProdNorm = normaliserTexteRecherche(String(p.category || ''));
+        const skuNorm = normaliserTexteRecherche(String(p.sku || ''));
+        const codesProd = collecterCodesProduitSrv(p);
+        const matchBarcode = barcodeBrut && codesProd.some((c: string) => c.toUpperCase() === barcodeBrut.toUpperCase());
+
+        let score = 0;
+        if (matchBarcode) score += 100;
+        if (queryNorm && nomProdNorm === queryNorm) score += 60;
+        else if (queryNorm && nomProdNorm.includes(queryNorm)) score += 35;
+
+        for (const tk of tokens) {
+          if (nomProdNorm.includes(tk)) score += 12;
+          else if (marqueProdNorm.includes(tk)) score += 8;
+          else if (catProdNorm.includes(tk)) score += 5;
+          else if (skuNorm.includes(tk)) score += 6;
+        }
+
+        if (score >= 8) {
+          const cle = `cat:${p.id}`;
+          if (!clesVues.has(cle)) {
+            clesVues.add(cle);
+            if (nomProdNorm) clesVues.add(`name:${nomProdNorm}`);
+            if (p.barcode) clesVues.add(`bc:${String(p.barcode).toUpperCase()}`);
+            suggestions.push({
+              id: String(p.id),
+              name: String(p.name || '').trim(),
+              brand: String(p.brand || '').trim() || undefined,
+              category: String(p.category || '').trim() || undefined,
+              imageUrl: nettoyerUrlExterneImage(p.imageUrl) || (String(p.imageUrl || '').startsWith('data:image/') ? String(p.imageUrl) : undefined),
+              barcode: String(p.barcode || '').trim() || undefined,
+              sku: String(p.sku || '').trim() || undefined,
+              source: 'catalogue',
+              alreadyInCatalog: true,
+              score,
+            });
+          }
+        }
+      }
+
+      suggestions.sort((a, b) => b.score - a.score);
+
+      // 2. Enrichissement externe (Open Food Facts) sans bloquer si hors-ligne
+      let externalLookupOk = false;
+      const ajouterOff = (item: Record<string, any>) => {
+        const nomOff = String(
+          item.product_name_fr || item.product_name || item.generic_name_fr || item.generic_name || ''
+        ).trim();
+        if (!nomOff) return;
+        const bcOff = String(item.code || '').trim();
+        const nomOffNorm = normaliserTexteRecherche(nomOff);
+        if (bcOff && clesVues.has(`bc:${bcOff.toUpperCase()}`)) return;
+        if (nomOffNorm && clesVues.has(`name:${nomOffNorm}`)) return;
+
+        const brandsBrut = String(item.brands || '').split(',')[0]?.trim() || '';
+        const catBrut = String(item.categories || '')
+          .split(',')
+          .map((c) => c.trim().replace(/^[a-z]{2}:/i, ''))
+          .filter(Boolean)[0] || '';
+        const imgOff =
+          nettoyerUrlExterneImage(item.image_front_small_url) ||
+          nettoyerUrlExterneImage(item.image_front_url) ||
+          nettoyerUrlExterneImage(item.image_url);
+
+        if (nomOffNorm) clesVues.add(`name:${nomOffNorm}`);
+        if (bcOff) clesVues.add(`bc:${bcOff.toUpperCase()}`);
+
+        suggestions.push({
+          id: `off_${bcOff || nomOffNorm.slice(0, 24).replace(/\s+/g, '_')}`,
+          name: nomOff,
+          brand: brandsBrut || undefined,
+          category: catBrut || undefined,
+          imageUrl: imgOff || undefined,
+          barcode: bcOff || undefined,
+          source: 'openfoodfacts',
+          alreadyInCatalog: false,
+          score: bcOff && bcOff === barcodeBrut ? 90 : 20,
+        });
+      };
+
+      const fetchAvecTimeout = async (url: string) => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 4500);
+        try {
+          return await fetch(url, {
+            method: 'GET',
+            headers: {
+              'User-Agent': 'ClairLivre/1.0 (https://www.clairlivre.com)',
+              Accept: 'application/json',
+            },
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timeout);
+        }
+      };
+
+      try {
+        if (barcodeBrut && /^\d{8,14}$/.test(barcodeBrut)) {
+          const rBc = await fetchAvecTimeout(
+            `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcodeBrut)}.json?fields=code,product_name,product_name_fr,generic_name,generic_name_fr,brands,categories,image_front_small_url,image_front_url,image_url`
+          );
+          if (rBc.ok) {
+            externalLookupOk = true;
+            const dBc = (await rBc.json()) as { status?: number; product?: Record<string, any> };
+            if (dBc.status === 1 && dBc.product) {
+              ajouterOff(dBc.product);
+            }
+          }
+        }
+        if (queryCandidate.length >= 2 && suggestions.filter((s) => !s.alreadyInCatalog).length < 6) {
+          const paramsOff = new URLSearchParams({
+            search_terms: queryCandidate,
+            search_simple: '1',
+            action: 'process',
+            json: '1',
+            page_size: '8',
+            fields:
+              'code,product_name,product_name_fr,generic_name,generic_name_fr,brands,categories,image_front_small_url,image_front_url,image_url',
+          });
+          const rSearch = await fetchAvecTimeout(
+            `https://world.openfoodfacts.org/cgi/search.pl?${paramsOff.toString()}`
+          );
+          if (rSearch.ok) {
+            externalLookupOk = true;
+            const dSearch = (await rSearch.json()) as { products?: Array<Record<string, any>> };
+            for (const item of Array.isArray(dSearch.products) ? dSearch.products : []) {
+              if (suggestions.filter((s) => !s.alreadyInCatalog).length >= 6) break;
+              ajouterOff(item);
+            }
+          }
+        }
+      } catch {
+        // Hors-ligne ou délai dépassé : on renvoie tout de même les correspondances catalogue.
+      }
+
+      const finalSuggestions = suggestions.slice(0, 10).map(({ score: _score, ...rest }) => rest);
+      res.json({
+        ok: true,
+        queryUsed: queryCandidate || barcodeBrut,
+        externalLookupOk,
+        suggestions: finalSuggestions,
+      });
+    });
+
     app.post('/api/v1/ventes/produits/generer-codes-manquants/', async (req: Request, res: Response) => {
       const ctx = await verifierAccesCodeBarreSrv(req, res, true);
       if (!ctx) return;

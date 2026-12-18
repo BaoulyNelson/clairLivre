@@ -10,11 +10,15 @@ import {
   CheckCircle2,
   Copy,
   FileUp,
+  Image as ImageIcon,
+  Loader2,
   Plus,
   Printer,
   ScanBarcode,
+  Search,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { BadgesReseauxPaiement } from '../paiement/ElementsPaiement';
 import {
@@ -2007,7 +2011,40 @@ export function ModaleProduit({
   );
   const [marque, setMarque] = useState(produitInitial?.brand || '');
   const [imageUrl, setImageUrl] = useState(produitInitial?.imageUrl || '');
+  const [nomFichierImage, setNomFichierImage] = useState('');
   const [erreurImage, setErreurImage] = useState<string | null>(null);
+  const [erreurChargementApercu, setErreurChargementApercu] = useState(false);
+  const [rechercheRelatifs, setRechercheRelatifs] = useState<{
+    ouvert: boolean;
+    enCours: boolean;
+    queryUsed: string;
+    externalLookupOk: boolean;
+    erreur: string | null;
+    suggestions: Array<{
+      id: string;
+      name: string;
+      brand?: string;
+      category?: string;
+      imageUrl?: string;
+      barcode?: string;
+      sku?: string;
+      source: 'catalogue' | 'openfoodfacts';
+      alreadyInCatalog: boolean;
+    }>;
+  }>({
+    ouvert: false,
+    enCours: false,
+    queryUsed: '',
+    externalLookupOk: true,
+    erreur: null,
+    suggestions: [],
+  });
+  const [suggestionAppliquee, setSuggestionAppliquee] = useState<{
+    name: string;
+    alreadyInCatalog: boolean;
+    sku?: string;
+  } | null>(null);
+  const [imagesSuggestionEnErreur, setImagesSuggestionEnErreur] = useState<Record<string, boolean>>({});
   const [seuilReappro, setSeuilReappro] = useState(
     produitInitial ? String(produitInitial.reorderPoint ?? 5) : '5'
   );
@@ -2428,7 +2465,19 @@ export function ModaleProduit({
         setNom('');
         setMarque('');
         setImageUrl('');
+        setNomFichierImage('');
         setErreurImage(null);
+        setErreurChargementApercu(false);
+        setSuggestionAppliquee(null);
+        setImagesSuggestionEnErreur({});
+        setRechercheRelatifs({
+          ouvert: false,
+          enCours: false,
+          queryUsed: '',
+          externalLookupOk: true,
+          erreur: null,
+          suggestions: [],
+        });
         setTrackBatches(false);
         setTrackSerials(false);
         setCodeBarres('');
@@ -2454,6 +2503,144 @@ export function ModaleProduit({
     }
   };
 
+  const imageUrlApercu = useMemo(() => nettoyerUrlImageProduit(imageUrl), [imageUrl]);
+
+  useEffect(() => {
+    setErreurChargementApercu(false);
+  }, [imageUrlApercu]);
+
+  const lancerRechercheProduitsRelatifs = async () => {
+    const queryTxt = nom.trim();
+    const marqueTxt = marque.trim();
+    const bcTxt = codeBarresNormalise || codeBarres.trim();
+    const urlExterne =
+      imageUrlApercu && /^https?:\/\//i.test(imageUrlApercu) ? imageUrlApercu : '';
+
+    if (!queryTxt && !bcTxt && !urlExterne && !nomFichierImage) {
+      setRechercheRelatifs({
+        ouvert: true,
+        enCours: false,
+        queryUsed: '',
+        externalLookupOk: true,
+        erreur: mp.enrichirVideHint,
+        suggestions: [],
+      });
+      return;
+    }
+
+    setSuggestionAppliquee(null);
+    setImagesSuggestionEnErreur({});
+    setRechercheRelatifs((prev) => ({
+      ...prev,
+      ouvert: true,
+      enCours: true,
+      erreur: null,
+    }));
+
+    const res = await clientApi.rechercherProduitsRelatifs({
+      query: queryTxt || undefined,
+      barcode: bcTxt || undefined,
+      brand: marqueTxt || undefined,
+      imageUrl: urlExterne || undefined,
+      imageFileName: nomFichierImage || undefined,
+      exclureProduitId: produitInitial?.id || null,
+    });
+
+    if (res.ok) {
+      setRechercheRelatifs({
+        ouvert: true,
+        enCours: false,
+        queryUsed: res.queryUsed || queryTxt || bcTxt || nomFichierImage,
+        externalLookupOk: res.externalLookupOk,
+        erreur: null,
+        suggestions: res.suggestions,
+      });
+      return;
+    }
+
+    // Repli local sur le catalogue de l'entreprise si la requête échoue
+    const normaliser = (val: string) =>
+      val
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+    const termes = normaliser([queryTxt, marqueTxt, nomFichierImage.replace(/\.[a-z0-9]+$/i, '')].filter(Boolean).join(' '))
+      .split(' ')
+      .filter((tok) => tok.length >= 2);
+    const locales = entreprise.products
+      .filter((p) => {
+        if (p.id === produitInitial?.id) return false;
+        if (bcTxt && produitPossedeCodeBarre(p, bcTxt)) return true;
+        const foin = normaliser([p.name, p.brand || '', p.category || '', p.sku].join(' '));
+        return termes.length > 0 && termes.some((tok) => foin.includes(tok));
+      })
+      .slice(0, 8)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        brand: p.brand,
+        category: p.category,
+        imageUrl: nettoyerUrlImageProduit(p.imageUrl) || undefined,
+        barcode: p.barcode,
+        sku: p.sku,
+        source: 'catalogue' as const,
+        alreadyInCatalog: true,
+      }));
+
+    setRechercheRelatifs({
+      ouvert: true,
+      enCours: false,
+      queryUsed: queryTxt || bcTxt || nomFichierImage,
+      externalLookupOk: false,
+      erreur: locales.length > 0 ? null : res.error || null,
+      suggestions: locales,
+    });
+  };
+
+  const appliquerSuggestionProduit = (item: {
+    id: string;
+    name: string;
+    brand?: string;
+    category?: string;
+    imageUrl?: string;
+    barcode?: string;
+    sku?: string;
+    source: 'catalogue' | 'openfoodfacts';
+    alreadyInCatalog: boolean;
+  }) => {
+    setNom(item.name);
+    if (item.brand) setMarque(item.brand);
+    if (item.category) {
+      setCategorie(item.category);
+      setCategorieModifiee(true);
+    }
+    if (item.imageUrl) {
+      const propre = nettoyerUrlImageProduit(item.imageUrl);
+      if (propre) {
+        setImageUrl(propre);
+        setErreurImage(null);
+        setErreurChargementApercu(false);
+        setNomFichierImage('');
+      }
+    }
+    if (item.barcode && !item.alreadyInCatalog) {
+      const val = validerEtNormaliserCodeBarre(item.barcode, null, 'FABRICANT');
+      if (val.valide && val.code) {
+        setCodeBarres(val.code);
+        setTypeCodeBarres(val.type || '');
+        setSourceCodeBarres('FABRICANT');
+      }
+    }
+    setSuggestionAppliquee({
+      name: item.name,
+      alreadyInCatalog: item.alreadyInCatalog,
+      sku: item.sku,
+    });
+    setRechercheRelatifs((prev) => ({ ...prev, ouvert: false }));
+  };
+
   const gererFichierImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -2462,6 +2649,7 @@ export function ModaleProduit({
       setErreurImage(mp.imageInvalidError);
       return;
     }
+    const nomFichier = file.name || '';
     const reader = new FileReader();
     reader.onload = () => {
       const src = typeof reader.result === 'string' ? reader.result : '';
@@ -2491,6 +2679,8 @@ export function ModaleProduit({
           return;
         }
         setErreurImage(null);
+        setErreurChargementApercu(false);
+        setNomFichierImage(nomFichier);
         setImageUrl(propre);
       };
       img.onerror = () => setErreurImage(mp.imageInvalidError);
@@ -2514,7 +2704,7 @@ export function ModaleProduit({
       open={true}
       onClose={onClose}
       title={estEdition ? mp.titreModifier : mp.titre}
-      maxWidthClass="max-w-xl"
+      maxWidthClass="max-w-2xl"
     >
       <form onSubmit={gererSoumission} className="space-y-3.5">
         {!estEdition && dernierAjoute && (
@@ -2533,16 +2723,37 @@ export function ModaleProduit({
             <label htmlFor="clairlivre-produit-nom" className="block text-xs font-semibold mb-1">
               {mp.designationReq}
             </label>
-            <input
-              id="clairlivre-produit-nom"
-              ref={champNomRef}
-              required
-              type="text"
-              maxLength={500}
-              value={nom}
-              onChange={(e) => setNom(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
+            <div className="flex items-center gap-2">
+              <input
+                id="clairlivre-produit-nom"
+                ref={champNomRef}
+                required
+                type="text"
+                maxLength={500}
+                value={nom}
+                onChange={(e) => setNom(e.target.value)}
+                className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+              <button
+                type="button"
+                disabled={rechercheRelatifs.enCours}
+                onClick={() => void lancerRechercheProduitsRelatifs()}
+                title={mp.enrichirBtn}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-emerald-600/25 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {rechercheRelatifs.enCours ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                ) : (
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">
+                  {rechercheRelatifs.enCours ? mp.enrichirEnCours : mp.enrichirBtn}
+                </span>
+                <span className="sm:hidden">
+                  {rechercheRelatifs.enCours ? mp.enrichirEnCours : mp.enrichirBtnCourt}
+                </span>
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="clairlivre-produit-type" className="block text-xs font-semibold mb-1">
@@ -2610,56 +2821,98 @@ export function ModaleProduit({
             <label htmlFor="clairlivre-produit-img" className="block text-xs font-semibold mb-1">
               {mp.imageUrlLabel}
             </label>
-            <div className="flex items-center gap-2">
-              {nettoyerUrlImageProduit(imageUrl) && (
-                <img
-                  src={nettoyerUrlImageProduit(imageUrl)}
-                  alt={nom || skuAffiche}
-                  className="w-9 h-9 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                />
-              )}
-              <input
-                id="clairlivre-produit-img"
-                type="text"
-                value={imageUrl}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setImageUrl(val);
-                  if (!val.trim() || estUrlImageProduitValide(val)) {
-                    setErreurImage(null);
-                  } else {
-                    setErreurImage(mp.imageInvalidError);
-                  }
-                }}
-                placeholder={mp.imageUrlPlaceholder}
-                className="flex-1 min-w-0 px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-              />
-              <input
-                ref={inputImageRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
-                onChange={gererFichierImage}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => inputImageRef.current?.click()}
-                className="px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+            <div className="flex items-center gap-3">
+              {/* Zone d'aperçu carrée 64x64 permanente */}
+              <div
+                className={`w-16 h-16 rounded-xl border shrink-0 overflow-hidden flex items-center justify-center ${
+                  imageUrlApercu && !erreurChargementApercu
+                    ? 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                    : erreurChargementApercu
+                      ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 text-rose-500'
+                      : 'border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 text-slate-400'
+                }`}
               >
-                {mp.imageUploadBtn}
-              </button>
-              {imageUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setImageUrl('');
-                    setErreurImage(null);
+                {imageUrlApercu && !erreurChargementApercu ? (
+                  <img
+                    src={imageUrlApercu}
+                    alt={nom || skuAffiche}
+                    referrerPolicy="no-referrer"
+                    onError={() => setErreurChargementApercu(true)}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center justify-center gap-0.5 px-1 text-center">
+                    <ImageIcon className="w-5 h-5" aria-hidden="true" />
+                    <span className="text-[9px] leading-tight font-medium">
+                      {erreurChargementApercu ? mp.imagePreviewError : mp.imagePreviewEmpty}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 min-w-0 space-y-2">
+                <input
+                  id="clairlivre-produit-img"
+                  type="text"
+                  value={imageUrl}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setImageUrl(val);
+                    setNomFichierImage('');
+                    if (!val.trim() || estUrlImageProduitValide(val)) {
+                      setErreurImage(null);
+                    } else {
+                      setErreurImage(mp.imageInvalidError);
+                    }
                   }}
-                  className="px-2 py-2 text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg cursor-pointer"
-                >
-                  {mp.imageRemoveBtn}
-                </button>
-              )}
+                  placeholder={mp.imageUrlPlaceholder}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={inputImageRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    onChange={gererFichierImage}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => inputImageRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                  >
+                    <FileUp className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>{mp.imageUploadBtn}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={rechercheRelatifs.enCours}
+                    onClick={() => void lancerRechercheProduitsRelatifs()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                  >
+                    {rechercheRelatifs.enCours ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span>{mp.enrichirBtnCourt}</span>
+                  </button>
+                  {imageUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImageUrl('');
+                        setNomFichierImage('');
+                        setErreurImage(null);
+                        setErreurChargementApercu(false);
+                      }}
+                      className="px-2 py-1.5 text-xs text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 rounded-lg cursor-pointer"
+                    >
+                      {mp.imageRemoveBtn}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
             {erreurImage && (
               <p role="alert" className="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
@@ -2668,6 +2921,170 @@ export function ModaleProduit({
             )}
           </div>
         </div>
+
+        {/* Confirmation de pré-remplissage / alerte doublon après sélection */}
+        {suggestionAppliquee && (
+          <div
+            className={`flex items-start justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+              suggestionAppliquee.alreadyInCatalog
+                ? 'border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/35 text-amber-900 dark:text-amber-200'
+                : 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-200'
+            }`}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              {suggestionAppliquee.alreadyInCatalog ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              )}
+              <span>
+                {suggestionAppliquee.alreadyInCatalog
+                  ? t('modalesTx.produit.produitsRelatifsDoublonAlerte', {
+                      nom: suggestionAppliquee.name,
+                      sku: suggestionAppliquee.sku || '—',
+                    })
+                  : t('modalesTx.produit.produitsRelatifsApplique', {
+                      nom: suggestionAppliquee.name,
+                    })}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSuggestionAppliquee(null)}
+              aria-label={mp.produitsRelatifsFermer}
+              className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Panneau de suggestions : Produits relatifs trouvés */}
+        {rechercheRelatifs.ouvert && (
+          <section
+            aria-live="polite"
+            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-900/80 overflow-hidden"
+          >
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-slate-200/80 dark:border-slate-800">
+              <div className="flex items-center gap-2 min-w-0">
+                <Search className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {mp.produitsRelatifsTitre}
+                </h4>
+                {!rechercheRelatifs.enCours && rechercheRelatifs.suggestions.length > 0 && (
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                    ·{' '}
+                    {t('modalesTx.produit.produitsRelatifsCount', {
+                      count: rechercheRelatifs.suggestions.length,
+                    })}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRechercheRelatifs((prev) => ({ ...prev, ouvert: false }))}
+                aria-label={mp.produitsRelatifsFermer}
+                className="p-1 rounded-md text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="p-3 space-y-2.5 max-h-72 overflow-y-auto">
+              {rechercheRelatifs.enCours ? (
+                <div className="flex items-center justify-center gap-2 py-6 text-xs text-slate-500 dark:text-slate-400">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-600 dark:text-emerald-400" />
+                  <span>{mp.enrichirEnCours}</span>
+                </div>
+              ) : rechercheRelatifs.erreur ? (
+                <p className="text-xs text-slate-600 dark:text-slate-300 py-2">
+                  {rechercheRelatifs.erreur}
+                </p>
+              ) : rechercheRelatifs.suggestions.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                  {t('modalesTx.produit.produitsRelatifsAucun', {
+                    query: rechercheRelatifs.queryUsed || nom || codeBarres,
+                  })}
+                </p>
+              ) : (
+                <>
+                  {!rechercheRelatifs.externalLookupOk && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      {mp.produitsRelatifsHorsLigne}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {rechercheRelatifs.suggestions.map((item) => {
+                      const imgItem = nettoyerUrlImageProduit(item.imageUrl);
+                      const imgCassee = Boolean(imagesSuggestionEnErreur[item.id]);
+                      const meta = [item.brand, item.category, item.barcode || item.sku]
+                        .filter(Boolean)
+                        .join(' · ');
+
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => appliquerSuggestionProduit(item)}
+                          className={`group flex items-center gap-3 p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                            item.alreadyInCatalog
+                              ? 'border-amber-200/90 dark:border-amber-800/80 bg-white dark:bg-slate-950 hover:border-amber-400 dark:hover:border-amber-600'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-emerald-500 dark:hover:border-emerald-500'
+                          }`}
+                        >
+                          <div className="w-12 h-12 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 shrink-0 overflow-hidden flex items-center justify-center">
+                            {imgItem && !imgCassee ? (
+                              <img
+                                src={imgItem}
+                                alt={item.name}
+                                referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setImagesSuggestionEnErreur((prev) => ({
+                                    ...prev,
+                                    [item.id]: true,
+                                  }))
+                                }
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <ImageIcon className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {item.name}
+                            </p>
+                            {meta && (
+                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {meta}
+                              </p>
+                            )}
+                            <p
+                              className={`mt-0.5 flex items-center gap-1 text-[10px] font-medium ${
+                                item.alreadyInCatalog
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }`}
+                            >
+                              {item.alreadyInCatalog && (
+                                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              )}
+                              <span className="truncate">
+                                {item.alreadyInCatalog
+                                  ? mp.produitsRelatifsSourceCatalogue
+                                  : `${mp.produitsRelatifsSourceExterne} · ${mp.produitsRelatifsAppliquer}`}
+                              </span>
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          </section>
+        )}
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
