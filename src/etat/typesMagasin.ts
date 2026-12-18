@@ -121,6 +121,8 @@ export interface EtatMagasinApplication {
   drillDownAccountId: string | null;
   isAuthenticated: boolean;
   apiReady: boolean;
+  postLoginSplashActive: boolean;
+  postLoginSyncCompleted: boolean;
   viewingPublicLanding: boolean;
   logoutModalOpen: boolean;
   newCompanyModalOpen: boolean;
@@ -149,6 +151,7 @@ export interface EtatMagasinApplication {
 
   // Initialisation & Accès rapide
   initialiserDepuisApi: () => Promise<void>;
+  terminerSplashConnexion: () => void;
   obtenirEntrepriseActive: () => DossierEntreprise;
   obtenirUtilisateurConnecte: () => CompteUtilisateur | undefined;
   obtenirConfigPlateforme: () => ConfigPlateforme;

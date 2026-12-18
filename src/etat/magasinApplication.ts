@@ -268,6 +268,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     drillDownAccountId: null,
     isAuthenticated: false,
     apiReady: false,
+    postLoginSplashActive: false,
+    postLoginSyncCompleted: false,
     viewingPublicLanding: false,
     logoutModalOpen: false,
     newCompanyModalOpen: false,
@@ -483,6 +485,12 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({ apiReady: true });
       }
     },
+
+    terminerSplashConnexion: () =>
+      set({
+        postLoginSplashActive: false,
+        postLoginSyncCompleted: true,
+      }),
 
     obtenirEntrepriseActive: () => {
       const ws = get().workspace;
@@ -755,9 +763,12 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         const uidFinal = res.currentUserId || get().currentUserId;
         const { workspace: wsFinal, doitSauvegarder: doitSauvegarderLangue } =
           finaliserLangueApresAuthentification(ws, uidFinal, estSansDossier);
+        const doitChangerMdp = Boolean(res.mustChangePassword);
         set({
           workspace: wsFinal,
           isAuthenticated: true,
+          postLoginSplashActive: !doitChangerMdp,
+          postLoginSyncCompleted: doitChangerMdp,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -770,22 +781,25 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           platformRole,
           require2faSetup: Boolean(res.require2faSetup),
           attachedCompaniesCount,
-          mustChangePassword: Boolean(res.mustChangePassword),
+          mustChangePassword: doitChangerMdp,
           pendingInvitations: res.pendingInvitations || [],
           activeRoute: routeCible,
           activeSubTab: null,
         });
-        const doitChangerMdp = Boolean(res.mustChangePassword);
         if (!doitChangerMdp) {
+          const tachesSync: Promise<unknown>[] = [];
           if (doitSauvegarderLangue && !estSansDossier) {
-            void serviceDonnees.sauvegarderVersApi(wsFinal);
+            tachesSync.push(serviceDonnees.sauvegarderVersApi(wsFinal));
           }
           if (estSuperuserSansDossier) {
-            void get().chargerApercuPlateformeAdmin();
+            tachesSync.push(get().chargerApercuPlateformeAdmin());
           } else if (!estUtilisateurSansDossier) {
-            void get().rafraichirMonAbonnement();
+            tachesSync.push(get().rafraichirMonAbonnement());
           }
-          void get().rafraichirMesInvitations();
+          tachesSync.push(get().rafraichirMesInvitations());
+          void Promise.allSettled(tachesSync).then(() => {
+            set({ postLoginSyncCompleted: true });
+          });
         }
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
@@ -894,9 +908,12 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         const uidFinal = res.currentUserId || get().currentUserId;
         const { workspace: wsFinal, doitSauvegarder: doitSauvegarderLangue } =
           finaliserLangueApresAuthentification(ws, uidFinal, estSansDossier);
+        const doitChangerMdpOtp = Boolean(res.mustChangePassword);
         set({
           workspace: wsFinal,
           isAuthenticated: true,
+          postLoginSplashActive: !doitChangerMdpOtp,
+          postLoginSyncCompleted: doitChangerMdpOtp,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -909,20 +926,26 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           platformRole,
           require2faSetup: Boolean(res.require2faSetup),
           attachedCompaniesCount,
-          mustChangePassword: Boolean(res.mustChangePassword),
+          mustChangePassword: doitChangerMdpOtp,
           pendingInvitations: res.pendingInvitations || [],
           activeRoute: routeCible,
           activeSubTab: null,
         });
-        if (doitSauvegarderLangue && !estSansDossier) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+        if (!doitChangerMdpOtp) {
+          const tachesSyncOtp: Promise<unknown>[] = [];
+          if (doitSauvegarderLangue && !estSansDossier) {
+            tachesSyncOtp.push(serviceDonnees.sauvegarderVersApi(wsFinal));
+          }
+          if (estSuperuserSansDossier) {
+            tachesSyncOtp.push(get().chargerApercuPlateformeAdmin());
+          } else if (!estUtilisateurSansDossier) {
+            tachesSyncOtp.push(get().rafraichirMonAbonnement());
+          }
+          tachesSyncOtp.push(get().rafraichirMesInvitations());
+          void Promise.allSettled(tachesSyncOtp).then(() => {
+            set({ postLoginSyncCompleted: true });
+          });
         }
-        if (estSuperuserSansDossier) {
-          void get().chargerApercuPlateformeAdmin();
-        } else if (!estUtilisateurSansDossier) {
-          void get().rafraichirMonAbonnement();
-        }
-        void get().rafraichirMesInvitations();
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
             nom: res.currentUserName || get().currentUserName,
@@ -1090,26 +1113,33 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         const uidFinal = res.currentUserId || get().currentUserId;
         const { workspace: wsFinal, doitSauvegarder: doitSauvegarderLangue } =
           finaliserLangueApresAuthentification(ws, uidFinal, false);
+        const doitChangerMdpInscription = Boolean(res.mustChangePassword);
         set({
           workspace: wsFinal,
           isAuthenticated: true,
+          postLoginSplashActive: !doitChangerMdpInscription,
+          postLoginSyncCompleted: doitChangerMdpInscription,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
           currentUserName: res.currentUserName || parametres.fullName,
           currentUserRole: res.currentUserRole || 'Propriétaire',
           attachedCompaniesCount: res.attachedCompaniesCount ?? 1,
-          mustChangePassword: Boolean(res.mustChangePassword),
+          mustChangePassword: doitChangerMdpInscription,
           pendingInvitations: res.pendingInvitations || [],
           activeRoute: routeCible,
           activeSubTab: null,
           onboardingOpen: !attentePaiement,
         });
+        const tachesSyncInscription: Promise<unknown>[] = [];
         if (doitSauvegarderLangue) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+          tachesSyncInscription.push(serviceDonnees.sauvegarderVersApi(wsFinal));
         }
-        void get().rafraichirMonAbonnement();
-        void get().rafraichirMesInvitations();
+        tachesSyncInscription.push(get().rafraichirMonAbonnement());
+        tachesSyncInscription.push(get().rafraichirMesInvitations());
+        void Promise.allSettled(tachesSyncInscription).then(() => {
+          set({ postLoginSyncCompleted: true });
+        });
         const notifDict = obtenirDictionnaire().notifications;
         const libellePlan =
           parametres.planCode === 'gratuit_limite' || parametres.planTier === 'gratuit_limite'
@@ -1160,9 +1190,12 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         }
         const { workspace: wsFinal, doitSauvegarder: doitSauvegarderLangue } =
           finaliserLangueApresAuthentification(ws, uid, false);
+        const doitChangerMdpInv = Boolean(res.mustChangePassword);
         set({
           workspace: wsFinal,
           isAuthenticated: true,
+          postLoginSplashActive: !doitChangerMdpInv,
+          postLoginSyncCompleted: doitChangerMdpInv,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uid,
@@ -1172,16 +1205,20 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isSuperuser: Boolean(res.isSuperuser),
           isStaff: Boolean(res.isStaff),
           attachedCompaniesCount: attachedCount,
-          mustChangePassword: Boolean(res.mustChangePassword),
+          mustChangePassword: doitChangerMdpInv,
           pendingInvitations: res.pendingInvitations || [],
           activeRoute: 'tableau-de-bord',
           activeSubTab: null,
         });
+        const tachesSyncInv: Promise<unknown>[] = [];
         if (doitSauvegarderLangue) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+          tachesSyncInv.push(serviceDonnees.sauvegarderVersApi(wsFinal));
         }
-        void get().rafraichirMonAbonnement();
-        void get().rafraichirMesInvitations();
+        tachesSyncInv.push(get().rafraichirMonAbonnement());
+        tachesSyncInv.push(get().rafraichirMesInvitations());
+        void Promise.allSettled(tachesSyncInv).then(() => {
+          set({ postLoginSyncCompleted: true });
+        });
         const rappelTel = parametres.phone?.trim()
           ? obtenirDictionnaire().notifications.rappelTelProfil
           : '';
@@ -1282,9 +1319,12 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         const uidFinal = res.currentUserId || get().currentUserId;
         const { workspace: wsFinal, doitSauvegarder: doitSauvegarderLangue } =
           finaliserLangueApresAuthentification(ws, uidFinal, estSansDossier);
+        const doitChangerMdpGoogle = Boolean(res.mustChangePassword);
         set({
           workspace: wsFinal,
           isAuthenticated: true,
+          postLoginSplashActive: !doitChangerMdpGoogle,
+          postLoginSyncCompleted: doitChangerMdpGoogle,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
@@ -1298,21 +1338,27 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           platformRole,
           require2faSetup: Boolean(res.require2faSetup),
           attachedCompaniesCount,
-          mustChangePassword: Boolean(res.mustChangePassword),
+          mustChangePassword: doitChangerMdpGoogle,
           pendingInvitations: res.pendingInvitations || [],
           activeRoute: routeCible,
           activeSubTab: null,
           ...(res.mode === 'created' && !attentePaiement ? { onboardingOpen: true } : {}),
         });
-        if (doitSauvegarderLangue && !estSansDossier) {
-          void serviceDonnees.sauvegarderVersApi(wsFinal);
+        if (!doitChangerMdpGoogle) {
+          const tachesSyncGoogle: Promise<unknown>[] = [];
+          if (doitSauvegarderLangue && !estSansDossier) {
+            tachesSyncGoogle.push(serviceDonnees.sauvegarderVersApi(wsFinal));
+          }
+          if (estSuperuserSansDossier) {
+            tachesSyncGoogle.push(get().chargerApercuPlateformeAdmin());
+          } else if (!estUtilisateurSansDossier) {
+            tachesSyncGoogle.push(get().rafraichirMonAbonnement());
+          }
+          tachesSyncGoogle.push(get().rafraichirMesInvitations());
+          void Promise.allSettled(tachesSyncGoogle).then(() => {
+            set({ postLoginSyncCompleted: true });
+          });
         }
-        if (estSuperuserSansDossier) {
-          void get().chargerApercuPlateformeAdmin();
-        } else if (!estUtilisateurSansDossier) {
-          void get().rafraichirMonAbonnement();
-        }
-        void get().rafraichirMesInvitations();
         const notifDict = obtenirDictionnaire().notifications;
         const rappelTel =
           (res.mode === 'created' || res.mode === 'invitation') && parametres.phone?.trim()
@@ -2595,6 +2641,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         currentUserRole: 'Employé',
         undoSnapshot: null,
         isAuthenticated: false,
+        postLoginSplashActive: false,
+        postLoginSyncCompleted: false,
         viewingPublicLanding: false,
         logoutModalOpen: false,
         pendingPhoneChallenge: null,

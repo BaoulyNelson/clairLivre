@@ -3,6 +3,7 @@
 // ============================================================================
 
 import React, { useEffect, useState } from 'react';
+import { EcranInitialisationConnexion } from './composants/authentification/EcranInitialisationConnexion';
 import {
   PageVerificationEmail,
   extraireJetonVerificationDepuisHash,
@@ -64,6 +65,8 @@ export default function Application() {
   const currentUserRole = utiliserMagasinApplication((s) => s.currentUserRole);
   const attachedCompaniesCount = utiliserMagasinApplication((s) => s.attachedCompaniesCount);
   const apiReady = utiliserMagasinApplication((s) => s.apiReady);
+  const postLoginSplashActive = utiliserMagasinApplication((s) => s.postLoginSplashActive);
+  const mustChangePassword = utiliserMagasinApplication((s) => s.mustChangePassword);
   const initialiserDepuisApi = utiliserMagasinApplication((s) => s.initialiserDepuisApi);
   const viewingPublicLanding = utiliserMagasinApplication((s) => s.viewingPublicLanding);
   const obtenirConfigPlateforme = utiliserMagasinApplication((s) => s.obtenirConfigPlateforme);
@@ -339,6 +342,8 @@ export default function Application() {
           initialVerifiedEmail={emailPreRempliVerif}
           onInitialVerifiedEmailConsumed={() => setEmailPreRempliVerif(undefined)}
         />
+      ) : postLoginSplashActive && !mustChangePassword ? (
+        <EcranInitialisationConnexion />
       ) : (
         <>
           <CadreApplication>
