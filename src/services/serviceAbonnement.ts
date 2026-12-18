@@ -7,12 +7,15 @@
 import { obtenirDictionnaire, traduire } from '../traductions';
 import type {
   AbonnementEntreprise,
+  AlerteEcheanceAbonnement,
   CodeDevise,
   DevisSouscription,
   DossierEntreprise,
+  EligibiliteEssai,
   FrequenceFacturation,
   HistoriqueAbonnement,
   ModaliteSouscription,
+  PaiementAbonnement,
   PlanAbonnement,
 } from '../types/comptabilite';
 import { formaterMontant } from '../utilitaires/monnaie';
@@ -371,6 +374,8 @@ export function creerAbonnementInitial(parametres: {
     startedAt: nowIso,
     trialStartAt: devis.modality === 'essai' ? nowIso : null,
     trialEndAt: devis.modality === 'essai' ? devis.trialEndDate : null,
+    hasUsedTrial: devis.modality === 'essai',
+    trialUsedAt: devis.modality === 'essai' ? nowIso : null,
     currentPeriodStart: devis.modality === 'achat' ? null : nowIso,
     currentPeriodEnd: devis.modality === 'essai' ? devis.trialEndDate : null,
     nextBillingAt: devis.modality === 'essai' ? devis.nextBillingDate : null,
@@ -462,6 +467,8 @@ export function construireAbonnementLegacyDepuisDossier(
       startedAt: nowIso,
       trialStartAt: nowIso,
       trialEndAt: finEssai,
+      hasUsedTrial: true,
+      trialUsedAt: nowIso,
       currentPeriodStart: nowIso,
       currentPeriodEnd: finEssai,
       nextBillingAt: finEssai,
@@ -518,6 +525,8 @@ export function evaluerExpirationAbonnement(parametres: {
       const maj: AbonnementEntreprise = {
         ...subscription,
         status: 'expire',
+        hasUsedTrial: true,
+        trialUsedAt: subscription.trialUsedAt || subscription.trialStartAt || nowIso,
         autoRenew: false,
         expirationNotifiedAt: subscription.expirationNotifiedAt || nowIso,
         updatedAt: nowIso,
@@ -645,38 +654,187 @@ export function obtenirDateEcheanceAbonnement(
   return subscription.currentPeriodEnd || subscription.cancelledAt || null;
 }
 
+export const FENETRE_COMPTE_A_REBOURS_MS = 24 * 60 * 60 * 1000;
+
+function estAbonnementSansEcheance(subscription?: AbonnementEntreprise | null): boolean {
+  if (!subscription) return true;
+  return (
+    subscription.planCode === 'gratuit_limite' ||
+    subscription.modality === 'gratuit' ||
+    subscription.status === 'gratuit'
+  );
+}
+
+export function obtenirDateEcheanceEffective(
+  subscription?: AbonnementEntreprise | null
+): string | null {
+  if (!subscription || estAbonnementSansEcheance(subscription)) return null;
+  if (subscription.status === 'essai') {
+    return subscription.trialEndAt || subscription.currentPeriodEnd || null;
+  }
+  return subscription.currentPeriodEnd || subscription.trialEndAt || null;
+}
+
+export function formaterCompteAReboursMs(ms: number): string {
+  const clamped = Math.max(0, Math.floor(ms / 1000));
+  const heures = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const secondes = clamped % 60;
+  return [heures, minutes, secondes].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+/**
+ * Détermine si le courriel du Jour-J doit être envoyé pour ce dossier (indépendamment du forfait).
+ * Idempotent par date d'échéance (clé YYYY-MM-DD).
+ */
+export function doitEnvoyerEmailJourJ(
+  subscription?: AbonnementEntreprise | null,
+  nowIso = new Date().toISOString()
+): { shouldSend: boolean; dueDateIso: string | null; dueDateKey: string | null } {
+  if (!subscription || estAbonnementSansEcheance(subscription)) {
+    return { shouldSend: false, dueDateIso: null, dueDateKey: null };
+  }
+  if (subscription.status === 'en_attente_paiement') {
+    return { shouldSend: false, dueDateIso: null, dueDateKey: null };
+  }
+  const dueDateIso = obtenirDateEcheanceEffective(subscription);
+  if (!dueDateIso) {
+    return { shouldSend: false, dueDateIso: null, dueDateKey: null };
+  }
+  const dueMs = Date.parse(dueDateIso);
+  const nowMs = Date.parse(nowIso);
+  if (Number.isNaN(dueMs) || Number.isNaN(nowMs)) {
+    return { shouldSend: false, dueDateIso, dueDateKey: null };
+  }
+  const dueDateKey = dueDateIso.slice(0, 10);
+  const todayKey = nowIso.slice(0, 10);
+  const estJourJOuDepasse = todayKey >= dueDateKey || nowMs >= dueMs;
+  if (!estJourJOuDepasse) {
+    return { shouldSend: false, dueDateIso, dueDateKey };
+  }
+  if (subscription.expirationEmailSentForDate === dueDateKey) {
+    return { shouldSend: false, dueDateIso, dueDateKey };
+  }
+  return { shouldSend: true, dueDateIso, dueDateKey };
+}
+
 export function obtenirAlertePreExpiration(
   subscription?: AbonnementEntreprise,
   nowIso = new Date().toISOString()
-): {
-  isWarning: boolean;
-  daysRemaining: number | null;
-  message: string | null;
-} {
-  if (!subscription || subscription.status !== 'essai' || !subscription.trialEndAt) {
-    return { isWarning: false, daysRemaining: null, message: null };
-  }
-  const diffMs = Date.parse(subscription.trialEndAt) - Date.parse(nowIso);
-  if (Number.isNaN(diffMs)) {
-    return { isWarning: false, daysRemaining: null, message: null };
-  }
-  const jours = Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
-  if (jours <= JOURS_ALERTE_PRE_EXPIRATION) {
+): AlerteEcheanceAbonnement {
+  if (!subscription || estAbonnementSansEcheance(subscription)) {
     return {
-      isWarning: true,
-      daysRemaining: jours,
-      message:
-        jours === 0
-          ? obtenirDictionnaire().serviceAbonnement.alerteAujourdHui
-          : traduire(
-              jours > 1
-                ? 'serviceAbonnement.alerteJoursPluriel'
-                : 'serviceAbonnement.alerteJoursSingulier',
-              { jours }
-            ),
+      isWarning: false,
+      daysRemaining: null,
+      message: null,
+      dueDate: null,
+      isDueToday: false,
+      isUnder24Hours: false,
+      isExpired: false,
+      msRemaining: null,
     };
   }
-  return { isWarning: false, daysRemaining: jours, message: null };
+  const dueDate = obtenirDateEcheanceEffective(subscription);
+  if (subscription.status === 'expire' || subscription.status === 'annule') {
+    return {
+      isWarning: true,
+      daysRemaining: 0,
+      message: obtenirDictionnaire().serviceAbonnement.gateExpire,
+      dueDate,
+      isDueToday: true,
+      isUnder24Hours: false,
+      isExpired: true,
+      msRemaining: 0,
+    };
+  }
+  if (subscription.status !== 'essai' && subscription.status !== 'actif') {
+    return {
+      isWarning: false,
+      daysRemaining: null,
+      message: null,
+      dueDate,
+      isDueToday: false,
+      isUnder24Hours: false,
+      isExpired: false,
+      msRemaining: null,
+    };
+  }
+  if (!dueDate) {
+    return {
+      isWarning: false,
+      daysRemaining: null,
+      message: null,
+      dueDate: null,
+      isDueToday: false,
+      isUnder24Hours: false,
+      isExpired: false,
+      msRemaining: null,
+    };
+  }
+  const diffMs = Date.parse(dueDate) - Date.parse(nowIso);
+  if (Number.isNaN(diffMs)) {
+    return {
+      isWarning: false,
+      daysRemaining: null,
+      message: null,
+      dueDate,
+      isDueToday: false,
+      isUnder24Hours: false,
+      isExpired: false,
+      msRemaining: null,
+    };
+  }
+  if (diffMs <= 0) {
+    return {
+      isWarning: true,
+      daysRemaining: 0,
+      message: obtenirDictionnaire().serviceAbonnement.gateExpire,
+      dueDate,
+      isDueToday: true,
+      isUnder24Hours: false,
+      isExpired: true,
+      msRemaining: 0,
+    };
+  }
+  const jours = Math.max(0, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
+  const isDueToday = dueDate.slice(0, 10) === nowIso.slice(0, 10) || diffMs <= FENETRE_COMPTE_A_REBOURS_MS;
+  const isUnder24Hours = diffMs > 0 && diffMs <= FENETRE_COMPTE_A_REBOURS_MS;
+  const planNom = subscription.planNameSnapshot || subscription.planCode;
+  if (jours <= JOURS_ALERTE_PRE_EXPIRATION || isUnder24Hours) {
+    const estEssai = subscription.status === 'essai';
+    const message = estEssai
+      ? jours === 0
+        ? obtenirDictionnaire().serviceAbonnement.alerteAujourdHui
+        : traduire(
+            jours > 1
+              ? 'serviceAbonnement.alerteJoursPluriel'
+              : 'serviceAbonnement.alerteJoursSingulier',
+            { jours }
+          )
+      : isDueToday
+        ? `Votre forfait « ${planNom} » arrive à échéance aujourd'hui (${dueDate.slice(0, 10)}).`
+        : `Votre forfait « ${planNom} » arrive à échéance dans ${jours} jour(s) (${dueDate.slice(0, 10)}).`;
+    return {
+      isWarning: true,
+      daysRemaining: isDueToday ? Math.min(jours, 1) : jours,
+      message,
+      dueDate,
+      isDueToday,
+      isUnder24Hours,
+      isExpired: false,
+      msRemaining: diffMs,
+    };
+  }
+  return {
+    isWarning: false,
+    daysRemaining: jours,
+    message: null,
+    dueDate,
+    isDueToday: false,
+    isUnder24Hours: false,
+    isExpired: false,
+    msRemaining: diffMs,
+  };
 }
 
 export type CleFonctionnalitePlan =
@@ -759,4 +917,150 @@ export function verifierLimiteUtilisateurs(
 
 export function formaterMontantAbonnement(centimes: number, devise: CodeDevise): string {
   return formaterMontant(centimes || 0, devise);
+}
+
+const DOMAINES_GMAIL = new Set(['gmail.com', 'googlemail.com']);
+
+/**
+ * Normalise une adresse courriel pour limiter le contournement d'essai via alias (+tag) ou points Gmail.
+ */
+export function normaliserEmailCanonique(email?: string | null): string {
+  const net = String(email || '').trim().toLowerCase();
+  const atIdx = net.lastIndexOf('@');
+  if (atIdx <= 0 || atIdx === net.length - 1) return net;
+  let local = net.slice(0, atIdx);
+  let domaine = net.slice(atIdx + 1);
+  if (domaine === 'googlemail.com') domaine = 'gmail.com';
+  const plusIdx = local.indexOf('+');
+  if (plusIdx > 0) {
+    local = local.slice(0, plusIdx);
+  }
+  if (DOMAINES_GMAIL.has(domaine)) {
+    local = local.replace(/\./g, '');
+  }
+  return `${local}@${domaine}`;
+}
+
+/**
+ * Normalise un NIF/identifiant fiscal réel (ignore les valeurs factices type "À compléter" ou zéros).
+ */
+export function normaliserNifComparaison(nif?: string | null): string {
+  const brut = String(nif || '').trim();
+  if (!brut) return '';
+  const sansAccents = brut
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  if (
+    sansAccents === 'a completer' ||
+    sansAccents === 'n/a' ||
+    sansAccents === 'na' ||
+    sansAccents === 'non renseigne' ||
+    sansAccents === 'aucun'
+  ) {
+    return '';
+  }
+  const alnum = sansAccents.replace(/[^a-z0-9]/g, '');
+  if (alnum.length < 5 || /^0+$/.test(alnum) || /^9+$/.test(alnum)) {
+    return '';
+  }
+  return alnum;
+}
+
+const ACTIONS_HISTORIQUE_ESSAI = new Set(['essai_demarre', 'essai_expire', 'essai_prolonge']);
+
+/**
+ * Évalue localement (et de façon défensive) si un dossier a déjà consommé son essai gratuit unique.
+ */
+export function evaluerEssaiDejaUtiliseLocal(parametres: {
+  subscription?: AbonnementEntreprise | null;
+  history?: HistoriqueAbonnement[] | null;
+  payments?: PaiementAbonnement[] | null;
+  serverEligibility?: EligibiliteEssai | null;
+}): EligibiliteEssai {
+  const { subscription, history, payments, serverEligibility } = parametres;
+
+  // Une décision serveur de verrouillage est toujours prioritaire
+  if (serverEligibility && !serverEligibility.eligible) {
+    return serverEligibility;
+  }
+
+  if (subscription) {
+    if (
+      subscription.hasUsedTrial ||
+      subscription.trialUsedAt ||
+      subscription.trialStartAt ||
+      subscription.trialEndAt ||
+      subscription.modality === 'essai' ||
+      subscription.status === 'essai' ||
+      subscription.status === 'expire' ||
+      subscription.status === 'annule' ||
+      subscription.status === 'suspendu'
+    ) {
+      const usedAt =
+        subscription.trialUsedAt ||
+        subscription.trialStartAt ||
+        subscription.trialEndAt ||
+        subscription.startedAt ||
+        null;
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'company_used',
+        scope: 'company',
+        usedAt,
+        message: "La période d'essai gratuit unique a déjà été utilisée sur ce dossier.",
+      };
+    }
+    if (subscription.status === 'actif' && subscription.planCode !== 'gratuit_limite') {
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'paid_subscription',
+        scope: 'company',
+        usedAt: subscription.startedAt || null,
+        message: "Ce dossier bénéficie déjà d'un abonnement payant et ne peut pas relancer d'essai gratuit.",
+      };
+    }
+  }
+
+  const entreeEssai = (history || []).find(
+    (h) =>
+      ACTIONS_HISTORIQUE_ESSAI.has(String(h.action || '')) ||
+      h.newStatus === 'essai' ||
+      h.previousStatus === 'essai'
+  );
+  if (entreeEssai) {
+    return {
+      eligible: false,
+      alreadyUsed: true,
+      reason: 'history_used',
+      scope: 'company',
+      usedAt: entreeEssai.createdAt || null,
+      message: "L'historique de ce dossier confirme qu'une période d'essai gratuit a déjà été consommée.",
+    };
+  }
+
+  const paiementReussi = (payments || []).find((p) => p.status === 'REUSSI');
+  if (paiementReussi) {
+    return {
+      eligible: false,
+      alreadyUsed: true,
+      reason: 'paid_subscription',
+      scope: 'company',
+      usedAt: paiementReussi.paidAt || paiementReussi.createdAt || null,
+      message: "Ce dossier dispose déjà d'un paiement validé et n'est plus éligible à l'essai gratuit.",
+    };
+  }
+
+  return (
+    serverEligibility || {
+      eligible: true,
+      alreadyUsed: false,
+      reason: 'eligible',
+      scope: null,
+      usedAt: null,
+      message: null,
+    }
+  );
 }

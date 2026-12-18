@@ -434,7 +434,12 @@ export const HT: DictionnaireTraduction = {
     modaliteInscription: '4. Kijan ou vle kòmanse ?',
     modaliteGestion: '2. Opsyon abònman',
     essaiTitre: 'Esè gratis {{jours}} jou',
-    essaiDejaUtilise: 'Peryòd esè a deja itilize sou dosye sa a.',
+    essaiDejaUtilise: 'Esè gratis inik la deja itilize epi li bloke sou dosye sa a.',
+    essaiVerrouilleBadge: 'Bloke',
+    essaiVerrouilleCompte: 'Kont ou a deja itilize esè gratis inik li sou yon lòt dosye.',
+    essaiVerrouilleDate: 'Itilize jou {{date}} — li pa ka rekòmanse.',
+    essaiVerrouilleRappel:
+      'Pou w kontinye ak fonksyon Pro yo, chwazi yon abònman peye oswa rete sou fòfè Gratis limite a.',
     essaiDesc: 'Aksè Pro konplè pandan {{jours}} jou san peman imedya.',
     souscrireImmediat: 'Abòne imedyatman',
     souscrireDesc: 'Fòfè peye a aktive kou peman an konfime.',

@@ -4,10 +4,11 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, CalendarClock, Check, CreditCard, ShieldCheck, Sparkles } from 'lucide-react';
+import { AlertTriangle, CalendarClock, Check, CreditCard, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { clientApi } from '../../services/clientApi';
 import {
   calculerDevisSouscription,
+  evaluerEssaiDejaUtiliseLocal,
   formaterMontantAbonnement,
   obtenirCataloguePlans,
 } from '../../services/serviceAbonnement';
@@ -16,8 +17,11 @@ import type {
   AbonnementEntreprise,
   CodeLangue,
   DevisSouscription,
+  EligibiliteEssai,
   FrequenceFacturation,
+  HistoriqueAbonnement,
   ModaliteSouscription,
+  PaiementAbonnement,
   PlanAbonnement,
 } from '../../types/comptabilite';
 
@@ -25,6 +29,9 @@ export interface PropsSelecteurForfait {
   mode?: 'inscription' | 'gestion';
   plans: PlanAbonnement[];
   currentSubscription?: AbonnementEntreprise;
+  currentHistory?: HistoriqueAbonnement[];
+  currentPayments?: PaiementAbonnement[];
+  trialEligibility?: EligibiliteEssai;
   selectedPlanCode: string;
   selectedModality: ModaliteSouscription;
   selectedCycle: FrequenceFacturation;
@@ -57,6 +64,9 @@ export function SelecteurForfaitSouscription({
   mode = 'inscription',
   plans,
   currentSubscription,
+  currentHistory,
+  currentPayments,
+  trialEligibility,
   selectedPlanCode,
   selectedModality,
   selectedCycle,
@@ -78,14 +88,40 @@ export function SelecteurForfaitSouscription({
     [catalogue, selectedPlanCode]
   );
 
-  const essaiDejaUtilise = useMemo(() => {
-    if (mode !== 'gestion' || !currentSubscription) return false;
-    return Boolean(
-      currentSubscription.trialStartAt ||
-        currentSubscription.status === 'essai' ||
-        currentSubscription.status === 'expire'
-    );
-  }, [mode, currentSubscription]);
+  const [eligibiliteDevis, setEligibiliteDevis] = useState<EligibiliteEssai | null>(null);
+
+  const eligibiliteEssai = useMemo(() => {
+    if (mode !== 'gestion' && !trialEligibility && !eligibiliteDevis) {
+      return {
+        eligible: true,
+        alreadyUsed: false,
+        reason: 'eligible' as const,
+        scope: null,
+        usedAt: null,
+        message: null,
+      };
+    }
+    const prioritaire =
+      (trialEligibility && !trialEligibility.eligible ? trialEligibility : null) ||
+      (eligibiliteDevis && !eligibiliteDevis.eligible ? eligibiliteDevis : null) ||
+      trialEligibility ||
+      eligibiliteDevis ||
+      null;
+    return evaluerEssaiDejaUtiliseLocal({
+      subscription: currentSubscription,
+      history: currentHistory,
+      payments: currentPayments,
+      serverEligibility: prioritaire,
+    });
+  }, [mode, currentSubscription, currentHistory, currentPayments, trialEligibility, eligibiliteDevis]);
+
+  const essaiDejaUtilise = !eligibiliteEssai.eligible && eligibiliteEssai.reason !== 'plan_ineligible';
+
+  useEffect(() => {
+    if (planChoisi && !planChoisi.isFree && selectedModality === 'essai' && (essaiDejaUtilise || !planChoisi.trialEligible)) {
+      onChangeModality('achat');
+    }
+  }, [planChoisi, selectedModality, essaiDejaUtilise, onChangeModality]);
 
   const modaliteEffective: ModaliteSouscription = useMemo(() => {
     if (!planChoisi || planChoisi.isFree) return 'gratuit';
@@ -127,6 +163,9 @@ export function SelecteurForfaitSouscription({
       })
       .then((res) => {
         if (!actif) return;
+        if (res.trialEligibility) {
+          setEligibiliteDevis(res.trialEligibility);
+        }
         if (res.ok && res.quote) {
           setDevisServeur(res.quote);
           onQuoteChange?.(res.quote);
@@ -360,28 +399,47 @@ export function SelecteurForfaitSouscription({
               <button
                 type="button"
                 disabled={essaiDejaUtilise}
-                onClick={() => onChangeModality('essai')}
+                aria-disabled={essaiDejaUtilise}
+                onClick={() => {
+                  if (!essaiDejaUtilise) onChangeModality('essai');
+                }}
                 className={`p-3 rounded-lg border text-left transition-colors ${
                   essaiDejaUtilise
-                    ? 'border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900/50 opacity-60 cursor-not-allowed'
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900/50 opacity-75 cursor-not-allowed'
                     : modaliteEffective === 'essai'
                       ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 cursor-pointer'
                       : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-900 cursor-pointer'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  <span className="text-xs font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                    {essaiDejaUtilise && <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
                     {t('abonnementSelecteur.essaiTitre', undefined, { jours: essaiJours })}
                   </span>
-                  <span className="text-[11px] font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
-                    0 {planChoisi.currency}
-                  </span>
+                  {essaiDejaUtilise ? (
+                    <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
+                      {s.essaiVerrouilleBadge}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                      0 {planChoisi.currency}
+                    </span>
+                  )}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                   {essaiDejaUtilise
-                    ? s.essaiDejaUtilise
+                    ? eligibiliteEssai.scope === 'account'
+                      ? s.essaiVerrouilleCompte
+                      : s.essaiDejaUtilise
                     : t('abonnementSelecteur.essaiDesc', undefined, { jours: essaiJours })}
                 </p>
+                {essaiDejaUtilise && eligibiliteEssai.usedAt && (
+                  <p className="mt-1 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {t('abonnementSelecteur.essaiVerrouilleDate', undefined, {
+                      date: formaterDateCourte(eligibiliteEssai.usedAt, langue, '—'),
+                    })}
+                  </p>
+                )}
               </button>
             )}
 
@@ -405,6 +463,12 @@ export function SelecteurForfaitSouscription({
               </p>
             </button>
           </div>
+          {essaiDejaUtilise && (
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 flex items-start gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+              <span>{s.essaiVerrouilleRappel}</span>
+            </p>
+          )}
         </div>
       )}
 

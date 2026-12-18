@@ -7,6 +7,7 @@
 import { definirGoogleClientIdRuntime } from '../utilitaires/googleOAuth';
 import type {
   AbonnementEntreprise,
+  AlerteEcheanceAbonnement,
   AccesSupportExceptionnelPlateforme,
   AnnonceGlobalePlateforme,
   ApercuAdminPlateforme,
@@ -31,6 +32,7 @@ import type {
   DocumentAchat,
   DocumentVente,
   DonPlateformeResume,
+  EligibiliteEssai,
   Employe,
   EncaissementClient,
   EntreeAuditPlateforme,
@@ -234,11 +236,8 @@ export interface ReponseMonAbonnementApi {
   subscription?: AbonnementEntreprise;
   plan?: PlanAbonnement;
   plans: PlanAbonnement[];
-  trialAlert: {
-    isWarning: boolean;
-    daysRemaining: number | null;
-    message: string | null;
-  };
+  trialAlert: AlerteEcheanceAbonnement;
+  trialEligibility?: EligibiliteEssai;
   userLimit: {
     allowed: boolean;
     currentActiveUsers: number;
@@ -2457,10 +2456,11 @@ export const clientApi = {
     planCode: string;
     modality?: ModaliteSouscription;
     billingCycle?: FrequenceFacturation;
-  }): Promise<{ ok: boolean; quote?: DevisSouscription; error?: string }> {
+  }): Promise<{ ok: boolean; quote?: DevisSouscription; trialEligibility?: EligibiliteEssai; error?: string }> {
     const res = await appelApi<{
       ok?: boolean;
       quote?: DevisSouscription;
+      trialEligibility?: EligibiliteEssai;
       error?: string;
       detail?: string;
     }>('/api/v1/abonnements/devis/', {
@@ -2470,7 +2470,11 @@ export const clientApi = {
     if (!res.ok || !res.data.quote) {
       return { ok: false, error: res.data.error || res.data.detail || 'Calcul du devis impossible.' };
     }
-    return { ok: true, quote: res.data.quote };
+    return {
+      ok: true,
+      quote: res.data.quote,
+      trialEligibility: res.data.trialEligibility,
+    };
   },
 
   async chargerMonAbonnement(): Promise<ReponseMonAbonnementApi> {
@@ -2511,6 +2515,7 @@ export const clientApi = {
     subscription?: AbonnementEntreprise;
     payment?: PaiementAbonnement;
     quote?: DevisSouscription;
+    trialEligibility?: EligibiliteEssai;
     workspace?: InstantaneEspace;
     error?: string;
   }> {
@@ -2520,6 +2525,7 @@ export const clientApi = {
       subscription?: AbonnementEntreprise;
       payment?: PaiementAbonnement;
       quote?: DevisSouscription;
+      trialEligibility?: EligibiliteEssai;
       workspace?: InstantaneEspace;
       error?: string;
       detail?: string;
@@ -2536,6 +2542,7 @@ export const clientApi = {
       subscription: res.data.subscription,
       payment: res.data.payment,
       quote: res.data.quote,
+      trialEligibility: res.data.trialEligibility,
       workspace: res.data.workspace,
     };
   },

@@ -1136,6 +1136,8 @@ export interface AbonnementEntreprise {
   startedAt: string;
   trialStartAt: string | null;
   trialEndAt: string | null;
+  hasUsedTrial?: boolean;
+  trialUsedAt?: string | null;
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
   nextBillingAt: string | null;
@@ -1143,9 +1145,40 @@ export interface AbonnementEntreprise {
   cancelAtPeriodEnd: boolean;
   cancelledAt: string | null;
   expirationNotifiedAt: string | null;
+  expirationEmailSentForDate?: string | null;
+  expirationEmailSentAt?: string | null;
   pendingUpgradePlanCode?: string;
   pendingUpgradeCycle?: FrequenceFacturation;
   updatedAt: string;
+}
+
+export interface AlerteEcheanceAbonnement {
+  isWarning: boolean;
+  daysRemaining: number | null;
+  message: string | null;
+  dueDate?: string | null;
+  isDueToday?: boolean;
+  isUnder24Hours?: boolean;
+  isExpired?: boolean;
+  msRemaining?: number | null;
+}
+
+export type RaisonEligibiliteEssai =
+  | 'eligible'
+  | 'company_used'
+  | 'history_used'
+  | 'owner_account_used'
+  | 'paid_subscription'
+  | 'tax_id_used'
+  | 'plan_ineligible';
+
+export interface EligibiliteEssai {
+  eligible: boolean;
+  alreadyUsed: boolean;
+  reason: RaisonEligibiliteEssai;
+  scope: 'company' | 'account' | 'plan' | null;
+  usedAt: string | null;
+  message: string | null;
 }
 
 export interface PaiementAbonnement {

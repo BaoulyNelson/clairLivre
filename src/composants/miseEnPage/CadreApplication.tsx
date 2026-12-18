@@ -59,9 +59,11 @@ import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { clientApi, obtenirUrlAdminDjango } from '../../services/clientApi';
 import { BoutonInstallerPwa } from '../pwa/ComposantsPwa';
 import { ModaleDonPlateforme } from '../paiement/ModaleDonPlateforme';
+import { CompteAReboursExpiration } from '../abonnement/CompteAReboursExpiration';
 import {
   estAbonnementVerrouille,
   obtenirAlertePreExpiration,
+  obtenirDateEcheanceEffective,
 } from '../../services/serviceAbonnement';
 import {
   obtenirInfoQuotaStockage,
@@ -179,6 +181,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     readNotificationKeys,
     pendingPaymentAlerts,
     rafraichirNotificationsServeur,
+    rafraichirMonAbonnement,
     marquerNotificationsLues,
     repondreInvitation,
     newCompanyModalOpen,
@@ -478,6 +481,49 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
       ton: 'alerte',
       route: 'abonnement',
     });
+  }
+  if (!estSuperuserSansDossier && !estUtilisateurSansDossier && abonnementActif) {
+    const planNomNotif = abonnementActif.planNameSnapshot || abonnementActif.planCode;
+    const dueIsoNotif = obtenirDateEcheanceEffective(abonnementActif);
+    const dueDateKeyNotif = dueIsoNotif ? dueIsoNotif.slice(0, 10) : 'na';
+    if (abonnementActif.status === 'expire' || abonnementActif.status === 'annule' || alerteEssai.isExpired) {
+      alertesCloche.push({
+        key: `abo_ech:${compKeyNotif}:${dueDateKeyNotif}:expire`,
+        titre: t('cadre.aboExpireTitre', undefined, { plan: planNomNotif }),
+        sousTitre: t('cadre.aboExpireSousTitre', undefined, { date: dueDateKeyNotif }),
+        ton: 'danger',
+        route: 'abonnement',
+      });
+    } else if (abonnementActif.status === 'en_attente_paiement') {
+      alertesCloche.push({
+        key: `abo_ech:${compKeyNotif}:${dueDateKeyNotif}:attente`,
+        titre: dict.cadre.aboAttentePaiementNotifTitre,
+        sousTitre: dict.cadre.aboAttentePaiementNotifSousTitre,
+        ton: 'alerte',
+        route: 'abonnement',
+      });
+    } else if (alerteEssai.isWarning && dueIsoNotif) {
+      const etatNotif = alerteEssai.isUnder24Hours
+        ? '24h'
+        : alerteEssai.isDueToday
+          ? 'jourj'
+          : `j${alerteEssai.daysRemaining ?? 0}`;
+      const titreNotif = alerteEssai.isUnder24Hours
+        ? t('cadre.aboEcheanceMoins24hTitre', undefined, { plan: planNomNotif })
+        : alerteEssai.isDueToday
+          ? t('cadre.aboEcheanceJourJTitre', undefined, { plan: planNomNotif })
+          : t('cadre.aboEcheanceBientotTitre', undefined, {
+              plan: planNomNotif,
+              jours: alerteEssai.daysRemaining ?? 0,
+            });
+      alertesCloche.push({
+        key: `abo_ech:${compKeyNotif}:${dueDateKeyNotif}:${etatNotif}`,
+        titre: titreNotif,
+        sousTitre: t('cadre.aboEcheanceSousTitre', undefined, { date: dueDateKeyNotif }),
+        ton: alerteEssai.isUnder24Hours || alerteEssai.isDueToday ? 'danger' : 'alerte',
+        route: 'abonnement',
+      });
+    }
   }
   if (facturesEnRetard > 0) {
     alertesCloche.push({
@@ -1611,12 +1657,34 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                     : abonnementActif.status === 'en_attente_paiement'
                       ? dict.cadre.abonnementAttentePaiement
                       : alerteEssai.daysRemaining !== null
-                        ? alerteEssai.daysRemaining <= 0
-                          ? dict.cadre.essaiExpireAujourdhui
-                          : t('cadre.essaiExpireDans', undefined, {
-                              jours: alerteEssai.daysRemaining,
-                              date: abonnementActif.trialEndAt?.slice(0, 10) || '',
-                            })
+                        ? (() => {
+                            const dateEch = (
+                              obtenirDateEcheanceEffective(abonnementActif) ||
+                              abonnementActif.trialEndAt ||
+                              ''
+                            ).slice(0, 10);
+                            const estEssaiActif = abonnementActif.status === 'essai';
+                            const planNomBan =
+                              abonnementActif.planNameSnapshot || abonnementActif.planCode;
+                            if (alerteEssai.isDueToday || alerteEssai.daysRemaining <= 0) {
+                              return estEssaiActif
+                                ? dict.cadre.essaiExpireAujourdhui
+                                : t('cadre.forfaitExpireAujourdhui', undefined, {
+                                    plan: planNomBan,
+                                    date: dateEch,
+                                  });
+                            }
+                            return estEssaiActif
+                              ? t('cadre.essaiExpireDans', undefined, {
+                                  jours: alerteEssai.daysRemaining,
+                                  date: dateEch,
+                                })
+                              : t('cadre.forfaitExpireDans', undefined, {
+                                  plan: planNomBan,
+                                  jours: alerteEssai.daysRemaining,
+                                  date: dateEch,
+                                });
+                          })()
                         : alerteEssai.message}
                 </span>
               </div>
@@ -2139,6 +2207,16 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         defaultDonorName={nomUtilisateurActif || ''}
         companyName={entreprise?.settings.name || ''}
       />
+      {!estSuperuserSansDossier &&
+        !estUtilisateurSansDossier &&
+        abonnementActif &&
+        !abonnementVerrouille && (
+          <CompteAReboursExpiration
+            subscription={abonnementActif}
+            onOpenSubscription={() => definirRoute('abonnement')}
+            onExpired={() => void rafraichirMonAbonnement()}
+          />
+        )}
     </div>
   );
 }

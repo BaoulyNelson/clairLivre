@@ -9,6 +9,7 @@ import {
   Check,
   Image as ImageIcon,
   KeyRound,
+  Lock,
   MailPlus,
   RotateCcw,
   Send,
@@ -388,6 +389,18 @@ export function ModaleGererAbonnement({
                     </select>
                   </div>
                 </div>
+
+                {Boolean(subActuel?.hasUsedTrial || subActuel?.trialUsedAt || subActuel?.trialStartAt) && (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      Essai gratuit unique déjà consommé (verrouillé côté utilisateur)
+                    </span>
+                    <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                      {String(subActuel?.trialUsedAt || subActuel?.trialStartAt || '').slice(0, 10)}
+                    </span>
+                  </div>
+                )}
 
                 {/* Bloc Prolonger l'essai uniquement si statut actuel === 'essai' */}
                 {estEnEssai && (

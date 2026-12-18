@@ -16,7 +16,14 @@ import {
   calculerDevisSouscription,
   construirePlansAbonnementParDefaut,
   creerAbonnementInitial,
+  doitEnvoyerEmailJourJ,
   estAbonnementVerrouille,
+  evaluerEssaiDejaUtiliseLocal,
+  evaluerExpirationAbonnement,
+  formaterCompteAReboursMs,
+  normaliserEmailCanonique,
+  normaliserNifComparaison,
+  obtenirAlertePreExpiration,
   verifierAccesFonctionnalite,
 } from '../../src/services/serviceAbonnement';
 import {
@@ -159,6 +166,116 @@ describe('Verrouillage strict en_attente_paiement', () => {
 
     const acces = verifierAccesFonctionnalite(dossier, plans, 'payroll');
     assert.equal(acces.allowed, false);
+  });
+});
+
+describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
+  it('normalise les alias courriels Gmail et ignore les NIF factices', () => {
+    assert.equal(
+      normaliserEmailCanonique('Jean.Dupont+essai2@googlemail.com'),
+      'jeandupont@gmail.com'
+    );
+    assert.equal(
+      normaliserEmailCanonique('alice+tag@entreprise.ht'),
+      'alice@entreprise.ht'
+    );
+    assert.equal(normaliserNifComparaison('À compléter'), '');
+    assert.equal(normaliserNifComparaison('000-000-000-0'), '');
+    assert.equal(normaliserNifComparaison('007-921-114-5'), '0079211145');
+  });
+
+  it('marque hasUsedTrial et trialUsedAt de façon permanente au démarrage et à l’expiration', () => {
+    const plans = construirePlansAbonnementParDefaut('2026-01-01T00:00:00.000Z', 'USD');
+    const planPro = plans.find((p) => p.code === 'pro')!;
+    const devisRes = calculerDevisSouscription({
+      plan: planPro,
+      modality: 'essai',
+      billingCycle: 'mensuel',
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    assert.equal(devisRes.ok, true);
+    if (!devisRes.ok) return;
+
+    const { subscription: subEssai } = creerAbonnementInitial({
+      companyId: 'comp_trial',
+      plan: planPro,
+      devis: devisRes.devis,
+      actorName: 'Owner',
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
+    assert.equal(subEssai.hasUsedTrial, true);
+    assert.equal(subEssai.trialUsedAt, '2026-01-01T00:00:00.000Z');
+
+    const exp = evaluerExpirationAbonnement({
+      subscription: subEssai,
+      nowIso: '2026-03-01T00:00:00.000Z',
+    });
+    assert.equal(exp.changed, true);
+    assert.equal(exp.subscription.status, 'expire');
+    assert.equal(exp.subscription.hasUsedTrial, true);
+    assert.equal(exp.subscription.trialUsedAt, '2026-01-01T00:00:00.000Z');
+
+    const eligExp = evaluerEssaiDejaUtiliseLocal({ subscription: exp.subscription });
+    assert.equal(eligExp.eligible, false);
+    assert.equal(eligExp.alreadyUsed, true);
+  });
+
+  it('refuse la relance après passage sur Gratuit limité si l’historique ou le serveur indique un essai consommé', () => {
+    const plans = construirePlansAbonnementParDefaut('2026-01-01T00:00:00.000Z', 'USD');
+    const planGratuit = plans.find((p) => p.code === 'gratuit_limite')!;
+    const devisRes = calculerDevisSouscription({
+      plan: planGratuit,
+      modality: 'gratuit',
+      billingCycle: 'aucun',
+      nowIso: '2026-02-01T00:00:00.000Z',
+    });
+    assert.equal(devisRes.ok, true);
+    if (!devisRes.ok) return;
+
+    const { subscription: subGratuit } = creerAbonnementInitial({
+      companyId: 'comp_free',
+      plan: planGratuit,
+      devis: devisRes.devis,
+      actorName: 'Owner',
+      nowIso: '2026-02-01T00:00:00.000Z',
+    });
+    assert.equal(evaluerEssaiDejaUtiliseLocal({ subscription: subGratuit }).eligible, true);
+
+    const viaHist = evaluerEssaiDejaUtiliseLocal({
+      subscription: subGratuit,
+      history: [
+        {
+          id: 'h1',
+          companyId: 'comp_free',
+          subscriptionId: subGratuit.id,
+          action: 'essai_demarre',
+          newPlanCode: 'pro',
+          newStatus: 'essai',
+          newCycle: 'mensuel',
+          amountCents: 0,
+          currency: 'USD',
+          actorName: 'Owner',
+          reason: 'Essai initial',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    assert.equal(viaHist.eligible, false);
+    assert.equal(viaHist.reason, 'history_used');
+
+    const viaServeur = evaluerEssaiDejaUtiliseLocal({
+      subscription: subGratuit,
+      serverEligibility: {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'owner_account_used',
+        scope: 'account',
+        usedAt: '2026-01-01T00:00:00.000Z',
+        message: 'Déjà consommé sur un autre dossier',
+      },
+    });
+    assert.equal(viaServeur.eligible, false);
+    assert.equal(viaServeur.scope, 'account');
   });
 });
 
@@ -391,3 +508,113 @@ describe('Gestion des codes-barres produits & POS', () => {
   });
 });
 
+describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email Jour-J', () => {
+  const plans = construirePlansAbonnementParDefaut('2026-01-01T00:00:00.000Z', 'USD').map((p) =>
+    p.code === 'pro'
+      ? { ...p, monthlyPriceCents: 1900, annualPriceCents: 19000 }
+      : p.code === 'business'
+        ? { ...p, monthlyPriceCents: 4900, annualPriceCents: 49000 }
+        : p
+  );
+
+  const creerSubTest = (
+    companyId: string,
+    planCode: string,
+    modality: 'gratuit' | 'essai' | 'achat',
+    billingCycle: 'aucun' | 'mensuel' | 'annuel',
+    nowIso: string
+  ) => {
+    const plan = plans.find((p) => p.code === planCode)!;
+    const res = calculerDevisSouscription({ plan, modality, billingCycle, nowIso });
+    assert.equal(res.ok, true);
+    if (!res.ok) throw new Error('Devis invalide');
+    return creerAbonnementInitial({
+      companyId,
+      plan,
+      devis: res.devis,
+      actorName: 'Test Owner',
+      nowIso,
+    }).subscription;
+  };
+
+  it('évalue correctement les alertes pour les forfaits payants actifs et ignore le forfait gratuit', () => {
+    const subGratuit = creerSubTest(
+      'c-free',
+      'gratuit_limite',
+      'gratuit',
+      'aucun',
+      '2026-06-01T00:00:00.000Z'
+    );
+    const alerteGratuit = obtenirAlertePreExpiration(subGratuit, '2026-07-01T00:00:00.000Z');
+    assert.equal(alerteGratuit.isWarning, false);
+    assert.equal(alerteGratuit.isUnder24Hours, false);
+    assert.equal(alerteGratuit.dueDate, null);
+
+    const subPayant = {
+      ...creerSubTest('c-pro', 'pro', 'achat', 'mensuel', '2026-06-01T12:00:00.000Z'),
+      status: 'actif' as const,
+      currentPeriodEnd: '2026-07-01T12:00:00.000Z',
+    };
+
+    const alerte5j = obtenirAlertePreExpiration(subPayant, '2026-06-27T12:00:00.000Z');
+    assert.equal(alerte5j.isWarning, true);
+    assert.equal(alerte5j.isUnder24Hours, false);
+    assert.equal(alerte5j.isExpired, false);
+    assert.equal(alerte5j.daysRemaining, 4);
+
+    const alerte12h = obtenirAlertePreExpiration(subPayant, '2026-07-01T00:00:00.000Z');
+    assert.equal(alerte12h.isWarning, true);
+    assert.equal(alerte12h.isUnder24Hours, true);
+    assert.equal(alerte12h.isDueToday, true);
+    assert.equal(alerte12h.isExpired, false);
+
+    const alerteExpiree = obtenirAlertePreExpiration(subPayant, '2026-07-01T12:00:01.000Z');
+    assert.equal(alerteExpiree.isWarning, true);
+    assert.equal(alerteExpiree.isExpired, true);
+    assert.equal(alerteExpiree.msRemaining, 0);
+  });
+
+  it('formate le compte à rebours HH:MM:SS de manière stable', () => {
+    assert.equal(formaterCompteAReboursMs(0), '00:00:00');
+    assert.equal(formaterCompteAReboursMs(-5000), '00:00:00');
+    assert.equal(formaterCompteAReboursMs(3_661_000), '01:01:01');
+    assert.equal(formaterCompteAReboursMs(86_399_000), '23:59:59');
+  });
+
+  it('déclenche le courriel Jour-J une seule fois par date d’échéance quel que soit le forfait', () => {
+    const subGratuit = creerSubTest(
+      'c-free',
+      'gratuit_limite',
+      'gratuit',
+      'aucun',
+      '2026-06-01T00:00:00.000Z'
+    );
+    assert.equal(doitEnvoyerEmailJourJ(subGratuit, '2026-07-01T10:00:00.000Z').shouldSend, false);
+
+    const subEssai = {
+      ...creerSubTest('c-trial', 'pro', 'essai', 'aucun', '2026-06-01T00:00:00.000Z'),
+      trialEndAt: '2026-06-15T18:00:00.000Z',
+    };
+    assert.equal(doitEnvoyerEmailJourJ(subEssai, '2026-06-14T23:59:59.000Z').shouldSend, false);
+    const evalEssaiJourJ = doitEnvoyerEmailJourJ(subEssai, '2026-06-15T08:00:00.000Z');
+    assert.equal(evalEssaiJourJ.shouldSend, true);
+    assert.equal(evalEssaiJourJ.dueDateKey, '2026-06-15');
+    assert.equal(
+      doitEnvoyerEmailJourJ(
+        { ...subEssai, expirationEmailSentForDate: '2026-06-15' },
+        '2026-06-15T19:00:00.000Z'
+      ).shouldSend,
+      false
+    );
+
+    const subPayant = {
+      ...creerSubTest('c-paid', 'pro', 'achat', 'annuel', '2026-06-01T00:00:00.000Z'),
+      status: 'actif' as const,
+      currentPeriodEnd: '2026-07-10T12:00:00.000Z',
+      expirationEmailSentForDate: '2026-06-10',
+    };
+    const evalRenouvele = doitEnvoyerEmailJourJ(subPayant, '2026-07-10T09:00:00.000Z');
+    assert.equal(evalRenouvele.shouldSend, true);
+    assert.equal(evalRenouvele.dueDateKey, '2026-07-10');
+  });
+});

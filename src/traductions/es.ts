@@ -434,7 +434,12 @@ export const ES: DictionnaireTraduction = {
     modaliteInscription: '4. ¿Cómo desea comenzar?',
     modaliteGestion: '2. Modalidad de suscripción',
     essaiTitre: 'Prueba gratuita de {{jours}} días',
-    essaiDejaUtilise: 'Período de prueba ya utilizado en esta empresa.',
+    essaiDejaUtilise: 'Prueba gratuita única ya utilizada y bloqueada en esta empresa.',
+    essaiVerrouilleBadge: 'Bloqueada',
+    essaiVerrouilleCompte: 'Tu cuenta ya utilizó su prueba gratuita única en otra empresa.',
+    essaiVerrouilleDate: 'Utilizada el {{date}} — no renovable.',
+    essaiVerrouilleRappel:
+      'Para mantener las funciones Pro, suscríbete a un plan de pago o permanece en el plan Gratuito limitado.',
     essaiDesc: 'Acceso Pro completo durante {{jours}} días sin cobro inmediato.',
     souscrireImmediat: 'Suscribirse de inmediato',
     souscrireDesc: 'Plan de pago activado al confirmarse el pago en la pasarela.',

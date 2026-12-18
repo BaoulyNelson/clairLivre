@@ -458,9 +458,78 @@ def _est_forfait_gratuit(abonnement: AbonnementEntreprise) -> bool:
     return False
 
 
+def _envoyer_email_echeance_abonnement(
+    abonnement: AbonnementEntreprise,
+    due_dt,
+    est_essai: bool,
+    est_expire: bool,
+) -> int:
+    """Envoie un courriel d'échéance idempotent (une fois par date YYYY-MM-DD) à l'équipe propriétaire."""
+    if not due_dt or _est_forfait_gratuit(abonnement):
+        return 0
+    due_key = due_dt.date().isoformat()
+    deja_envoye = HistoriqueAbonnement.objects.filter(
+        abonnement=abonnement,
+        action="email_echeance_envoye",
+        reason__contains=due_key,
+    ).exists()
+    if deja_envoye:
+        return 0
+
+    entreprise = abonnement.entreprise
+    membres = entreprise.membres.select_related("utilisateur").filter(
+        is_active=True,
+        role__in=["Propriétaire", "Administrateur"],
+    )
+    destinataires = sorted(
+        {
+            (m.utilisateur.email or "").strip()
+            for m in membres
+            if getattr(m, "utilisateur", None) and (m.utilisateur.email or "").strip()
+        }
+    )
+    if not destinataires:
+        return 0
+
+    nom_plan = abonnement.plan_name_snapshot or abonnement.plan_code or "ClairLivre"
+    sujet = (
+        f"ClairLivre — Échéance atteinte ({due_key})"
+        if est_expire
+        else f"ClairLivre — Date d'échéance aujourd'hui ({due_key})"
+    )
+    ligne = (
+        f"L'essai gratuit de « {entreprise.name} » ({nom_plan}) arrive à échéance le {due_key}."
+        if est_essai
+        else f"L'abonnement « {nom_plan} » de « {entreprise.name} » arrive à échéance le {due_key}."
+    )
+    app_url = (getattr(settings, "APP_URL", "") or "").strip().rstrip("/")
+    lien = f"\nGérer l'abonnement : {app_url}/#/abonnement\n" if app_url else ""
+    message = f"Bonjour,\n\n{ligne}\nVos données comptables restent intégralement conservées.\n{lien}"
+    expediteur = getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@clairlivre.local")
+    nb = send_mail(sujet, message, expediteur, destinataires, fail_silently=True)
+    if nb and nb > 0:
+        HistoriqueAbonnement.objects.create(
+            entreprise=entreprise,
+            abonnement=abonnement,
+            action="email_echeance_envoye",
+            previous_plan_code=abonnement.plan_code,
+            new_plan_code=abonnement.plan_code,
+            previous_status=abonnement.status,
+            new_status=abonnement.status,
+            previous_cycle=abonnement.billing_cycle,
+            new_cycle=abonnement.billing_cycle,
+            amount_cents=0,
+            currency=abonnement.currency_snapshot,
+            actor_name="Système ClairLivre",
+            reason=f"Courriel d'échéance envoyé pour le {due_key} ({len(destinataires)} destinataire(s))",
+        )
+    return nb or 0
+
+
 def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> AbonnementEntreprise:
     now = timezone.now()
     if abonnement.status == AbonnementEntreprise.Statut.ESSAI and abonnement.trial_end_at and now >= abonnement.trial_end_at:
+        due_dt = abonnement.trial_end_at
         abonnement.status = AbonnementEntreprise.Statut.EXPIRE
         abonnement.auto_renew = False
         abonnement.expiration_notified_at = abonnement.expiration_notified_at or now
@@ -480,12 +549,14 @@ def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> Abon
             actor_name="Système ClairLivre",
             reason=f"Période d'essai de {abonnement.trial_days_snapshot} jours expirée à échéance (données conservées)",
         )
+        _envoyer_email_echeance_abonnement(abonnement, due_dt, est_essai=True, est_expire=True)
     elif (
         abonnement.status == AbonnementEntreprise.Statut.ACTIF
         and not _est_forfait_gratuit(abonnement)
         and abonnement.current_period_end
         and now >= abonnement.current_period_end
     ):
+        due_dt = abonnement.current_period_end
         raison = (
             "Fin de période suite à l'annulation du renouvellement automatique"
             if abonnement.cancel_at_period_end
@@ -510,6 +581,23 @@ def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> Abon
             actor_name="Système ClairLivre",
             reason=raison,
         )
+        _envoyer_email_echeance_abonnement(abonnement, due_dt, est_essai=False, est_expire=True)
+    elif not _est_forfait_gratuit(abonnement) and abonnement.status in (
+        AbonnementEntreprise.Statut.ESSAI,
+        AbonnementEntreprise.Statut.ACTIF,
+    ):
+        due_dt = (
+            abonnement.trial_end_at or abonnement.current_period_end
+            if abonnement.status == AbonnementEntreprise.Statut.ESSAI
+            else abonnement.current_period_end or abonnement.trial_end_at
+        )
+        if due_dt and now.date() >= due_dt.date():
+            _envoyer_email_echeance_abonnement(
+                abonnement,
+                due_dt,
+                est_essai=abonnement.status == AbonnementEntreprise.Statut.ESSAI,
+                est_expire=False,
+            )
     return abonnement
 
 

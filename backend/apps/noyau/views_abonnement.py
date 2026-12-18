@@ -230,6 +230,7 @@ class MonAbonnementView(APIView):
                 {
                     "plans": PlanAbonnementSerializer([p for p in plans if p.is_active], many=True).data,
                     "trialAlert": obtenir_alerte_pre_expiration(sub),
+                    "trialEligibility": _evaluer_eligibilite_essai(entreprise, sub, request.user),
                     "userLimit": {
                         "allowed": max_users is None or actifs_count < max_users,
                         "currentActiveUsers": actifs_count,
@@ -252,6 +253,109 @@ class MonAbonnementView(APIView):
             )
 
         return Response(payload)
+
+
+def _evaluer_eligibilite_essai(entreprise: Entreprise, sub: AbonnementEntreprise, utilisateur=None) -> dict:
+    """Verrouillage strict de l'essai gratuit unique par entreprise, historique, paiement et propriétaire."""
+    if (
+        sub.trial_start_at is not None
+        or sub.trial_end_at is not None
+        or sub.status in {
+            AbonnementEntreprise.Statut.ESSAI,
+            AbonnementEntreprise.Statut.EXPIRE,
+            AbonnementEntreprise.Statut.ANNULE,
+            AbonnementEntreprise.Statut.SUSPENDU,
+        }
+        or sub.modality == AbonnementEntreprise.Modalite.ESSAI
+    ):
+        used_at = sub.trial_start_at or sub.trial_end_at or sub.started_at
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "company_used",
+            "scope": "company",
+            "usedAt": used_at.isoformat() if used_at else None,
+            "message": "Cette entreprise a déjà consommé sa période d'essai gratuit unique.",
+        }
+
+    if sub.status == AbonnementEntreprise.Statut.ACTIF and sub.plan_code != "gratuit_limite":
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "paid_subscription",
+            "scope": "company",
+            "usedAt": sub.started_at.isoformat() if sub.started_at else None,
+            "message": "Cette entreprise dispose déjà d'un abonnement payant et ne peut pas relancer d'essai gratuit.",
+        }
+
+    entree_essai = entreprise.historiques_abonnement.filter(
+        action__in=["essai_demarre", "essai_expire", "essai_prolonge"]
+    ).first()
+    if entree_essai:
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "history_used",
+            "scope": "company",
+            "usedAt": entree_essai.created_at.isoformat(),
+            "message": "L'historique confirme qu'un essai gratuit a déjà été consommé sur ce dossier.",
+        }
+
+    paiement_ok = entreprise.paiements_abonnement.filter(status="REUSSI").first()
+    if paiement_ok:
+        used_at = paiement_ok.paid_at or paiement_ok.created_at
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "paid_subscription",
+            "scope": "company",
+            "usedAt": used_at.isoformat() if used_at else None,
+            "message": "Ce dossier dispose déjà d'un paiement validé et n'est plus éligible à l'essai gratuit.",
+        }
+
+    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
+        autres_ids = (
+            MembreEntreprise.objects.filter(
+                utilisateur=utilisateur,
+                role=MembreEntreprise.Role.PROPRIETAIRE,
+            )
+            .exclude(entreprise=entreprise)
+            .values_list("entreprise_id", flat=True)
+        )
+        autre_essai = (
+            AbonnementEntreprise.objects.filter(entreprise_id__in=autres_ids)
+            .exclude(trial_start_at__isnull=True, trial_end_at__isnull=True)
+            .first()
+        )
+        if not autre_essai:
+            autre_essai = AbonnementEntreprise.objects.filter(
+                entreprise_id__in=autres_ids,
+                status__in=[
+                    AbonnementEntreprise.Statut.ESSAI,
+                    AbonnementEntreprise.Statut.EXPIRE,
+                    AbonnementEntreprise.Statut.ANNULE,
+                    AbonnementEntreprise.Statut.SUSPENDU,
+                ],
+            ).first()
+        if autre_essai:
+            used_at = autre_essai.trial_start_at or autre_essai.trial_end_at or autre_essai.started_at
+            return {
+                "eligible": False,
+                "alreadyUsed": True,
+                "reason": "owner_account_used",
+                "scope": "account",
+                "usedAt": used_at.isoformat() if used_at else None,
+                "message": "Votre compte a déjà utilisé sa période d'essai gratuit unique sur un autre dossier.",
+            }
+
+    return {
+        "eligible": True,
+        "alreadyUsed": False,
+        "reason": "eligible",
+        "scope": None,
+        "usedAt": None,
+        "message": None,
+    }
 
 
 class ChangerAbonnementView(APIView):
@@ -283,11 +387,19 @@ class ChangerAbonnementView(APIView):
             billing_cycle = "aucun"
         else:
             demande_essai = body.get("modality") == "essai"
-            if demande_essai and (sub.status in {AbonnementEntreprise.Statut.ESSAI, AbonnementEntreprise.Statut.EXPIRE} or sub.trial_start_at is not None):
-                return Response(
-                    {"detail": "Cette entreprise a déjà utilisé sa période d'essai gratuit."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            if demande_essai:
+                elig_essai = _evaluer_eligibilite_essai(entreprise, sub, request.user)
+                if not elig_essai["eligible"]:
+                    return Response(
+                        {
+                            "ok": False,
+                            "code": "trial_already_used",
+                            "trialEligibility": elig_essai,
+                            "detail": elig_essai["message"]
+                            or "Cette entreprise a déjà utilisé sa période d'essai gratuit unique.",
+                        },
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
             modality = "essai" if demande_essai else "achat"
             billing_cycle = "annuel" if (body.get("billingCycle") or body.get("billing_cycle")) == "annuel" else "mensuel"
 

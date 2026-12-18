@@ -434,7 +434,12 @@ export const EN: DictionnaireTraduction = {
     modaliteInscription: '4. How would you like to start?',
     modaliteGestion: '2. Subscription option',
     essaiTitre: '{{jours}}-day free trial',
-    essaiDejaUtilise: 'Trial period already used for this company.',
+    essaiDejaUtilise: 'One-time free trial already used and locked for this company.',
+    essaiVerrouilleBadge: 'Locked',
+    essaiVerrouilleCompte: 'Your account has already used its one-time free trial on another company.',
+    essaiVerrouilleDate: 'Used on {{date}} — cannot be restarted.',
+    essaiVerrouilleRappel:
+      'To keep Pro features, subscribe to a paid plan or stay on the limited Free plan.',
     essaiDesc: 'Full Pro access for {{jours}} days with no upfront charge.',
     souscrireImmediat: 'Subscribe immediately',
     souscrireDesc: 'Paid plan activated as soon as payment is confirmed.',

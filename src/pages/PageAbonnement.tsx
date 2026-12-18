@@ -55,6 +55,7 @@ import {
   type DonneesRecuPaiement,
 } from '../services/moyensPaiement';
 import {
+  evaluerEssaiDejaUtiliseLocal,
   formaterMontantAbonnement,
   obtenirAlertePreExpiration,
   obtenirCataloguePlans,
@@ -533,9 +534,24 @@ export function PageAbonnement() {
     };
   };
 
+  const eligibiliteEssaiDossier = useMemo(
+    () =>
+      evaluerEssaiDejaUtiliseLocal({
+        subscription: abonnement,
+        history: historique,
+        payments: paiements,
+        serverEligibility: subscriptionSummary?.trialEligibility,
+      }),
+    [abonnement, historique, paiements, subscriptionSummary?.trialEligibility]
+  );
+
   const gererChangementForfait = async () => {
     const estGratuit = selectedPlanCode === 'gratuit_limite';
-    const mod: ModaliteSouscription = estGratuit ? 'gratuit' : selectedModality;
+    const mod: ModaliteSouscription = estGratuit
+      ? 'gratuit'
+      : selectedModality === 'essai' && !eligibiliteEssaiDossier.eligible
+        ? 'achat'
+        : selectedModality;
     const cycle: FrequenceFacturation = estGratuit ? 'aucun' : selectedCycle;
 
     if (!estGratuit && mod === 'achat' && devisSelection && !devisSelection.pricingConfigured) {
@@ -1565,6 +1581,9 @@ export function PageAbonnement() {
                 mode="gestion"
                 plans={plansCatalogue}
                 currentSubscription={abonnement}
+                currentHistory={historique}
+                currentPayments={paiements}
+                trialEligibility={eligibiliteEssaiDossier}
                 selectedPlanCode={selectedPlanCode}
                 selectedModality={selectedModality}
                 selectedCycle={selectedCycle}

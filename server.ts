@@ -139,8 +139,22 @@ interface SeedModule {
   calculerDevisSouscription: (params: any) => any;
   construirePlansAbonnementParDefaut: (nowIso?: string) => any[];
   creerAbonnementInitial: (params: any) => { subscription: any; historyEntry: any };
+  doitEnvoyerEmailJourJ: (
+    sub: any,
+    nowIso?: string
+  ) => { shouldSend: boolean; dueDateIso: string | null; dueDateKey: string | null };
   estAbonnementVerrouille: (sub: any, nowIso?: string) => boolean;
+  evaluerEssaiDejaUtiliseLocal: (params: any) => {
+    eligible: boolean;
+    alreadyUsed: boolean;
+    reason: string;
+    scope: 'company' | 'account' | 'plan' | null;
+    usedAt: string | null;
+    message: string | null;
+  };
   evaluerExpirationAbonnement: (params: any) => { changed: boolean; subscription: any; historyEntry?: any };
+  normaliserEmailCanonique: (email?: string | null) => string;
+  normaliserNifComparaison: (nif?: string | null) => string;
   obtenirAlertePreExpiration: (sub: any, nowIso?: string) => any;
   obtenirCataloguePlans: (plans?: any[]) => any[];
   resoudreChoixDepuisLegacy: (params: any) => {
@@ -511,10 +525,242 @@ function revoquerSessionsUtilisateur(userId: string, exceptSessionId?: string): 
   return count;
 }
 
+function hacherEmpreinteEssai(
+  type: 'user' | 'email' | 'phone' | 'google' | 'nif' | 'company',
+  valeur: string
+): string {
+  return crypto
+    .createHash('sha256')
+    .update(`clairlivre-trial-lock-v1:${type}:${valeur.trim().toLowerCase()}`)
+    .digest('hex');
+}
+
+function collecterEmpreintesEssai(
+  seed: SeedModule,
+  params: {
+    companyId?: string | null;
+    userId?: string | null;
+    email?: string | null;
+    phoneE164?: string | null;
+    googleSub?: string | null;
+    nif?: string | null;
+  }
+): Array<{ hash: string; type: 'user' | 'email' | 'phone' | 'google' | 'nif' | 'company' }> {
+  const out: Array<{ hash: string; type: 'user' | 'email' | 'phone' | 'google' | 'nif' | 'company' }> = [];
+  const cid = String(params.companyId || '').trim();
+  if (cid) out.push({ type: 'company', hash: hacherEmpreinteEssai('company', cid) });
+  const uid = String(params.userId || '').trim();
+  if (uid && uid !== 'system') out.push({ type: 'user', hash: hacherEmpreinteEssai('user', uid) });
+  const emailCanon = seed.normaliserEmailCanonique(params.email);
+  if (emailCanon && emailCanon.includes('@')) {
+    out.push({ type: 'email', hash: hacherEmpreinteEssai('email', emailCanon) });
+  }
+  const phone = String(params.phoneE164 || '').trim();
+  if (phone && phone.length >= 6) {
+    out.push({ type: 'phone', hash: hacherEmpreinteEssai('phone', phone) });
+  }
+  const gsub = String(params.googleSub || '').trim();
+  if (gsub) out.push({ type: 'google', hash: hacherEmpreinteEssai('google', gsub) });
+  const nifNorm = seed.normaliserNifComparaison(params.nif);
+  if (nifNorm) out.push({ type: 'nif', hash: hacherEmpreinteEssai('nif', nifNorm) });
+  return out;
+}
+
+function obtenirProprietaireEntreprise(comp: any): any | undefined {
+  const users = Array.isArray(comp?.users) ? comp.users : [];
+  return users.find((u: any) => u?.role === 'Propriétaire') || users[0];
+}
+
+function enregistrerEssaiDansRegistre(
+  ws: any,
+  seed: SeedModule,
+  params: {
+    companyId?: string | null;
+    userId?: string | null;
+    email?: string | null;
+    phoneE164?: string | null;
+    googleSub?: string | null;
+    nif?: string | null;
+    planCode?: string;
+    usedAt?: string;
+  }
+): boolean {
+  if (!ws.trialLedger || typeof ws.trialLedger !== 'object' || Array.isArray(ws.trialLedger)) {
+    ws.trialLedger = {};
+  }
+  let modifie = false;
+  const horodatage = params.usedAt || new Date().toISOString();
+  const empreintes = collecterEmpreintesEssai(seed, params);
+  for (const emp of empreintes) {
+    const exist = ws.trialLedger[emp.hash];
+    if (!exist) {
+      ws.trialLedger[emp.hash] = {
+        type: emp.type,
+        firstTrialAt: horodatage,
+        companyId: String(params.companyId || ''),
+        planCode: String(params.planCode || 'pro'),
+      };
+      modifie = true;
+    } else if (horodatage < String(exist.firstTrialAt || horodatage)) {
+      exist.firstTrialAt = horodatage;
+      modifie = true;
+    }
+  }
+  return modifie;
+}
+
+function verifierEligibiliteEssaiServeur(
+  ws: any,
+  seed: SeedModule,
+  params: {
+    comp?: any;
+    plan?: any;
+    userId?: string | null;
+    email?: string | null;
+    phoneE164?: string | null;
+    googleSub?: string | null;
+    nif?: string | null;
+  }
+): {
+  eligible: boolean;
+  alreadyUsed: boolean;
+  reason: string;
+  scope: 'company' | 'account' | 'plan' | null;
+  usedAt: string | null;
+  message: string | null;
+} {
+  if (params.plan && !params.plan.isFree && !params.plan.trialEligible) {
+    return {
+      eligible: false,
+      alreadyUsed: false,
+      reason: 'plan_ineligible',
+      scope: 'plan',
+      usedAt: null,
+      message: `Le forfait « ${params.plan.name} » ne propose pas de période d'essai gratuit.`,
+    };
+  }
+
+  if (params.comp) {
+    const evalComp = seed.evaluerEssaiDejaUtiliseLocal({
+      subscription: params.comp.subscription,
+      history: params.comp.subscriptionHistory,
+      payments: params.comp.payments,
+    });
+    if (!evalComp.eligible) {
+      return evalComp;
+    }
+  }
+
+  const ownerComp = params.comp ? obtenirProprietaireEntreprise(params.comp) : undefined;
+  const emailEff = params.email || ownerComp?.email || null;
+  const userIdEff = params.userId || ownerComp?.id || null;
+  const phoneEff = params.phoneE164 || ownerComp?.phoneE164 || null;
+  const googleEff = params.googleSub || ownerComp?.googleSub || null;
+  const nifEff = params.nif || params.comp?.settings?.nif || null;
+  const compIdEff = params.comp?.settings?.id || null;
+
+  const ledger = ws?.trialLedger && typeof ws.trialLedger === 'object' ? ws.trialLedger : {};
+  const empreintes = collecterEmpreintesEssai(seed, {
+    companyId: compIdEff,
+    userId: userIdEff,
+    email: emailEff,
+    phoneE164: phoneEff,
+    googleSub: googleEff,
+    nif: nifEff,
+  });
+
+  for (const emp of empreintes) {
+    const entree = ledger[emp.hash];
+    if (!entree) continue;
+    if (emp.type === 'company') {
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'company_used',
+        scope: 'company',
+        usedAt: entree.firstTrialAt || null,
+        message: "Cette entreprise a déjà consommé son essai gratuit unique. Choisissez un forfait payant ou le forfait Gratuit limité.",
+      };
+    }
+    if (emp.type === 'nif') {
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'tax_id_used',
+        scope: 'account',
+        usedAt: entree.firstTrialAt || null,
+        message: "Cet identifiant fiscal (NIF) a déjà bénéficié d'un essai gratuit. Souscrivez directement à un forfait payant.",
+      };
+    }
+    return {
+      eligible: false,
+      alreadyUsed: true,
+      reason: 'owner_account_used',
+      scope: 'account',
+      usedAt: entree.firstTrialAt || null,
+      message: "Votre compte a déjà utilisé sa période d'essai gratuit unique. Il est impossible de relancer un nouvel essai gratuit.",
+    };
+  }
+
+  // Vérification transversale défensive sur tous les dossiers existants
+  const emailCanon = seed.normaliserEmailCanonique(emailEff);
+  const nifNorm = seed.normaliserNifComparaison(nifEff);
+  for (const autre of Object.values(ws?.companies || {}) as any[]) {
+    if (!autre?.settings?.id || autre.settings.id === compIdEff) continue;
+    const evalAutre = seed.evaluerEssaiDejaUtiliseLocal({
+      subscription: autre.subscription,
+      history: autre.subscriptionHistory,
+      payments: autre.payments,
+    });
+    if (!evalAutre.alreadyUsed || evalAutre.reason === 'paid_subscription') continue;
+    const prop = obtenirProprietaireEntreprise(autre);
+    const propEmail = seed.normaliserEmailCanonique(prop?.email);
+    const propNif = seed.normaliserNifComparaison(autre?.settings?.nif);
+    const memeCompte =
+      (userIdEff && prop?.id && String(prop.id) === String(userIdEff)) ||
+      (emailCanon && propEmail && propEmail === emailCanon) ||
+      (phoneEff && prop?.phoneE164 && String(prop.phoneE164) === String(phoneEff)) ||
+      (googleEff && prop?.googleSub && String(prop.googleSub) === String(googleEff));
+    if (memeCompte) {
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'owner_account_used',
+        scope: 'account',
+        usedAt: evalAutre.usedAt,
+        message: "Votre compte a déjà utilisé sa période d'essai gratuit unique sur un autre dossier. Souscrivez à un forfait payant pour continuer.",
+      };
+    }
+    if (nifNorm && propNif && propNif === nifNorm) {
+      return {
+        eligible: false,
+        alreadyUsed: true,
+        reason: 'tax_id_used',
+        scope: 'account',
+        usedAt: evalAutre.usedAt,
+        message: "Une entreprise portant cet identifiant fiscal (NIF) a déjà bénéficié d'un essai gratuit.",
+      };
+    }
+  }
+
+  return {
+    eligible: true,
+    alreadyUsed: false,
+    reason: 'eligible',
+    scope: null,
+    usedAt: null,
+    message: null,
+  };
+}
+
 function synchroniserExpirationsEspace(ws: any, seed: SeedModule, nowIso?: string): boolean {
   let modifie = false;
   if (!Array.isArray(ws.plans) || ws.plans.length === 0) {
     ws.plans = seed.construirePlansAbonnementParDefaut(nowIso);
+    modifie = true;
+  }
+  if (!ws.trialLedger || typeof ws.trialLedger !== 'object' || Array.isArray(ws.trialLedger)) {
+    ws.trialLedger = {};
     modifie = true;
   }
   const horodatage = nowIso || new Date().toISOString();
@@ -542,6 +788,34 @@ function synchroniserExpirationsEspace(ws: any, seed: SeedModule, nowIso?: strin
         afterSummary: 'Abonnement passé au statut Expiré (données conservées)',
       });
       modifie = true;
+    }
+    const evalEssai = seed.evaluerEssaiDejaUtiliseLocal({
+      subscription: comp.subscription,
+      history: comp.subscriptionHistory,
+      payments: comp.payments,
+    });
+    if (evalEssai.alreadyUsed && evalEssai.reason !== 'paid_subscription') {
+      if (!comp.subscription.hasUsedTrial) {
+        comp.subscription.hasUsedTrial = true;
+        modifie = true;
+      }
+      if (!comp.subscription.trialUsedAt) {
+        comp.subscription.trialUsedAt =
+          comp.subscription.trialStartAt || evalEssai.usedAt || horodatage;
+        modifie = true;
+      }
+      const owner = obtenirProprietaireEntreprise(comp);
+      const regMod = enregistrerEssaiDansRegistre(ws, seed, {
+        companyId: comp.settings?.id,
+        userId: owner?.id,
+        email: owner?.email,
+        phoneE164: owner?.phoneE164,
+        googleSub: owner?.googleSub,
+        nif: comp.settings?.nif,
+        planCode: comp.subscription.planCode,
+        usedAt: comp.subscription.trialUsedAt,
+      });
+      if (regMod) modifie = true;
     }
   }
   return modifie;
@@ -1306,6 +1580,261 @@ async function envoyerEmailReinitialisationServeur(
   );
 }
 
+function echapperHtmlEmail(texte: string): string {
+  return String(texte || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function envoyerEmailEcheanceAbonnementServeur(params: {
+  to: string;
+  recipientName?: string;
+  companyName: string;
+  planName: string;
+  dueDateIso: string;
+  isTrial: boolean;
+  isExpired: boolean;
+  language?: LangueServeur;
+}): Promise<boolean> {
+  const destinataire = (params.to || '').trim();
+  if (!destinataire || !destinataire.includes('@')) return false;
+  const langue: LangueServeur = params.language || 'fr';
+  const nom = (params.recipientName || destinataire).trim();
+  const entreprise = (params.companyName || 'Votre entreprise').trim();
+  const forfait = (params.planName || 'ClairLivre').trim();
+  const dateEcheance = params.dueDateIso.slice(0, 10);
+  const urlApp = (process.env.APP_URL || '').trim();
+  const lienAbo = urlApp ? `${urlApp.replace(/\/+$/, '')}/#/abonnement` : '';
+
+  let sujet: string;
+  let ligneStatut: string;
+  let salutation: string;
+  let ctaLabel: string;
+  let pied: string;
+
+  if (langue === 'en') {
+    sujet = params.isExpired
+      ? `ClairLivre — Subscription expired (${dateEcheance})`
+      : `ClairLivre — Due date today (${dateEcheance})`;
+    salutation = `Hello ${nom},`;
+    ligneStatut = params.isTrial
+      ? `The free trial for "${entreprise}" (${forfait}) reaches its due date on ${dateEcheance}.`
+      : `The subscription for "${entreprise}" (${forfait}) reaches its due date on ${dateEcheance}.`;
+    ctaLabel = 'Manage subscription';
+    pied = 'Your accounting data remains safely preserved.';
+  } else if (langue === 'ht') {
+    sujet = params.isExpired
+      ? `ClairLivre — Abònman ekspire (${dateEcheance})`
+      : `ClairLivre — Dat echeyans jodi a (${dateEcheance})`;
+    salutation = `Bonjou ${nom},`;
+    ligneStatut = params.isTrial
+      ? `Peryòd esè gratis pou « ${entreprise} » (${forfait}) rive nan dat echeyans li le ${dateEcheance}.`
+      : `Abònman pou « ${entreprise} » (${forfait}) rive nan dat echeyans li le ${dateEcheance}.`;
+    ctaLabel = 'Jere abònman';
+    pied = 'Done kontab ou yo rete konsève an sekirite.';
+  } else if (langue === 'es') {
+    sujet = params.isExpired
+      ? `ClairLivre — Suscripción vencida (${dateEcheance})`
+      : `ClairLivre — Fecha de vencimiento hoy (${dateEcheance})`;
+    salutation = `Hola ${nom},`;
+    ligneStatut = params.isTrial
+      ? `La prueba gratuita de « ${entreprise} » (${forfait}) alcanza su fecha de vencimiento el ${dateEcheance}.`
+      : `La suscripción de « ${entreprise} » (${forfait}) alcanza su fecha de vencimiento el ${dateEcheance}.`;
+    ctaLabel = 'Gestionar suscripción';
+    pied = 'Tus datos contables se conservan de forma segura.';
+  } else {
+    sujet = params.isExpired
+      ? `ClairLivre — Échéance atteinte (${dateEcheance})`
+      : `ClairLivre — Date d'échéance aujourd'hui (${dateEcheance})`;
+    salutation = `Bonjour ${nom},`;
+    ligneStatut = params.isTrial
+      ? `L'essai gratuit de « ${entreprise} » (${forfait}) arrive à échéance le ${dateEcheance}.`
+      : `L'abonnement « ${forfait} » de « ${entreprise} » arrive à échéance le ${dateEcheance}.`;
+    ctaLabel = "Gérer l'abonnement";
+    pied = 'Vos données comptables restent intégralement conservées.';
+  }
+
+  const corpsTexte =
+    `${salutation}\n\n` +
+    `${ligneStatut}\n` +
+    `${pied}\n` +
+    (lienAbo ? `\n${ctaLabel} : ${lienAbo}\n` : '');
+
+  const html =
+    `<div style="font-family:Inter,system-ui,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a;line-height:1.6">` +
+    `<h2 style="font-size:18px;margin:0 0 12px;color:#0f172a">${echapperHtmlEmail(sujet)}</h2>` +
+    `<p style="margin:0 0 12px">${echapperHtmlEmail(salutation)}</p>` +
+    `<p style="margin:0 0 12px">${echapperHtmlEmail(ligneStatut)}</p>` +
+    `<p style="margin:0 0 18px;color:#475569;font-size:14px">${echapperHtmlEmail(pied)}</p>` +
+    (lienAbo
+      ? `<p style="margin:0"><a href="${echapperHtmlEmail(lienAbo)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:8px">${echapperHtmlEmail(ctaLabel)}</a></p>`
+      : '') +
+    `</div>`;
+
+  const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    const estLocalDev = !IS_PRODUCTION && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(webhookUrl);
+    if (!webhookUrl.startsWith('https://') && !estLocalDev) {
+      console.warn('[DUE-EMAIL] EMAIL_WEBHOOK_URL doit utiliser HTTPS en production.');
+      return false;
+    }
+    const bearer = (process.env.EMAIL_WEBHOOK_BEARER_TOKEN || '').trim();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    try {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          to: destinataire,
+          subject: sujet,
+          text: corpsTexte,
+          html,
+          language: langue,
+          app: 'ClairLivre',
+        }),
+      });
+      if (!resp.ok) {
+        console.warn(`[DUE-EMAIL] Échec passerelle courriel HTTP ${resp.status} pour ${destinataire}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn('[DUE-EMAIL] Erreur envoi courriel échéance :', err);
+      return false;
+    }
+  }
+
+  if (!IS_PRODUCTION) {
+    console.info(
+      `[DUE-EMAIL-DEV ${destinataire} (${langue})] ${entreprise} | ${forfait} | échéance=${dateEcheance}`
+    );
+    return true;
+  }
+  return false;
+}
+
+let envoiEmailsEcheanceEnCours = false;
+
+async function traiterEmailsEcheanceEspace(
+  ws: any,
+  seed: SeedModule,
+  nowIso?: string
+): Promise<number> {
+  if (envoiEmailsEcheanceEnCours) return 0;
+  envoiEmailsEcheanceEnCours = true;
+  let totalEnvoye = 0;
+  let espaceModifie = false;
+  const horodatage = nowIso || new Date().toISOString();
+  try {
+    for (const comp of Object.values(ws.companies || {}) as any[]) {
+      const sub = comp?.subscription;
+      if (!sub) continue;
+      const evalEmail = seed.doitEnvoyerEmailJourJ(sub, horodatage);
+      if (!evalEmail.shouldSend || !evalEmail.dueDateIso || !evalEmail.dueDateKey) continue;
+
+      const users = Array.isArray(comp.users) ? comp.users : [];
+      const destinatairesMap = new Map<string, { email: string; name: string; lang: LangueServeur }>();
+      for (const u of users) {
+        if (!u?.isActive) continue;
+        if (u.role !== 'Propriétaire' && u.role !== 'Administrateur') continue;
+        const email = String(u.email || '').trim();
+        if (!email || !email.includes('@')) continue;
+        const cle = email.toLowerCase();
+        if (!destinatairesMap.has(cle)) {
+          const compteGlobal = Array.isArray(ws.users)
+            ? ws.users.find((g: any) => String(g?.email || '').trim().toLowerCase() === cle)
+            : null;
+          const langRaw = String(u.language || compteGlobal?.language || ws.uiLanguage || 'fr');
+          const lang: LangueServeur =
+            langRaw === 'en' || langRaw === 'ht' || langRaw === 'es' ? langRaw : 'fr';
+          destinatairesMap.set(cle, {
+            email,
+            name: String(u.name || email),
+            lang,
+          });
+        }
+      }
+      if (destinatairesMap.size === 0) continue;
+
+      const estEssai = sub.status === 'essai' || sub.modality === 'essai';
+      const estExpire =
+        sub.status === 'expire' ||
+        sub.status === 'annule' ||
+        Date.parse(evalEmail.dueDateIso) <= Date.parse(horodatage);
+      const nomEntreprise = String(comp.settings?.name || 'ClairLivre');
+      const nomForfait = String(sub.planNameSnapshot || sub.planCode || 'ClairLivre');
+
+      let auMoinsUnEnvoye = false;
+      for (const dest of destinatairesMap.values()) {
+        const ok = await envoyerEmailEcheanceAbonnementServeur({
+          to: dest.email,
+          recipientName: dest.name,
+          companyName: nomEntreprise,
+          planName: nomForfait,
+          dueDateIso: evalEmail.dueDateIso,
+          isTrial: estEssai,
+          isExpired: estExpire,
+          language: dest.lang,
+        });
+        if (ok) {
+          auMoinsUnEnvoye = true;
+          totalEnvoye += 1;
+        }
+      }
+
+      if (auMoinsUnEnvoye) {
+        sub.expirationEmailSentForDate = evalEmail.dueDateKey;
+        sub.expirationEmailSentAt = horodatage;
+        comp.subscriptionHistory = [
+          {
+            id: seed.identifiantSuivantMoteur('subh'),
+            companyId: comp.settings?.id || '',
+            subscriptionId: sub.id,
+            action: 'email_echeance_envoye',
+            previousPlanCode: sub.planCode,
+            newPlanCode: sub.planCode,
+            previousStatus: sub.status,
+            newStatus: sub.status,
+            previousCycle: sub.billingCycle,
+            newCycle: sub.billingCycle,
+            amountCents: 0,
+            currency: sub.currencySnapshot || 'USD',
+            actorName: 'Système ClairLivre',
+            reason: `Courriel d'échéance envoyé pour le ${evalEmail.dueDateKey} (${destinatairesMap.size} destinataire(s))`,
+            createdAt: horodatage,
+          },
+          ...(comp.subscriptionHistory || []),
+        ];
+        comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs || [], {
+          id: seed.identifiantSuivantMoteur('aud'),
+          timestamp: horodatage,
+          userId: 'system',
+          userName: 'Système ClairLivre',
+          userRole: 'Propriétaire',
+          action: 'modification',
+          entityType: 'Abonnement',
+          entityId: sub.id,
+          entityLabel: nomForfait,
+          afterSummary: `Courriel d'échéance envoyé (${evalEmail.dueDateKey})`,
+        });
+        espaceModifie = true;
+      }
+    }
+    if (espaceModifie) {
+      await sauvegarderEspaceServeur(ws);
+    }
+  } catch (err) {
+    console.warn('[DUE-EMAIL] Échec du balayage des échéances :', err);
+  } finally {
+    envoiEmailsEcheanceEnCours = false;
+  }
+  return totalEnvoye;
+}
+
 async function creerEtEnvoyerDefiReinitialisationServeur(parametres: {
   utilisateur: any;
   channel: 'auto' | 'email' | 'sms';
@@ -1574,8 +2103,9 @@ function assainirEspacePourReponse(ws: any, session: SessionServeur | null): any
         .filter((u: any) => u && u.id === session.userId)
         .map(assainirUtilisateurPourReponse)
     : [];
+  const { trialLedger: _tl, ...wsSansRegistre } = ws;
   return {
-    ...ws,
+    ...wsSansRegistre,
     activeCompanyId,
     companies: companiesScopee,
     platformSuperusers,
@@ -3309,10 +3839,23 @@ async function demarrerServeur(): Promise<void> {
         const nouvelleFin = seed.ajouterJoursIso(base, jours);
         sub.status = 'essai';
         sub.modality = 'essai';
+        sub.hasUsedTrial = true;
         if (!sub.trialStartAt) sub.trialStartAt = maintenantIso;
+        if (!sub.trialUsedAt) sub.trialUsedAt = sub.trialStartAt;
         sub.trialEndAt = nouvelleFin;
         sub.currentPeriodEnd = nouvelleFin;
         sub.nextBillingAt = nouvelleFin;
+        const ownerExt = obtenirProprietaireEntreprise(comp);
+        enregistrerEssaiDansRegistre(ws, seed, {
+          companyId: comp.settings?.id,
+          userId: ownerExt?.id,
+          email: ownerExt?.email,
+          phoneE164: ownerExt?.phoneE164,
+          googleSub: ownerExt?.googleSub,
+          nif: comp.settings?.nif,
+          planCode: sub.planCode,
+          usedAt: sub.trialUsedAt,
+        });
       }
 
       if (body.planCode) {
@@ -3377,11 +3920,24 @@ async function demarrerServeur(): Promise<void> {
           comp.isSuspended = false;
         } else if (st === 'essai') {
           sub.modality = 'essai';
+          sub.hasUsedTrial = true;
           if (!sub.trialStartAt) sub.trialStartAt = maintenantIso;
+          if (!sub.trialUsedAt) sub.trialUsedAt = sub.trialStartAt;
           if (!sub.trialEndAt || sub.trialEndAt < maintenantIso) {
             sub.trialEndAt = seed.ajouterJoursIso(maintenantIso, sub.trialDaysSnapshot || 30);
             sub.currentPeriodEnd = sub.trialEndAt;
           }
+          const ownerSt = obtenirProprietaireEntreprise(comp);
+          enregistrerEssaiDansRegistre(ws, seed, {
+            companyId: comp.settings?.id,
+            userId: ownerSt?.id,
+            email: ownerSt?.email,
+            phoneE164: ownerSt?.phoneE164,
+            googleSub: ownerSt?.googleSub,
+            nif: comp.settings?.nif,
+            planCode: sub.planCode,
+            usedAt: sub.trialUsedAt,
+          });
           comp.isSuspended = false;
         } else if (st === 'en_attente_paiement') {
           sub.modality = 'achat';
@@ -4695,6 +5251,27 @@ async function demarrerServeur(): Promise<void> {
         seed.trouverPlanParCode(plans, choixPlan.planCode) ||
         seed.trouverPlanParCode(plans, session.isSuperuser ? 'pro' : 'gratuit_limite');
       const nowIsoCreate = new Date().toISOString();
+      if (choixPlan.modality === 'essai' && !session.isSuperuser) {
+        const eligCreate = verifierEligibiliteEssaiServeur(ws, seed, {
+          plan: planCible,
+          userId: session.userId,
+          email: ownerProfile?.email || session.userEmail,
+          phoneE164: ownerProfile?.phoneE164,
+          googleSub: ownerProfile?.googleSub,
+          nif,
+        });
+        if (!eligCreate.eligible) {
+          res.status(403).json({
+            ok: false,
+            code: 'trial_already_used',
+            trialEligibility: eligCreate,
+            error:
+              eligCreate.message ||
+              "Votre compte a déjà utilisé sa période d'essai gratuit unique. Créez l'entreprise sur le forfait Gratuit limité ou souscrivez à Pro.",
+          });
+          return;
+        }
+      }
       const devisRes = seed.calculerDevisSouscription({
         plan: planCible,
         modality: choixPlan.modality,
@@ -4710,7 +5287,7 @@ async function demarrerServeur(): Promise<void> {
         res.status(400).json({
           ok: false,
           error:
-            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez l'essai gratuit de 30 jours.",
+            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité.",
         });
         return;
       }
@@ -4728,6 +5305,18 @@ async function demarrerServeur(): Promise<void> {
       });
       subscription = initSub.subscription;
       subscriptionHistory = [initSub.historyEntry];
+      if (devisCreate.modality === 'essai') {
+        enregistrerEssaiDansRegistre(ws, seed, {
+          companyId: compId,
+          userId: session.userId,
+          email: ownerProfile?.email || session.userEmail,
+          phoneE164: ownerProfile?.phoneE164,
+          googleSub: ownerProfile?.googleSub,
+          nif,
+          planCode: planCible?.code,
+          usedAt: nowIsoCreate,
+        });
+      }
       if (devisCreate.modality === 'achat') {
         const creePay = creerEnregistrementPaiementServeur({
           seed,
@@ -5225,6 +5814,10 @@ async function demarrerServeur(): Promise<void> {
       payload.platformSuperusers = Array.isArray(existant.platformSuperusers)
         ? existant.platformSuperusers
         : [];
+      payload.trialLedger =
+        existant.trialLedger && typeof existant.trialLedger === 'object'
+          ? existant.trialLedger
+          : {};
       const CLES_INTERDITES_COMPTABLE_EXTERNE = [
         'invitations',
         'salesDocuments',
@@ -7465,6 +8058,25 @@ async function demarrerServeur(): Promise<void> {
       }
 
       const nowIso = new Date().toISOString();
+      if (choix.modality === 'essai') {
+        const eligSignup = verifierEligibiliteEssaiServeur(ws, seed, {
+          plan: planChoisi,
+          email,
+          phoneE164,
+          nif: p.nif,
+        });
+        if (!eligSignup.eligible) {
+          res.status(403).json({
+            ok: false,
+            code: 'trial_already_used',
+            trialEligibility: eligSignup,
+            error:
+              eligSignup.message ||
+              "Un essai gratuit a déjà été utilisé avec cette identité. Choisissez le forfait Gratuit limité ou une souscription payante.",
+          });
+          return;
+        }
+      }
       const devisRes = seed.calculerDevisSouscription({
         plan: planChoisi,
         modality: choix.modality,
@@ -7486,7 +8098,7 @@ async function demarrerServeur(): Promise<void> {
         res.status(400).json({
           ok: false,
           error:
-            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez l'essai gratuit de 30 jours ou configurez les prix du forfait.",
+            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité ou configurez les prix du forfait.",
         });
         return;
       }
@@ -7501,6 +8113,17 @@ async function demarrerServeur(): Promise<void> {
         actorName: fullName,
         nowIso,
       });
+      if (devis.modality === 'essai') {
+        enregistrerEssaiDansRegistre(ws, seed, {
+          companyId: compId,
+          userId: ownerId,
+          email,
+          phoneE164,
+          nif: p.nif,
+          planCode: planChoisi.code,
+          usedAt: nowIso,
+        });
+      }
 
       const payments: any[] = [];
       const historyList: any[] = [historyEntry];
@@ -9087,6 +9710,31 @@ async function demarrerServeur(): Promise<void> {
           return;
         }
         const nowIso = new Date().toISOString();
+        const ownerIdCandidat =
+          trouveRegister?.unattached && trouveRegister.user?.id
+            ? String(trouveRegister.user.id)
+            : null;
+        if (choix.modality === 'essai') {
+          const eligGoogle = verifierEligibiliteEssaiServeur(ws, seed, {
+            plan: planChoisi,
+            userId: ownerIdCandidat,
+            email,
+            phoneE164: phoneE164Google,
+            googleSub,
+            nif: p.nif,
+          });
+          if (!eligGoogle.eligible) {
+            res.status(403).json({
+              ok: false,
+              code: 'trial_already_used',
+              trialEligibility: eligGoogle,
+              error:
+                eligGoogle.message ||
+                "Un essai gratuit a déjà été utilisé avec ce compte Google ou cette identité. Choisissez le forfait Gratuit limité ou une souscription payante.",
+            });
+            return;
+          }
+        }
         const devisRes = seed.calculerDevisSouscription({
           plan: planChoisi,
           modality: choix.modality,
@@ -9107,16 +9755,14 @@ async function demarrerServeur(): Promise<void> {
           res.status(400).json({
             ok: false,
             error:
-              "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez l'essai gratuit de 30 jours.",
+              "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité.",
           });
           return;
         }
 
         const compId = `comp_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
         const ownerId =
-          trouveRegister?.unattached && trouveRegister.user?.id
-            ? String(trouveRegister.user.id)
-            : `usr_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
+          ownerIdCandidat || `usr_${Date.now().toString(36)}_${crypto.randomBytes(2).toString('hex')}`;
         const { subscription, historyEntry } = seed.creerAbonnementInitial({
           companyId: compId,
           plan: planChoisi,
@@ -9125,6 +9771,18 @@ async function demarrerServeur(): Promise<void> {
           actorName: fullName,
           nowIso,
         });
+        if (devis.modality === 'essai') {
+          enregistrerEssaiDansRegistre(ws, seed, {
+            companyId: compId,
+            userId: ownerId,
+            email,
+            phoneE164: phoneE164Google,
+            googleSub,
+            nif: p.nif,
+            planCode: planChoisi.code,
+            usedAt: nowIso,
+          });
+        }
         const payments: any[] = [];
         const historyList: any[] = [historyEntry];
         let pendingPayment: any = null;
@@ -10238,7 +10896,23 @@ async function demarrerServeur(): Promise<void> {
         res.status(400).json({ ok: false, error: errFalsif });
         return;
       }
-      res.json({ ok: true, quote: devisRes.devis });
+      const sessionDevis = extraireSession(req);
+      let trialEligibilityDevis = null as ReturnType<typeof verifierEligibiliteEssaiServeur> | null;
+      if (sessionDevis) {
+        const compIdDevis = String(p.companyId || req.headers['x-company-id'] || ws.activeCompanyId || '');
+        const infoDevis = trouverEntrepriseEtMembrePourSession(ws, sessionDevis, compIdDevis);
+        trialEligibilityDevis = verifierEligibiliteEssaiServeur(ws, seed, {
+          comp: infoDevis?.comp,
+          plan,
+          userId: sessionDevis.userId,
+          email: sessionDevis.userEmail,
+        });
+      }
+      res.json({
+        ok: true,
+        quote: devisRes.devis,
+        ...(trialEligibilityDevis ? { trialEligibility: trialEligibilityDevis } : {}),
+      });
     });
 
     app.get('/api/v1/abonnements/mon-espace/', async (req: Request, res: Response) => {
@@ -10266,12 +10940,19 @@ async function demarrerServeur(): Promise<void> {
           }
           await sauvegarderEspaceServeur(ws);
         }
+        void traiterEmailsEcheanceEspace(ws, seed);
       }
       const sub = comp.subscription;
       const planActuel = seed.trouverPlanParCode(plans, sub?.planCode);
       const trialAlert = seed.obtenirAlertePreExpiration(sub);
       const userLimit = seed.verifierLimiteUtilisateurs(comp, plans);
       const passerelle = seed.obtenirPasserellePaiementServeur();
+      const trialEligibility = verifierEligibiliteEssaiServeur(ws, seed, {
+        comp,
+        plan: seed.trouverPlanParCode(plans, 'pro') || planActuel,
+        userId: member.id || session.userId,
+        email: member.email || session.userEmail,
+      });
 
       const supportedCurrencies = (process.env.ONLINE_PAYMENT_SUPPORTED_CURRENCIES || 'USD')
         .split(',')
@@ -10286,6 +10967,7 @@ async function demarrerServeur(): Promise<void> {
         plan: planActuel,
         plans: plans.filter((p: any) => p.isActive),
         trialAlert,
+        trialEligibility,
         userLimit,
         payments: comp.payments || [],
         history: comp.subscriptionHistory || [],
@@ -18141,16 +18823,26 @@ async function demarrerServeur(): Promise<void> {
       }
 
       const subActuel = comp.subscription;
-      const modalityDemandee = planCible.isFree
+      const essaiElig = verifierEligibiliteEssaiServeur(ws, seed, {
+        comp,
+        plan: planCible,
+        userId: member.id || session.userId,
+        email: member.email || session.userEmail,
+      });
+      const modalityDemandee: 'gratuit' | 'essai' | 'achat' = planCible.isFree
         ? 'gratuit'
-        : p.modality === 'essai' && subActuel?.status !== 'essai' && subActuel?.status !== 'expire' && !subActuel?.trialStartAt
+        : p.modality === 'essai'
           ? 'essai'
           : 'achat';
 
-      if (p.modality === 'essai' && modalityDemandee !== 'essai') {
-        res.status(400).json({
+      if (modalityDemandee === 'essai' && !essaiElig.eligible) {
+        res.status(403).json({
           ok: false,
-          error: "Cette entreprise a déjà utilisé sa période d'essai gratuit.",
+          code: 'trial_already_used',
+          trialEligibility: essaiElig,
+          error:
+            essaiElig.message ||
+            "Cette entreprise ou ce compte a déjà utilisé sa période d'essai gratuit unique. Il est impossible de relancer un nouvel essai.",
         });
         return;
       }
@@ -18180,11 +18872,116 @@ async function demarrerServeur(): Promise<void> {
         return;
       }
 
-      // Changement vers forfait gratuit : effectif immédiatement, conservation intégrale des données
+      // Démarrage exceptionnel d'un tout premier essai gratuit (verrouillé à vie ensuite)
+      if (!planCible.isFree && modalityDemandee === 'essai') {
+        const prevPlan = subActuel?.planCode;
+        const prevStatus = subActuel?.status;
+        const prevCycle = subActuel?.billingCycle;
+        comp.subscription = {
+          ...(subActuel || { id: `sub_${comp.settings.id}`, companyId: comp.settings.id, startedAt: nowIso }),
+          planCode: planCible.code,
+          planNameSnapshot: planCible.name,
+          status: 'essai',
+          modality: 'essai',
+          billingCycle,
+          unitPriceCentsSnapshot: devis.unitPriceCents,
+          currencySnapshot: devis.currency,
+          trialDaysSnapshot: devis.trialDays,
+          trialStartAt: nowIso,
+          trialEndAt: devis.trialEndDate,
+          hasUsedTrial: true,
+          trialUsedAt: nowIso,
+          currentPeriodStart: nowIso,
+          currentPeriodEnd: devis.trialEndDate,
+          nextBillingAt: devis.nextBillingDate,
+          autoRenew: true,
+          cancelAtPeriodEnd: false,
+          cancelledAt: null,
+          pendingUpgradePlanCode: undefined,
+          pendingUpgradeCycle: undefined,
+          updatedAt: nowIso,
+        };
+        enregistrerEssaiDansRegistre(ws, seed, {
+          companyId: comp.settings.id,
+          userId: member.id || session.userId,
+          email: member.email || session.userEmail,
+          phoneE164: member.phoneE164,
+          googleSub: member.googleSub,
+          nif: comp.settings?.nif,
+          planCode: planCible.code,
+          usedAt: nowIso,
+        });
+        comp.users = (comp.users || []).map((u: any) =>
+          u.role === 'Propriétaire' ? { ...u, planTier: 'essai_30j' } : u
+        );
+        comp.subscriptionHistory = [
+          {
+            id: `subh_${Date.now().toString(36)}_tr`,
+            companyId: comp.settings.id,
+            subscriptionId: comp.subscription.id,
+            action: 'essai_demarre',
+            previousPlanCode: prevPlan,
+            newPlanCode: planCible.code,
+            previousStatus: prevStatus,
+            newStatus: 'essai',
+            previousCycle: prevCycle,
+            newCycle: billingCycle,
+            amountCents: 0,
+            currency: devis.currency,
+            actorUserId: member.id,
+            actorName: member.name,
+            reason: `Essai gratuit unique de ${devis.trialDays} jours activé (${planCible.name}) — non renouvelable`,
+            createdAt: nowIso,
+          },
+          ...(comp.subscriptionHistory || []),
+        ];
+        comp.auditLogs = seed.ajouterJournalAuditScelle(comp.auditLogs || [], {
+          id: seed.identifiantSuivantMoteur('aud'),
+          timestamp: nowIso,
+          userId: member.id,
+          userName: member.name,
+          userRole: member.role,
+          action: 'modification',
+          entityType: 'Abonnement',
+          entityId: comp.subscription.id,
+          entityLabel: planCible.name,
+          afterSummary: `Essai gratuit unique activé (${devis.trialDays} j, verrouillé dans le registre)`,
+        });
+        sauvegarderEspaceServeur(ws);
+        const trialEligibilityMaj = verifierEligibiliteEssaiServeur(ws, seed, {
+          comp,
+          plan: planCible,
+          userId: member.id || session.userId,
+          email: member.email || session.userEmail,
+        });
+        const body = {
+          ok: true,
+          requiresPayment: false,
+          subscription: comp.subscription,
+          trialEligibility: trialEligibilityMaj,
+          workspace: assainirEspacePourReponse(ws, session),
+        };
+        if (idempotencyKey) enregistrerIdempotency(`change:${session.userId}:${idempotencyKey}`, 200, body);
+        res.json(body);
+        return;
+      }
+
+      // Changement vers forfait gratuit : effectif immédiatement, conservation intégrale des données et du verrou d'essai
       if (planCible.isFree) {
         const prevPlan = subActuel?.planCode;
         const prevStatus = subActuel?.status;
         const prevCycle = subActuel?.billingCycle;
+        const essaiDejaConsomme = Boolean(
+          subActuel?.hasUsedTrial ||
+            subActuel?.trialUsedAt ||
+            subActuel?.trialStartAt ||
+            subActuel?.trialEndAt ||
+            subActuel?.status === 'essai' ||
+            subActuel?.status === 'expire' ||
+            !essaiElig.eligible
+        );
+        const dateEssaiConservee =
+          subActuel?.trialUsedAt || subActuel?.trialStartAt || essaiElig.usedAt || null;
         comp.subscription = {
           ...(subActuel || { id: `sub_${comp.settings.id}`, companyId: comp.settings.id, startedAt: nowIso }),
           planCode: planCible.code,
@@ -18195,6 +18992,8 @@ async function demarrerServeur(): Promise<void> {
           unitPriceCentsSnapshot: 0,
           currencySnapshot: planCible.currency,
           trialDaysSnapshot: 0,
+          hasUsedTrial: essaiDejaConsomme,
+          trialUsedAt: essaiDejaConsomme ? dateEssaiConservee || nowIso : null,
           currentPeriodStart: nowIso,
           currentPeriodEnd: null,
           nextBillingAt: null,
@@ -18205,6 +19004,18 @@ async function demarrerServeur(): Promise<void> {
           pendingUpgradeCycle: undefined,
           updatedAt: nowIso,
         };
+        if (essaiDejaConsomme) {
+          enregistrerEssaiDansRegistre(ws, seed, {
+            companyId: comp.settings.id,
+            userId: member.id || session.userId,
+            email: member.email || session.userEmail,
+            phoneE164: member.phoneE164,
+            googleSub: member.googleSub,
+            nif: comp.settings?.nif,
+            planCode: prevPlan || planCible.code,
+            usedAt: dateEssaiConservee || nowIso,
+          });
+        }
         comp.users = (comp.users || []).map((u: any) =>
           u.role === 'Propriétaire' ? { ...u, planTier: 'gratuit_limite' } : u
         );
@@ -19300,6 +20111,22 @@ async function demarrerServeur(): Promise<void> {
       `ClairLivre API + Frontend prêt sur http://${HOST}:${PORT}` +
         (DJANGO_API_TARGET ? ` (proxy API -> ${DJANGO_API_TARGET})` : ' (API Express locale active)')
     );
+    if (!DJANGO_API_TARGET) {
+      const lancerBalayageEcheances = () => {
+        void (async () => {
+          try {
+            const ws = await chargerEspaceServeur();
+            const seed = await obtenirSeedModule();
+            await traiterEmailsEcheanceEspace(ws, seed);
+          } catch (err) {
+            console.warn('[DUE-EMAIL] Erreur balayage périodique :', err);
+          }
+        })();
+      };
+      lancerBalayageEcheances();
+      const timerEcheances = setInterval(lancerBalayageEcheances, 15 * 60 * 1000);
+      timerEcheances.unref?.();
+    }
   });
 }
 

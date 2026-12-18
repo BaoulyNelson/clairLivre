@@ -435,7 +435,12 @@ export const FR = {
     modaliteInscription: '4. Comment souhaitez-vous démarrer ?',
     modaliteGestion: '2. Modalité de souscription',
     essaiTitre: 'Essai gratuit {{jours}} jours',
-    essaiDejaUtilise: "Période d'essai déjà utilisée sur ce dossier.",
+    essaiDejaUtilise: "Période d'essai unique déjà utilisée et verrouillée sur ce dossier.",
+    essaiVerrouilleBadge: 'Verrouillé',
+    essaiVerrouilleCompte: "Votre compte a déjà utilisé son essai gratuit unique sur un autre dossier.",
+    essaiVerrouilleDate: "Consommé le {{date}} — non renouvelable.",
+    essaiVerrouilleRappel:
+      "Pour continuer sur les fonctionnalités Pro, choisissez une souscription payante ou restez sur le forfait Gratuit limité.",
     essaiDesc: 'Accès Pro complet pendant {{jours}} jours sans paiement immédiat.',
     souscrireImmediat: 'Souscrire immédiatement',
     souscrireDesc: 'Activation du forfait payant dès confirmation du paiement par la passerelle.',
