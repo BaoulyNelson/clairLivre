@@ -1717,6 +1717,146 @@ async function envoyerEmailEcheanceAbonnementServeur(params: {
   return false;
 }
 
+async function envoyerEmailBienvenueEntrepriseServeur(params: {
+  to: string;
+  recipientName?: string;
+  companyName: string;
+  planName: string;
+  dueDateIso?: string | null;
+  isTrial: boolean;
+  isFree: boolean;
+  language?: LangueServeur;
+}): Promise<boolean> {
+  const destinataire = (params.to || '').trim();
+  if (!destinataire || !destinataire.includes('@')) return false;
+  const langue: LangueServeur = params.language || 'fr';
+  const nom = (params.recipientName || destinataire).trim();
+  const entreprise = (params.companyName || 'Votre entreprise').trim();
+  const forfait = (params.planName || 'ClairLivre').trim();
+  const dateEcheance = params.dueDateIso ? params.dueDateIso.slice(0, 10) : '';
+  const urlApp = (process.env.APP_URL || '').trim();
+  const lienDashboard = urlApp ? `${urlApp.replace(/\/+$/, '')}/#/tableau-de-bord` : '';
+
+  let sujet: string;
+  let salutation: string;
+  let merci: string;
+  let rappelEcheance: string;
+  let ctaLabel: string;
+  let pied: string;
+
+  if (langue === 'en') {
+    sujet = `Welcome to ClairLivre — "${entreprise}" is ready`;
+    salutation = `Hello ${nom},`;
+    merci = `Thank you for creating "${entreprise}" on ClairLivre. Your accounting workspace (${forfait}) is now ready to use.`;
+    rappelEcheance =
+      params.isFree || !dateEcheance
+        ? `Your current plan (${forfait}) has no expiration date.`
+        : params.isTrial
+          ? `Reminder: your free trial (${forfait}) is scheduled to end on ${dateEcheance}.`
+          : `Reminder: your subscription (${forfait}) due date is ${dateEcheance}.`;
+    ctaLabel = 'Open my workspace';
+    pied = 'You can view or update your plan at any time from Plan & subscription.';
+  } else if (langue === 'ht') {
+    sujet = `Byenvini sou ClairLivre — « ${entreprise} » pare`;
+    salutation = `Bonjou ${nom},`;
+    merci = `Mèsi dèske ou kreye « ${entreprise} » sou ClairLivre. Espas kontab ou a (${forfait}) pare pou itilize.`;
+    rappelEcheance =
+      params.isFree || !dateEcheance
+        ? `Fòfè aktyèl ou a (${forfait}) pa gen dat echeyans.`
+        : params.isTrial
+          ? `Rapèl : peryòd esè gratis ou a (${forfait}) ap fini le ${dateEcheance}.`
+          : `Rapèl : dat echeyans abònman ou a (${forfait}) se le ${dateEcheance}.`;
+    ctaLabel = 'Louvri espas mwen an';
+    pied = 'Ou ka konsilte oswa modifye fòfè ou nenpòt lè nan Abònman.';
+  } else if (langue === 'es') {
+    sujet = `Bienvenido a ClairLivre — « ${entreprise} » está lista`;
+    salutation = `Hola ${nom},`;
+    merci = `Gracias por crear « ${entreprise} » en ClairLivre. Tu espacio contable (${forfait}) ya está listo para usar.`;
+    rappelEcheance =
+      params.isFree || !dateEcheance
+        ? `Tu plan actual (${forfait}) no tiene fecha de vencimiento.`
+        : params.isTrial
+          ? `Recordatorio: tu prueba gratuita (${forfait}) finaliza el ${dateEcheance}.`
+          : `Recordatorio: la fecha de vencimiento de tu suscripción (${forfait}) es el ${dateEcheance}.`;
+    ctaLabel = 'Abrir mi espacio';
+    pied = 'Puedes consultar o cambiar tu plan en cualquier momento desde Plan y suscripción.';
+  } else {
+    sujet = `Bienvenue sur ClairLivre — « ${entreprise} » est prête`;
+    salutation = `Bonjour ${nom},`;
+    merci = `Merci d'avoir créé « ${entreprise} » sur ClairLivre. Votre espace comptable (${forfait}) est désormais prêt à l'emploi.`;
+    rappelEcheance =
+      params.isFree || !dateEcheance
+        ? `Votre forfait actuel (${forfait}) ne comporte aucune date d'échéance.`
+        : params.isTrial
+          ? `Rappel : votre période d'essai (${forfait}) arrive à échéance le ${dateEcheance}.`
+          : `Rappel : la date d'échéance de votre abonnement (${forfait}) est fixée au ${dateEcheance}.`;
+    ctaLabel = 'Accéder à mon tableau de bord';
+    pied = 'Vous pouvez consulter ou modifier votre formule à tout moment depuis Forfait & abonnement.';
+  }
+
+  const corpsTexte =
+    `${salutation}\n\n` +
+    `${merci}\n` +
+    `${rappelEcheance}\n\n` +
+    `${pied}\n` +
+    (lienDashboard ? `\n${ctaLabel} : ${lienDashboard}\n` : '');
+
+  const html =
+    `<div style="font-family:Inter,system-ui,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a;line-height:1.6">` +
+    `<h2 style="font-size:18px;margin:0 0 12px;color:#0f172a">${echapperHtmlEmail(sujet)}</h2>` +
+    `<p style="margin:0 0 12px">${echapperHtmlEmail(salutation)}</p>` +
+    `<p style="margin:0 0 12px">${echapperHtmlEmail(merci)}</p>` +
+    `<p style="margin:0 0 14px;padding:12px 14px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;color:#065f46;font-weight:600">${echapperHtmlEmail(rappelEcheance)}</p>` +
+    `<p style="margin:0 0 18px;color:#475569;font-size:14px">${echapperHtmlEmail(pied)}</p>` +
+    (lienDashboard
+      ? `<p style="margin:0"><a href="${echapperHtmlEmail(lienDashboard)}" style="display:inline-block;background:#059669;color:#ffffff;text-decoration:none;font-weight:600;padding:10px 16px;border-radius:8px">${echapperHtmlEmail(ctaLabel)}</a></p>`
+      : '') +
+    `</div>`;
+
+  const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    const estLocalDev = !IS_PRODUCTION && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(webhookUrl);
+    if (!webhookUrl.startsWith('https://') && !estLocalDev) {
+      console.warn('[WELCOME-EMAIL] EMAIL_WEBHOOK_URL doit utiliser HTTPS en production.');
+      return false;
+    }
+    const bearer = (process.env.EMAIL_WEBHOOK_BEARER_TOKEN || '').trim();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bearer) headers.Authorization = `Bearer ${bearer}`;
+    try {
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers,
+        signal: AbortSignal.timeout(4000),
+        body: JSON.stringify({
+          to: destinataire,
+          subject: sujet,
+          text: corpsTexte,
+          html,
+          language: langue,
+          app: 'ClairLivre',
+        }),
+      });
+      if (!resp.ok) {
+        console.warn(`[WELCOME-EMAIL] Échec passerelle courriel HTTP ${resp.status} pour ${destinataire}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn('[WELCOME-EMAIL] Erreur envoi courriel de bienvenue :', err);
+      return false;
+    }
+  }
+
+  if (!IS_PRODUCTION) {
+    console.info(
+      `[WELCOME-EMAIL-DEV ${destinataire} (${langue})] ${entreprise} | ${forfait} | échéance=${dateEcheance || 'aucune'}`
+    );
+    return true;
+  }
+  return false;
+}
+
 let envoiEmailsEcheanceEnCours = false;
 
 async function traiterEmailsEcheanceEspace(
@@ -5401,7 +5541,80 @@ async function demarrerServeur(): Promise<void> {
       if (Array.isArray(ws.unattachedUsers)) {
         ws.unattachedUsers = ws.unattachedUsers.filter((uu: any) => uu.id !== session.userId);
       }
-      sauvegarderEspaceServeur(ws);
+      await sauvegarderEspaceServeur(ws);
+
+      const emailBienvenue = String(ownerProfile?.email || session.userEmail || '').trim();
+      const estGratuitCreate =
+        Boolean(planCible?.isFree) ||
+        subscription?.modality === 'gratuit' ||
+        subscription?.status === 'gratuit' ||
+        subscription?.planCode === 'gratuit_limite';
+      const estEssaiCreate =
+        subscription?.status === 'essai' || subscription?.modality === 'essai';
+      const dueDateBienvenueIso = estGratuitCreate
+        ? null
+        : estEssaiCreate
+          ? subscription?.trialEndAt || subscription?.currentPeriodEnd || null
+          : subscription?.currentPeriodEnd || subscription?.trialEndAt || null;
+      const langueBienvenue = normaliserLangueServeur(
+        ownerProfile?.preferredLanguage || p.language || pack.defaultLanguage || geo.language
+      );
+      if (emailBienvenue && emailBienvenue.includes('@')) {
+        try {
+          const okBienvenue = await envoyerEmailBienvenueEntrepriseServeur({
+            to: emailBienvenue,
+            recipientName: String(ownerProfile?.name || session.userName || emailBienvenue),
+            companyName: name,
+            planName: String(subscription?.planNameSnapshot || planCible?.name || 'ClairLivre'),
+            dueDateIso: dueDateBienvenueIso,
+            isTrial: estEssaiCreate,
+            isFree: estGratuitCreate,
+            language: langueBienvenue,
+          });
+          if (okBienvenue) {
+            const horoBienvenue = new Date().toISOString();
+            jeuDonnees.subscriptionHistory = [
+              {
+                id: seed.identifiantSuivantMoteur('subh'),
+                companyId: compId,
+                subscriptionId: subscription?.id || '',
+                action: 'email_bienvenue_envoye',
+                previousPlanCode: subscription?.planCode || '',
+                newPlanCode: subscription?.planCode || '',
+                previousStatus: subscription?.status || '',
+                newStatus: subscription?.status || '',
+                previousCycle: subscription?.billingCycle || 'aucun',
+                newCycle: subscription?.billingCycle || 'aucun',
+                amountCents: 0,
+                currency: subscription?.currencySnapshot || 'USD',
+                actorName: 'Système ClairLivre',
+                reason: dueDateBienvenueIso
+                  ? `Courriel de bienvenue envoyé à ${emailBienvenue} (échéance : ${dueDateBienvenueIso.slice(0, 10)})`
+                  : `Courriel de bienvenue envoyé à ${emailBienvenue} (forfait sans échéance)`,
+                createdAt: horoBienvenue,
+              },
+              ...(jeuDonnees.subscriptionHistory || []),
+            ];
+            jeuDonnees.auditLogs = seed.ajouterJournalAuditScelle(jeuDonnees.auditLogs || [], {
+              id: seed.identifiantSuivantMoteur('aud'),
+              timestamp: horoBienvenue,
+              userId: 'system',
+              userName: 'Système ClairLivre',
+              userRole: 'Propriétaire',
+              action: 'modification',
+              entityType: 'Entreprise',
+              entityId: compId,
+              entityLabel: name,
+              afterSummary: dueDateBienvenueIso
+                ? `Courriel de bienvenue envoyé (échéance : ${dueDateBienvenueIso.slice(0, 10)})`
+                : 'Courriel de bienvenue envoyé (forfait sans échéance)',
+            });
+            await sauvegarderEspaceServeur(ws);
+          }
+        } catch (err) {
+          console.warn('[WELCOME-EMAIL] Échec non bloquant :', err);
+        }
+      }
 
       const sessionsActuelles = chargerSessions();
       if (sessionsActuelles[session.id]) {

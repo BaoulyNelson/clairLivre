@@ -7,9 +7,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { CountryCode } from 'libphonenumber-js';
 import {
+  ArrowLeft,
   ArrowRight,
   Building2,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  CreditCard,
   Heart,
   Info,
   KeyRound,
@@ -283,6 +288,9 @@ export function PageAccueilPublique({
   const [inscriptionEnCours, setInscriptionEnCours] = useState(false);
   const [ins2FA, setIns2FA] = useState(false);
   const [erreurInscription, setErreurInscription] = useState<string | null>(null);
+  const [etapeInscription, setEtapeInscription] = useState<1 | 2 | 3 | 4>(1);
+  const [etapeMaxInscription, setEtapeMaxInscription] = useState<1 | 2 | 3 | 4>(1);
+  const [optionsRegionalesOuvertes, setOptionsRegionalesOuvertes] = useState(false);
   const [attenteVerifEmailInscription, setAttenteVerifEmailInscription] = useState<{
     email: string;
     message?: string;
@@ -338,6 +346,21 @@ export function PageAccueilPublique({
     invitedEmail: string;
     googleEmail: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (googleOnboarding && etapeInscription === 2) {
+      setEtapeInscription(3);
+      setEtapeMaxInscription((m) => (m < 3 ? 3 : m));
+    }
+  }, [googleOnboarding, etapeInscription]);
+
+  useEffect(() => {
+    if (!modaleInscriptionOuverte && !attenteVerifEmailInscription) {
+      setEtapeInscription(1);
+      setEtapeMaxInscription(1);
+      setOptionsRegionalesOuvertes(false);
+    }
+  }, [modaleInscriptionOuverte, attenteVerifEmailInscription]);
 
   const [annoncesPubliques, setAnnoncesPubliques] = useState<AnnonceGlobalePlateforme[]>([]);
 
@@ -1039,8 +1062,96 @@ export function PageAccueilPublique({
     }
   };
 
+  const validerEtapeInscription = (cible: 1 | 2 | 3 | 4): boolean => {
+    if (cible === 1) {
+      if (insNom.trim().length < 2) {
+        setErreurInscription('Veuillez saisir votre nom complet (au moins 2 caractères).');
+        return false;
+      }
+      const emailNet = insCourriel.trim();
+      if (!emailNet || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNet)) {
+        setErreurInscription('Veuillez saisir une adresse courriel valide.');
+        return false;
+      }
+      if (insTelephone.trim()) {
+        const normTel = normaliserTelephoneE164(insTelephone, insPaysTelephone);
+        if (!normTel.ok) {
+          setErreurInscription(normTel.error);
+          return false;
+        }
+      }
+    } else if (cible === 2 && !googleOnboarding) {
+      if (insUsername.trim()) {
+        const verifUser = validerNomUtilisateur(insUsername);
+        if (!verifUser.ok) {
+          setErreurInscription(verifUser.error);
+          return false;
+        }
+      }
+      const evalInsMdp = evaluerRobustesseMotDePasse(insMotDePasse, {
+        email: insCourriel,
+        username: insUsername,
+        fullName: insNom,
+      });
+      if (!evalInsMdp.valide) {
+        setErreurInscription(evalInsMdp.erreurs[0] || tr.acces.insErrMdpRobuste);
+        return false;
+      }
+      if (insMotDePasse !== insConfirmation) {
+        setErreurInscription(tr.acces.insErrMdpCorrespondance);
+        return false;
+      }
+    } else if (cible === 3) {
+      if (insSociete.trim().length < 2) {
+        setErreurInscription('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
+        return false;
+      }
+    }
+    setErreurInscription(null);
+    return true;
+  };
+
+  const avancerEtapeInscription = () => {
+    if (!validerEtapeInscription(etapeInscription)) return;
+    let suivante: 1 | 2 | 3 | 4 =
+      etapeInscription === 1
+        ? googleOnboarding
+          ? 3
+          : 2
+        : etapeInscription === 2
+          ? 3
+          : 4;
+    setEtapeInscription(suivante);
+    setEtapeMaxInscription((m) => (suivante > m ? suivante : m));
+  };
+
+  const reculerEtapeInscription = () => {
+    setErreurInscription(null);
+    if (etapeInscription === 3 && googleOnboarding) {
+      setEtapeInscription(1);
+      return;
+    }
+    if (etapeInscription > 1) {
+      setEtapeInscription((etapeInscription - 1) as 1 | 2 | 3 | 4);
+    }
+  };
+
+  const allerEtapeInscription = (cible: 1 | 2 | 3 | 4) => {
+    if (cible === 2 && googleOnboarding) return;
+    if (cible > etapeInscription) {
+      if (!validerEtapeInscription(etapeInscription)) return;
+      if (cible > etapeMaxInscription) return;
+    }
+    setErreurInscription(null);
+    setEtapeInscription(cible);
+  };
+
   const gererSoumissionInscription = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (etapeInscription < 4) {
+      avancerEtapeInscription();
+      return;
+    }
     setErreurInscription(null);
 
     const estGratuit = insPlanCode === 'gratuit_limite';
@@ -2226,389 +2337,612 @@ export function PageAccueilPublique({
                     ) : (
                       <form
                         onSubmit={gererSoumissionInscription}
-                        className={modaleInscriptionOuverte ? 'space-y-4' : 'mt-6 space-y-4'}
+                        className={modaleInscriptionOuverte ? 'space-y-5' : 'mt-6 space-y-5'}
                       >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      <div className="flex items-center gap-2">
-                        <UserPlus className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>{tr.acces.insEtape1}</span>
-                      </div>
-                      {googleOnboarding && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> {tr.acces.insVerifieGoogle}
-                        </span>
-                      )}
-                    </div>
-
-                    {!googleOnboarding ? (
-                      <div className="space-y-3">
-                        <button
-                          type="button"
-                          disabled={googleEnCours}
-                          onClick={() => void ouvrirModaleGoogle({ flow: 'register' })}
-                          className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors cursor-pointer disabled:opacity-60"
-                        >
-                          <IconeGoogle className="w-4 h-4" />
-                          <span className="whitespace-nowrap">
-                            {googleEnCours ? tr.acces.verifGoogleEnCours : tr.acces.continuerGoogle}
-                          </span>
-                        </button>
-                        <div className="relative flex items-center py-0.5">
-                          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                          <span className="mx-3 text-[11px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
-                            {tr.acces.ouManuellement}
-                          </span>
-                          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-100">
-                          <IconeGoogle className="w-4 h-4" />
-                          <span>
-                            {tr.acces.insCompteGoogleVerifie} <strong>{googleOnboarding.email}</strong>
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <button
-                            type="button"
-                            onClick={() => void ouvrirModaleGoogle({ flow: 'register' })}
-                            className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                          >
-                            {tr.acces.changerCompte}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setGoogleOnboarding(null);
-                              setInsNom('');
-                              setInsCourriel('');
+                        {attenteVerifEmailInscription ? (
+                          <CarteConfirmationEmailEnAttente
+                            variante="carte"
+                            email={attenteVerifEmailInscription.email}
+                            messageInitial={attenteVerifEmailInscription.message}
+                            emailSentInitial={attenteVerifEmailInscription.emailSent}
+                            cooldownInitial={attenteVerifEmailInscription.cooldown ?? 60}
+                            devVerificationUrlInitial={attenteVerifEmailInscription.devVerificationUrl}
+                            onAllerConnexion={(emailConfirme) => {
+                              setLoginIdentifiant(emailConfirme);
+                              setModeConnexion('identifiant');
+                              setErreurConnexion(null);
+                              setEmailNonVerifieConnexion(null);
+                              setAttenteVerifEmailInscription(null);
+                              setEtapeInscription(1);
+                              setEtapeMaxInscription(1);
+                              if (modaleInscriptionOuverte) {
+                                setModaleInscriptionOuverte(false);
+                                setModaleConnexionOuverte(true);
+                              } else {
+                                setOngletAcces('connexion');
+                              }
                             }}
-                            className="font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
-                          >
-                            {tr.acces.insSaisieClassique}
-                          </button>
-                        </div>
-                      </div>
-                    )}
+                          />
+                        ) : (
+                          (() => {
+                            const etapesVisibles: {
+                              id: 1 | 2 | 3 | 4;
+                              label: string;
+                              icon: React.ComponentType<{ className?: string }>;
+                            }[] = googleOnboarding
+                              ? [
+                                  { id: 1, label: 'Compte', icon: UserPlus },
+                                  { id: 3, label: 'Entreprise', icon: Building2 },
+                                  { id: 4, label: 'Formule', icon: CreditCard },
+                                ]
+                              : [
+                                  { id: 1, label: 'Compte', icon: UserPlus },
+                                  { id: 2, label: 'Sécurité', icon: ShieldCheck },
+                                  { id: 3, label: 'Entreprise', icon: Building2 },
+                                  { id: 4, label: 'Formule', icon: CreditCard },
+                                ];
+                            const indexActif = Math.max(
+                              0,
+                              etapesVisibles.findIndex((s) => s.id === etapeInscription)
+                            );
+                            const classesLargeur =
+                              etapesVisibles.length === 3
+                                ? ['w-1/3', 'w-2/3', 'w-full'][indexActif]
+                                : ['w-1/4', 'w-2/4', 'w-3/4', 'w-full'][indexActif];
+                            const packSelectionne = obtenirPackPays(insPackCode);
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="ins-nom" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelNom}
-                        </label>
-                        <input
-                          id="ins-nom"
-                          type="text"
-                          required
-                          readOnly={Boolean(googleOnboarding)}
-                          value={insNom}
-                          onChange={(e) => setInsNom(e.target.value)}
-                          placeholder={tr.acces.insPlaceholderNom}
-                          className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                            googleOnboarding
-                              ? 'bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
-                              : 'bg-white dark:bg-slate-950'
-                          }`}
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ins-courriel" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelCourriel}
-                        </label>
-                        <input
-                          id="ins-courriel"
-                          type="email"
-                          required
-                          readOnly={Boolean(googleOnboarding)}
-                          value={insCourriel}
-                          onChange={(e) => setInsCourriel(e.target.value)}
-                          placeholder={tr.acces.insPlaceholderCourriel}
-                          className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
-                            googleOnboarding
-                              ? 'bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
-                              : 'bg-white dark:bg-slate-950'
-                          }`}
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <ChampTelephoneInternational
-                          id="ins-telephone"
-                          label={tr.acces.insLabelTelOpt}
-                          countryCode={insPaysTelephone}
-                          value={insTelephone}
-                          onChangeCountry={setInsPaysTelephone}
-                          onChangeValue={setInsTelephone}
-                          hint={tr.acces.insAideTelOpt}
-                        />
-                      </div>
-                      {!googleOnboarding && (
-                        <>
-                          <div className="sm:col-span-2">
-                            <label htmlFor="ins-username" className="block text-xs font-semibold mb-1">
-                              {tr.acces.insLabelUsernameOpt}
-                            </label>
-                            <input
-                              id="ins-username"
-                              type="text"
-                              value={insUsername}
-                              onChange={(e) => setInsUsername(e.target.value)}
-                              placeholder={tr.acces.insPlaceholderUsernameOpt}
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="ins-pass" className="block text-xs font-semibold mb-1">
-                              {tr.acces.insLabelMdp}
-                            </label>
-                            <ChampMotDePasse
-                              id="ins-pass"
-                              autoComplete="new-password"
-                              required
-                              minLength={8}
-                              value={insMotDePasse}
-                              onChange={(e) => setInsMotDePasse(e.target.value)}
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                            />
-                          </div>
-                          <div>
-                            <label htmlFor="ins-confirm" className="block text-xs font-semibold mb-1">
-                              {tr.acces.insLabelConfirmMdp}
-                            </label>
-                            <ChampMotDePasse
-                              id="ins-confirm"
-                              autoComplete="new-password"
-                              required
-                              minLength={8}
-                              value={insConfirmation}
-                              onChange={(e) => setInsConfirmation(e.target.value)}
-                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                            />
-                          </div>
-                          <div className="sm:col-span-2">
-                            <IndicateurRobustesseMotDePasse
-                              password={insMotDePasse}
-                              confirmation={insConfirmation}
-                              email={insCourriel}
-                              username={insUsername}
-                              fullName={insNom}
-                            />
-                          </div>
-                        </>
-                      )}
-                    </div>
+                            return (
+                              <>
+                                {/* En-tête de progression multi-étapes */}
+                                <div className="space-y-3">
+                                  <div className="flex items-center justify-between gap-2 text-xs">
+                                    <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                                      Étape {indexActif + 1} sur {etapesVisibles.length}
+                                    </span>
+                                    {googleOnboarding && (
+                                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                        <CheckCircle2 className="w-3.5 h-3.5" /> {tr.acces.insVerifieGoogle}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="h-1.5 w-full rounded-full bg-slate-200/80 dark:bg-slate-800 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300 ease-out ${classesLargeur}`}
+                                    />
+                                  </div>
+                                  <nav
+                                    aria-label="Étapes d'inscription"
+                                    className={`grid gap-2 ${
+                                      etapesVisibles.length === 3 ? 'grid-cols-3' : 'grid-cols-4'
+                                    }`}
+                                  >
+                                    {etapesVisibles.map((s, idx) => {
+                                      const estActuelle = s.id === etapeInscription;
+                                      const estTerminee = idx < indexActif;
+                                      const cliquable = s.id <= etapeMaxInscription && !inscriptionEnCours;
+                                      return (
+                                        <button
+                                          key={s.id}
+                                          type="button"
+                                          disabled={!cliquable}
+                                          onClick={() => allerEtapeInscription(s.id)}
+                                          className={`flex items-center gap-1.5 text-left text-xs transition-colors ${
+                                            estActuelle
+                                              ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                                              : estTerminee
+                                                ? 'font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer'
+                                                : 'text-slate-400 dark:text-slate-500 cursor-default'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[10px] font-bold tabular-nums ${
+                                              estActuelle
+                                                ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500'
+                                                : estTerminee
+                                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                  : 'border-slate-200 bg-white text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                                            }`}
+                                          >
+                                            {estTerminee ? <Check className="w-3 h-3 stroke-[3]" /> : idx + 1}
+                                          </span>
+                                          <span className="truncate hidden sm:inline">{s.label}</span>
+                                        </button>
+                                      );
+                                    })}
+                                  </nav>
+                                </div>
 
-                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      <Building2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span>{tr.acces.insEtape2}</span>
-                    </div>
+                                {erreurInscription && (
+                                  <div
+                                    role="alert"
+                                    className="p-3 rounded-xl border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300"
+                                  >
+                                    {erreurInscription}
+                                  </div>
+                                )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label htmlFor="ins-societe" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelSociete}
-                        </label>
-                        <input
-                          id="ins-societe"
-                          type="text"
-                          required
-                          value={insSociete}
-                          onChange={(e) => setInsSociete(e.target.value)}
-                          placeholder={tr.acces.insPlaceholderSociete}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ins-secteur" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelSecteur}
-                        </label>
-                        <select
-                          id="ins-secteur"
-                          value={insSecteur}
-                          onChange={(e) => setInsSecteur(e.target.value as ParametresEntreprise['sector'])}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          {secteursSupportes.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.nom}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label htmlFor="ins-pack" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelPackPays}
-                        </label>
-                        <select
-                          id="ins-pack"
-                          value={insPackCode}
-                          onChange={(e) => appliquerPackSignup(e.target.value as CodePackPays)}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          {packsPays.map((p) => (
-                            <option key={p.code} value={p.code}>
-                              {p.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label htmlFor="ins-pays" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelPays}
-                        </label>
-                        <input
-                          id="ins-pays"
-                          type="text"
-                          value={insPays}
-                          onChange={(e) => {
-                            setInsRegionalTouched(true);
-                            setInsPays(e.target.value);
-                          }}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ins-ville" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelVille}
-                        </label>
-                        <input
-                          id="ins-ville"
-                          type="text"
-                          value={insVille}
-                          onChange={(e) => setInsVille(e.target.value)}
-                          placeholder={obtenirPackPays(insPackCode).defaultCity}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        />
-                      </div>
-                      <div>
-                        <label htmlFor="ins-devise" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelDevise}
-                        </label>
-                        <select
-                          id="ins-devise"
-                          value={insDevise}
-                          onChange={(e) => {
-                            setInsRegionalTouched(true);
-                            setInsDevise(e.target.value as CodeDevise);
-                          }}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          {devisesIso.map((d) => (
-                            <option key={d.code} value={d.code}>
-                              {libelleDeviseSelonLangue(d.code, langue)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label htmlFor="ins-exercice" className="block text-xs font-semibold mb-1">
-                          {tr.acces.insLabelExercice}
-                        </label>
-                        <select
-                          id="ins-exercice"
-                          value={insMoisExercice}
-                          onChange={(e) => setInsMoisExercice(Number(e.target.value))}
-                          className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                        >
-                          <option value={1}>{tr.acces.insExJanDec}</option>
-                          <option value={10}>{tr.acces.insExOctSep}</option>
-                          <option value={4}>{tr.acces.insExAvrMar}</option>
-                          <option value={7}>{tr.acces.insExJulJun}</option>
-                        </select>
-                      </div>
-                    </div>
+                                {/* ÉTAPE 1 : Identité du compte */}
+                                {etapeInscription === 1 && (
+                                  <div className="space-y-4">
+                                    <div className="space-y-1">
+                                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                                        {tr.acces.insEtape1}
+                                      </h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Renseignez vos coordonnées ou utilisez Google pour gagner du temps.
+                                      </p>
+                                    </div>
 
-                    <div>
-                      <label htmlFor="ins-nif" className="block text-xs font-semibold mb-1">
-                        {t('accueil.acces.insLabelNifOpt', undefined, {
-                          label: obtenirPackPays(insPackCode).taxIdLabel,
-                        })}
-                      </label>
-                      <input
-                        id="ins-nif"
-                        type="text"
-                        value={insNif}
-                        onChange={(e) => setInsNif(e.target.value)}
-                        placeholder={obtenirPackPays(insPackCode).taxIdPlaceholder}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
+                                    {!googleOnboarding ? (
+                                      <div className="space-y-3">
+                                        <button
+                                          type="button"
+                                          disabled={googleEnCours}
+                                          onClick={() => void ouvrirModaleGoogle({ flow: 'register' })}
+                                          className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 transition-colors cursor-pointer disabled:opacity-60"
+                                        >
+                                          <IconeGoogle className="w-4 h-4" />
+                                          <span className="whitespace-nowrap">
+                                            {googleEnCours ? tr.acces.verifGoogleEnCours : tr.acces.continuerGoogle}
+                                          </span>
+                                        </button>
+                                        <div className="relative flex items-center py-0.5">
+                                          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                                          <span className="mx-3 text-[11px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap">
+                                            {tr.acces.ouManuellement}
+                                          </span>
+                                          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-100">
+                                          <IconeGoogle className="w-4 h-4" />
+                                          <span>
+                                            {tr.acces.insCompteGoogleVerifie}{' '}
+                                            <strong>{googleOnboarding.email}</strong>
+                                          </span>
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                          <button
+                                            type="button"
+                                            onClick={() => void ouvrirModaleGoogle({ flow: 'register' })}
+                                            className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                                          >
+                                            {tr.acces.changerCompte}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setGoogleOnboarding(null);
+                                              setInsNom('');
+                                              setInsCourriel('');
+                                            }}
+                                            className="font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
+                                          >
+                                            {tr.acces.insSaisieClassique}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
 
-                    <SelecteurForfaitSouscription
-                      mode="inscription"
-                      plans={plansCatalogue}
-                      selectedPlanCode={insPlanCode}
-                      selectedModality={insModalite}
-                      selectedCycle={insFrequence}
-                      onChangePlan={setInsPlanCode}
-                      onChangeModality={setInsModalite}
-                      onChangeCycle={setInsFrequence}
-                      onQuoteChange={setInsDevis}
-                    />
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                      <div>
+                                        <label htmlFor="ins-nom" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelNom}
+                                        </label>
+                                        <input
+                                          id="ins-nom"
+                                          type="text"
+                                          autoFocus
+                                          readOnly={Boolean(googleOnboarding)}
+                                          value={insNom}
+                                          onChange={(e) => {
+                                            setInsNom(e.target.value);
+                                            if (erreurInscription) setErreurInscription(null);
+                                          }}
+                                          placeholder={tr.acces.insPlaceholderNom}
+                                          className={`w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 ${
+                                            googleOnboarding
+                                              ? 'bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                                              : 'bg-white dark:bg-slate-950'
+                                          }`}
+                                        />
+                                      </div>
+                                      <div>
+                                        <label htmlFor="ins-courriel" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelCourriel}
+                                        </label>
+                                        <input
+                                          id="ins-courriel"
+                                          type="email"
+                                          readOnly={Boolean(googleOnboarding)}
+                                          value={insCourriel}
+                                          onChange={(e) => {
+                                            setInsCourriel(e.target.value);
+                                            if (erreurInscription) setErreurInscription(null);
+                                          }}
+                                          placeholder={tr.acces.insPlaceholderCourriel}
+                                          className={`w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 ${
+                                            googleOnboarding
+                                              ? 'bg-slate-100 dark:bg-slate-900/70 text-slate-600 dark:text-slate-300 cursor-not-allowed'
+                                              : 'bg-white dark:bg-slate-950'
+                                          }`}
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-2">
+                                        <ChampTelephoneInternational
+                                          id="ins-telephone"
+                                          label={tr.acces.insLabelTelOpt}
+                                          countryCode={insPaysTelephone}
+                                          value={insTelephone}
+                                          onChangeCountry={setInsPaysTelephone}
+                                          onChangeValue={setInsTelephone}
+                                          hint={tr.acces.insAideTelOpt}
+                                        />
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
 
-                    <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={ins2FA}
-                        onChange={(e) => setIns2FA(e.target.checked)}
-                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
-                      />
-                      <span>{tr.acces.insActiver2FA}</span>
-                    </label>
+                                {/* ÉTAPE 2 : Sécurité du compte */}
+                                {etapeInscription === 2 && !googleOnboarding && (
+                                  <div className="space-y-4">
+                                    <div className="space-y-1">
+                                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                                        Sécurisez votre compte
+                                      </h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Choisissez un mot de passe robuste pour protéger vos données comptables.
+                                      </p>
+                                    </div>
 
-                    {erreurInscription && (
-                      <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-                        {erreurInscription}
-                      </div>
-                    )}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                      <div className="sm:col-span-2">
+                                        <label htmlFor="ins-username" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelUsernameOpt}
+                                        </label>
+                                        <input
+                                          id="ins-username"
+                                          type="text"
+                                          autoFocus
+                                          value={insUsername}
+                                          onChange={(e) => setInsUsername(e.target.value)}
+                                          placeholder={tr.acces.insPlaceholderUsernameOpt}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label htmlFor="ins-pass" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelMdp}
+                                        </label>
+                                        <ChampMotDePasse
+                                          id="ins-pass"
+                                          autoComplete="new-password"
+                                          minLength={8}
+                                          value={insMotDePasse}
+                                          onChange={(e) => setInsMotDePasse(e.target.value)}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label htmlFor="ins-confirm" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelConfirmMdp}
+                                        </label>
+                                        <ChampMotDePasse
+                                          id="ins-confirm"
+                                          autoComplete="new-password"
+                                          minLength={8}
+                                          value={insConfirmation}
+                                          onChange={(e) => setInsConfirmation(e.target.value)}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        />
+                                      </div>
+                                      <div className="sm:col-span-2">
+                                        <IndicateurRobustesseMotDePasse
+                                          password={insMotDePasse}
+                                          confirmation={insConfirmation}
+                                          email={insCourriel}
+                                          username={insUsername}
+                                          fullName={insNom}
+                                        />
+                                      </div>
+                                    </div>
 
-                    {attenteVerifEmailInscription ? (
-                      <CarteConfirmationEmailEnAttente
-                        variante="carte"
-                        email={attenteVerifEmailInscription.email}
-                        messageInitial={attenteVerifEmailInscription.message}
-                        emailSentInitial={attenteVerifEmailInscription.emailSent}
-                        cooldownInitial={attenteVerifEmailInscription.cooldown ?? 60}
-                        devVerificationUrlInitial={attenteVerifEmailInscription.devVerificationUrl}
-                        onAllerConnexion={(emailConfirme) => {
-                          setLoginIdentifiant(emailConfirme);
-                          setModeConnexion('identifiant');
-                          setErreurConnexion(null);
-                          setEmailNonVerifieConnexion(null);
-                          setAttenteVerifEmailInscription(null);
-                          if (modaleInscriptionOuverte) {
-                            setModaleInscriptionOuverte(false);
-                            setModaleConnexionOuverte(true);
-                          } else {
-                            setOngletAcces('connexion');
-                          }
-                        }}
-                      />
-                    ) : (
-                      <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {tr.acces.insNoteIsolement}
-                        </span>
-                        <BoutonPrincipal
-                          type="submit"
-                          disabled={
-                            inscriptionEnCours ||
-                            (insPlanCode !== 'gratuit_limite' &&
-                              insModalite === 'achat' &&
-                              Boolean(insDevis && !insDevis.pricingConfigured))
-                          }
-                        >
-                          {inscriptionEnCours
-                            ? tr.acces.insCreationEnCours
-                            : insPlanCode === 'gratuit_limite'
-                              ? tr.acces.insCreerGratuit
-                              : insModalite === 'essai'
-                                ? tr.acces.insDemarrerEssai
-                                : tr.acces.insCreerEtPayer}{' '}
-                          <ArrowRight className="w-4 h-4" />
-                        </BoutonPrincipal>
-                      </div>
-                    )}
+                                    <label className="flex items-center gap-2.5 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={ins2FA}
+                                        onChange={(e) => setIns2FA(e.target.checked)}
+                                        className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                                      />
+                                      <span>{tr.acces.insActiver2FA}</span>
+                                    </label>
+                                  </div>
+                                )}
+
+                                {/* ÉTAPE 3 : Paramétrage de l'entreprise */}
+                                {etapeInscription === 3 && (
+                                  <div className="space-y-4">
+                                    <div className="space-y-1">
+                                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                                        {tr.acces.insEtape2}
+                                      </h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Ces informations servent à générer votre plan comptable et vos règles fiscales.
+                                      </p>
+                                    </div>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                      <div>
+                                        <label htmlFor="ins-societe" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelSociete}
+                                        </label>
+                                        <input
+                                          id="ins-societe"
+                                          type="text"
+                                          autoFocus
+                                          value={insSociete}
+                                          onChange={(e) => {
+                                            setInsSociete(e.target.value);
+                                            if (erreurInscription) setErreurInscription(null);
+                                          }}
+                                          placeholder={tr.acces.insPlaceholderSociete}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        />
+                                      </div>
+                                      <div>
+                                        <label htmlFor="ins-secteur" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelSecteur}
+                                        </label>
+                                        <select
+                                          id="ins-secteur"
+                                          value={insSecteur}
+                                          onChange={(e) =>
+                                            setInsSecteur(e.target.value as ParametresEntreprise['sector'])
+                                          }
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        >
+                                          {secteursSupportes.map((s) => (
+                                            <option key={s.id} value={s.id}>
+                                              {s.nom}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      <div className="sm:col-span-2">
+                                        <label htmlFor="ins-pack" className="block text-xs font-semibold mb-1">
+                                          {tr.acces.insLabelPackPays}
+                                        </label>
+                                        <select
+                                          id="ins-pack"
+                                          value={insPackCode}
+                                          onChange={(e) => appliquerPackSignup(e.target.value as CodePackPays)}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        >
+                                          {packsPays.map((p) => (
+                                            <option key={p.code} value={p.code}>
+                                              {p.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      <div className="sm:col-span-2">
+                                        <label htmlFor="ins-nif" className="block text-xs font-semibold mb-1">
+                                          {t('accueil.acces.insLabelNifOpt', undefined, {
+                                            label: packSelectionne.taxIdLabel,
+                                          })}
+                                        </label>
+                                        <input
+                                          id="ins-nif"
+                                          type="text"
+                                          value={insNif}
+                                          onChange={(e) => setInsNif(e.target.value)}
+                                          placeholder={packSelectionne.taxIdPlaceholder}
+                                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                        />
+                                      </div>
+                                    </div>
+
+                                    <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50">
+                                      <button
+                                        type="button"
+                                        onClick={() => setOptionsRegionalesOuvertes((v) => !v)}
+                                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                                      >
+                                        <span className="text-slate-600 dark:text-slate-300 truncate">
+                                          <strong className="text-slate-900 dark:text-slate-100">
+                                            {insPays || packSelectionne.countryName}
+                                          </strong>
+                                          {' · '}
+                                          {insVille || packSelectionne.defaultCity}
+                                          {' · '}
+                                          <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                                            {insDevise}
+                                          </span>
+                                        </span>
+                                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                                          <span>Ajuster</span>
+                                          {optionsRegionalesOuvertes ? (
+                                            <ChevronUp className="w-4 h-4" />
+                                          ) : (
+                                            <ChevronDown className="w-4 h-4" />
+                                          )}
+                                        </span>
+                                      </button>
+
+                                      {optionsRegionalesOuvertes && (
+                                        <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                          <div>
+                                            <label htmlFor="ins-pays" className="block text-xs font-semibold mb-1">
+                                              {tr.acces.insLabelPays}
+                                            </label>
+                                            <input
+                                              id="ins-pays"
+                                              type="text"
+                                              value={insPays}
+                                              onChange={(e) => {
+                                                setInsRegionalTouched(true);
+                                                setInsPays(e.target.value);
+                                              }}
+                                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label htmlFor="ins-ville" className="block text-xs font-semibold mb-1">
+                                              {tr.acces.insLabelVille}
+                                            </label>
+                                            <input
+                                              id="ins-ville"
+                                              type="text"
+                                              value={insVille}
+                                              onChange={(e) => setInsVille(e.target.value)}
+                                              placeholder={packSelectionne.defaultCity}
+                                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                            />
+                                          </div>
+                                          <div>
+                                            <label htmlFor="ins-devise" className="block text-xs font-semibold mb-1">
+                                              {tr.acces.insLabelDevise}
+                                            </label>
+                                            <select
+                                              id="ins-devise"
+                                              value={insDevise}
+                                              onChange={(e) => {
+                                                setInsRegionalTouched(true);
+                                                setInsDevise(e.target.value as CodeDevise);
+                                              }}
+                                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                            >
+                                              {devisesIso.map((d) => (
+                                                <option key={d.code} value={d.code}>
+                                                  {libelleDeviseSelonLangue(d.code, langue)}
+                                                </option>
+                                              ))}
+                                            </select>
+                                          </div>
+                                          <div>
+                                            <label htmlFor="ins-exercice" className="block text-xs font-semibold mb-1">
+                                              {tr.acces.insLabelExercice}
+                                            </label>
+                                            <select
+                                              id="ins-exercice"
+                                              value={insMoisExercice}
+                                              onChange={(e) => setInsMoisExercice(Number(e.target.value))}
+                                              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                                            >
+                                              <option value={1}>{tr.acces.insExJanDec}</option>
+                                              <option value={10}>{tr.acces.insExOctSep}</option>
+                                              <option value={4}>{tr.acces.insExAvrMar}</option>
+                                              <option value={7}>{tr.acces.insExJulJun}</option>
+                                            </select>
+                                          </div>
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* ÉTAPE 4 : Formule & récapitulatif final */}
+                                {etapeInscription === 4 && (
+                                  <div className="space-y-4">
+                                    <div className="space-y-1">
+                                      <h3 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                                        Choisissez votre formule
+                                      </h3>
+                                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        Dernière étape avant l’ouverture de{' '}
+                                        <strong className="text-slate-800 dark:text-slate-200">
+                                          {insSociete.trim() || 'votre entreprise'}
+                                        </strong>
+                                        .
+                                      </p>
+                                    </div>
+
+                                    <SelecteurForfaitSouscription
+                                      mode="inscription"
+                                      plans={plansCatalogue}
+                                      selectedPlanCode={insPlanCode}
+                                      selectedModality={insModalite}
+                                      selectedCycle={insFrequence}
+                                      onChangePlan={setInsPlanCode}
+                                      onChangeModality={setInsModalite}
+                                      onChangeCycle={setInsFrequence}
+                                      onQuoteChange={setInsDevis}
+                                    />
+
+                                    <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
+                                      <div className="truncate">
+                                        <strong className="text-slate-900 dark:text-slate-100">
+                                          {insSociete.trim()}
+                                        </strong>
+                                        {' · '}
+                                        {insPays || packSelectionne.countryName} ({insDevise})
+                                        {' · '}
+                                        {insCourriel}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => allerEtapeInscription(1)}
+                                        className="font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer shrink-0"
+                                      >
+                                        Modifier
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Pied de navigation multi-étapes */}
+                                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                                  {etapeInscription > 1 ? (
+                                    <BoutonSecondaire
+                                      type="button"
+                                      disabled={inscriptionEnCours}
+                                      onClick={reculerEtapeInscription}
+                                    >
+                                      <ArrowLeft className="w-4 h-4" />
+                                      <span>Retour</span>
+                                    </BoutonSecondaire>
+                                  ) : (
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      {tr.acces.insNoteIsolement}
+                                    </span>
+                                  )}
+
+                                  {etapeInscription < 4 ? (
+                                    <BoutonPrincipal
+                                      type="button"
+                                      disabled={inscriptionEnCours}
+                                      onClick={avancerEtapeInscription}
+                                    >
+                                      <span>Continuer</span>
+                                      <ArrowRight className="w-4 h-4" />
+                                    </BoutonPrincipal>
+                                  ) : (
+                                    <BoutonPrincipal
+                                      type="submit"
+                                      disabled={
+                                        inscriptionEnCours ||
+                                        (insPlanCode !== 'gratuit_limite' &&
+                                          insModalite === 'achat' &&
+                                          Boolean(insDevis && !insDevis.pricingConfigured))
+                                      }
+                                    >
+                                      {inscriptionEnCours
+                                        ? tr.acces.insCreationEnCours
+                                        : insPlanCode === 'gratuit_limite'
+                                          ? tr.acces.insCreerGratuit
+                                          : insModalite === 'essai'
+                                            ? tr.acces.insDemarrerEssai
+                                            : tr.acces.insCreerEtPayer}{' '}
+                                      <ArrowRight className="w-4 h-4" />
+                                    </BoutonPrincipal>
+                                  )}
+                                </div>
+                              </>
+                            );
+                          })()
+                        )}
                       </form>
                     )
                   )}

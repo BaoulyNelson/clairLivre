@@ -1180,6 +1180,20 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
             raise
+        try:
+            from .services_abonnement import envoyer_email_bienvenue_entreprise
+
+            envoyer_email_bienvenue_entreprise(
+                entreprise,
+                getattr(request.user, "email", "") or "",
+                getattr(request.user, "full_name", "") or getattr(request.user, "username", "") or "",
+            )
+        except Exception:
+            logging.getLogger("clairlivre.noyau").warning(
+                "Échec non bloquant de l'envoi du courriel de bienvenue pour l'entreprise %s",
+                entreprise.id,
+                exc_info=True,
+            )
         nb_dossiers = request.user.appartenances.filter(is_active=True).count()
         headers = self.get_success_headers(serializer.data)
         return Response(

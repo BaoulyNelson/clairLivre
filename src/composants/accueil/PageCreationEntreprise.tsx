@@ -1,32 +1,97 @@
 // ============================================================================
-// PAGE DÉDIÉE DE CRÉATION / RATTACHEMENT D'ENTREPRISE (ONBOARDING COMPTE)
+// ASSISTANT MULTI-ÉTAPES DE CRÉATION / RATTACHEMENT D'ENTREPRISE (ONBOARDING)
 // ============================================================================
 
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   ArrowRight,
   BookOpen,
+  Briefcase,
   Building2,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Globe,
-  Landmark,
+  GraduationCap,
+  HardHat,
+  HeartHandshake,
+  Mail,
   MailPlus,
   MapPin,
-  Receipt,
   ShieldCheck,
+  Store,
   UserCheck,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { listerDevises } from '../../configuration/devises';
 import { listerPacksPays, obtenirPackPays, type CodePackPays } from '../../configuration/packsPays';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { utiliserTraduction } from '../../traductions';
 import type { CodeDevise, ParametresEntreprise } from '../../types/comptabilite';
-import {
-  BoutonPrincipal,
-  BoutonSecondaire,
-} from '../interface/ComposantsCommuns';
+import { BoutonPrincipal, BoutonSecondaire } from '../interface/ComposantsCommuns';
+
+type NumeroEtape = 1 | 2 | 3 | 4;
+
+const TOTAL_ETAPES = 4;
+
+const CLASSES_LARGEUR_PROGRESSION: Record<NumeroEtape, string> = {
+  1: 'w-1/4',
+  2: 'w-2/4',
+  3: 'w-3/4',
+  4: 'w-full',
+};
+
+const SECTEURS_CONFIG: {
+  id: ParametresEntreprise['sector'];
+  icon: React.ComponentType<{ className?: string }>;
+  hint: string;
+}[] = [
+  { id: 'commerce', icon: Store, hint: 'Boutique, gros, distribution, caisse POS' },
+  { id: 'services', icon: Briefcase, hint: 'Cabinet, agence, conseil, freelance' },
+  { id: 'ong', icon: HeartHandshake, hint: 'Association, fondation, projets subventionnés' },
+  { id: 'ecole', icon: GraduationCap, hint: 'Frais de scolarité, classes, bourses' },
+  { id: 'construction', icon: HardHat, hint: 'Chantiers, devis d’ouvrage, sous-traitance' },
+  { id: 'restaurant', icon: UtensilsCrossed, hint: 'Restauration, café, hôtel, bar' },
+];
+
+const METADONNEES_ETAPES: {
+  numero: NumeroEtape;
+  libelleCourt: string;
+  titre: string;
+  sousTitre: string;
+}[] = [
+  {
+    numero: 1,
+    libelleCourt: 'Entreprise',
+    titre: 'Comment s’appelle votre entreprise ?',
+    sousTitre:
+      'Commençons par le nom officiel de votre société. Vous pourrez le modifier à tout moment dans les paramètres.',
+  },
+  {
+    numero: 2,
+    libelleCourt: 'Activité',
+    titre: 'Quel est votre secteur d’activité principal ?',
+    sousTitre:
+      'Nous adaptons automatiquement vos catégories, vos libellés et votre tableau de bord à votre métier.',
+  },
+  {
+    numero: 3,
+    libelleCourt: 'Pays & norme',
+    titre: 'Où est basée votre entreprise ?',
+    sousTitre:
+      'Choisissez votre pack régional pour préconfigurer le plan comptable, les taxes et la devise principale.',
+  },
+  {
+    numero: 4,
+    libelleCourt: 'Validation',
+    titre: 'Dernière vérification avant l’ouverture',
+    sousTitre:
+      'Ajoutez votre identifiant fiscal si vous l’avez sous la main, puis lancez votre espace comptable.',
+  },
+];
 
 function extraireInitiales(nom: string): string {
   const mots = nom.trim().split(/\s+/).filter(Boolean);
@@ -57,12 +122,17 @@ export function PageCreationEntreprise() {
   const emailActif = utilisateur?.email || utilisateurSansDossier?.email || '';
   const nomActif =
     utilisateur?.name || utilisateurSansDossier?.name || currentUserName || emailActif;
+  const prenomActif = nomActif.trim().split(/\s+/)[0] || '';
   const avatarActif =
     currentUserAvatarDataUrl || utilisateur?.avatarDataUrl || currentUserGooglePictureUrl || '';
 
   const packsPays = useMemo(() => listerPacksPays(), []);
   const devisesDisponibles = useMemo(() => listerDevises(), []);
   const packDefaut = packsPays[0];
+
+  const [etape, setEtape] = useState<NumeroEtape>(1);
+  const [etapeMaxAtteinte, setEtapeMaxAtteinte] = useState<NumeroEtape>(1);
+  const [optionsLocalisationOuvertes, setOptionsLocalisationOuvertes] = useState(false);
 
   const [nomSociete, setNomSociete] = useState('');
   const [packCode, setPackCode] = useState<CodePackPays>(packDefaut.code);
@@ -76,6 +146,8 @@ export function PageCreationEntreprise() {
   const [invitationEnCoursId, setInvitationEnCoursId] = useState<string | null>(null);
 
   const packActuel = obtenirPackPays(packCode);
+  const metaEtape = METADONNEES_ETAPES[etape - 1];
+  const libelleSecteur = dict.cadre.secteurs[secteur] || secteur;
 
   const moisDebutFiscal = useMemo(() => {
     try {
@@ -89,8 +161,6 @@ export function PageCreationEntreprise() {
     }
   }, [langue, packActuel.fiscalYearStartMonth]);
 
-  const libelleSecteur = dict.cadre.secteurs[secteur] || secteur;
-
   const appliquerPackPays = (nouveauCode: CodePackPays) => {
     const pack = obtenirPackPays(nouveauCode);
     setPackCode(nouveauCode);
@@ -99,11 +169,52 @@ export function PageCreationEntreprise() {
     setVille(pack.defaultCity);
   };
 
+  const validerEtapeCourante = (cible: NumeroEtape): boolean => {
+    if (cible === 1) {
+      const nomNet = nomSociete.trim();
+      if (nomNet.length < 2) {
+        setErreur('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
+        return false;
+      }
+    }
+    setErreur(null);
+    return true;
+  };
+
+  const allerAEtape = (cible: NumeroEtape) => {
+    if (cible > etape) {
+      if (!validerEtapeCourante(etape)) return;
+      if (cible > etapeMaxAtteinte && cible > etape + 1) return;
+    }
+    setErreur(null);
+    setEtape(cible);
+    if (cible > etapeMaxAtteinte) setEtapeMaxAtteinte(cible);
+  };
+
+  const etapeSuivante = () => {
+    if (etape >= TOTAL_ETAPES) return;
+    if (!validerEtapeCourante(etape)) return;
+    const suivante = (etape + 1) as NumeroEtape;
+    setEtape(suivante);
+    if (suivante > etapeMaxAtteinte) setEtapeMaxAtteinte(suivante);
+  };
+
+  const etapePrecedente = () => {
+    if (etape <= 1) return;
+    setErreur(null);
+    setEtape((etape - 1) as NumeroEtape);
+  };
+
   const soumettreCreation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (etape < TOTAL_ETAPES) {
+      etapeSuivante();
+      return;
+    }
     setErreur(null);
     const nomNet = nomSociete.trim();
     if (nomNet.length < 2) {
+      setEtape(1);
       setErreur('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
       return;
     }
@@ -146,58 +257,50 @@ export function PageCreationEntreprise() {
   };
 
   return (
-    <div className="w-full space-y-6">
-      {/* Bandeau d'accueil pleine largeur */}
-      <section className="relative overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-[linear-gradient(to_right,rgba(16,185,129,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(16,185,129,0.06)_1px,transparent_1px)] bg-[size:28px_28px] [mask-image:radial-gradient(ellipse_at_right,#000_18%,transparent_75%)]"
-        />
-        <div className="relative px-5 py-5 sm:px-8 sm:py-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-          <div className="flex items-start gap-4 min-w-0">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:border-emerald-400/20 dark:bg-emerald-500/15 dark:text-emerald-400">
-              <Building2 className="h-6 w-6" />
+    <div className="relative min-h-[calc(100dvh-8.5rem)] w-full flex flex-col items-center justify-between overflow-x-clip py-2 sm:py-4">
+      {/* Arrière-plan architectural discret fidèle à l'identité ClairLivre */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(15,23,42,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(15,23,42,0.035)_1px,transparent_1px)] dark:bg-[linear-gradient(to_right,rgba(255,255,255,0.03)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.03)_1px,transparent_1px)] bg-[size:36px_36px] [mask-image:radial-gradient(ellipse_at_center,#000_25%,transparent_78%)]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 h-72 w-[36rem] max-w-full rounded-full bg-emerald-500/10 blur-3xl"
+      />
+
+      {/* Barre supérieure sobre : progression + identité connectée */}
+      <header className="relative w-full max-w-3xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-white dark:bg-slate-900 shadow-2xs text-emerald-600 dark:text-emerald-400">
+              <Building2 className="h-4.5 w-4.5" />
             </div>
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0">
               <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-400">
-                Initialisation d&apos;espace comptable
+                Nouvel espace entreprise
               </p>
-              <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Finalisez votre espace — Créez votre entreprise
-              </h1>
-              <p className="text-sm text-slate-600 dark:text-slate-400 max-w-3xl leading-relaxed">
-                {nomActif ? `Bienvenue ${nomActif}. ` : ''}
-                Paramétrez votre première société ci-dessous pour générer instantanément votre plan
-                comptable, vos journaux et vos règles fiscales, ou acceptez une invitation existante.
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {prenomActif ? `Bienvenue ${prenomActif} · ` : ''}Étape {etape} sur {TOTAL_ETAPES}
               </p>
             </div>
           </div>
 
-          {/* Carte identité connectée compacte */}
-          <div className="flex items-center justify-between sm:justify-end gap-3 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 px-4 py-3 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="hidden sm:flex items-center gap-2 rounded-full border border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 pl-1.5 pr-3 py-1">
               {avatarActif ? (
                 <img
                   src={avatarActif}
                   alt={nomActif}
-                  className="h-9 w-9 shrink-0 rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
+                  className="h-6 w-6 rounded-full object-cover border border-slate-200 dark:border-slate-700"
                 />
               ) : (
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-950/70 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                   {extraireInitiales(nomActif || 'CL')}
                 </span>
               )}
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100 max-w-[180px] sm:max-w-[220px]">
-                  {nomActif || 'Compte connecté'}
-                </p>
-                {emailActif && (
-                  <p className="flex items-center gap-1 truncate text-xs text-slate-500 dark:text-slate-400 max-w-[200px]">
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <span className="truncate">{emailActif}</span>
-                  </p>
-                )}
-              </div>
+              <span className="max-w-[160px] truncate text-xs font-medium text-slate-700 dark:text-slate-200">
+                {emailActif || nomActif || 'Compte connecté'}
+              </span>
             </div>
             <BoutonSecondaire
               onClick={() => definirRoute('profil')}
@@ -208,484 +311,541 @@ export function PageCreationEntreprise() {
             </BoutonSecondaire>
           </div>
         </div>
-      </section>
 
-      {/* Invitations en attente pleine largeur si disponibles */}
-      {pendingInvitations.length > 0 && (
-        <section className="rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/70 dark:bg-emerald-950/30 p-5 sm:p-6 space-y-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
-              <MailPlus className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="text-base font-display font-bold text-slate-900 dark:text-slate-100">
-                Invitations d&apos;entreprise en attente ({pendingInvitations.length})
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
-                Vous avez été invité à rejoindre un dossier existant. Acceptez une invitation pour accéder directement à son tableau de bord.
-              </p>
-            </div>
+        {/* Barre de progression fine + jalons cliquables */}
+        <div className="space-y-2.5">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
+            <div
+              className={`h-full rounded-full bg-emerald-600 dark:bg-emerald-500 transition-all duration-300 ease-out ${CLASSES_LARGEUR_PROGRESSION[etape]}`}
+            />
           </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {pendingInvitations.map((inv) => {
-              const cle = inv.id || inv.code;
-              const enCours = invitationEnCoursId === cle;
+          <nav
+            aria-label="Étapes de création d'entreprise"
+            className="grid grid-cols-4 gap-2"
+          >
+            {METADONNEES_ETAPES.map((m) => {
+              const estActuelle = m.numero === etape;
+              const estTerminee = m.numero < etape;
+              const estCliquable = m.numero <= etapeMaxAtteinte;
               return (
-                <div
-                  key={cle}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/80 dark:border-emerald-800/60 shadow-2xs"
+                <button
+                  key={m.numero}
+                  type="button"
+                  disabled={!estCliquable || creationEnCours}
+                  onClick={() => allerAEtape(m.numero)}
+                  className={`flex items-center gap-1.5 text-left text-xs transition-colors ${
+                    estActuelle
+                      ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                      : estTerminee
+                        ? 'font-medium text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-400 cursor-pointer'
+                        : 'text-slate-400 dark:text-slate-500 cursor-default'
+                  }`}
                 >
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
-                      {inv.companyName || dict.cadre.entrepriseParDefaut}
-                    </div>
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      Rôle proposé :{' '}
-                      <span className="font-medium text-slate-700 dark:text-slate-200">{inv.role}</span>
-                      {inv.invitedByName ? ` · Invité par ${inv.invitedByName}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <BoutonSecondaire
-                      disabled={enCours}
-                      onClick={() => void gererReponseInvitation(cle, 'refuser')}
-                    >
-                      Refuser
-                    </BoutonSecondaire>
-                    <BoutonPrincipal
-                      disabled={enCours}
-                      onClick={() => void gererReponseInvitation(cle, 'accepter')}
-                    >
-                      {enCours ? 'Validation...' : 'Rejoindre'}
-                    </BoutonPrincipal>
-                  </div>
-                </div>
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold tabular-nums border transition-colors ${
+                      estActuelle
+                        ? 'border-emerald-600 bg-emerald-600 text-white dark:border-emerald-500 dark:bg-emerald-500'
+                        : estTerminee
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          : 'border-slate-200 bg-white text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500'
+                    }`}
+                  >
+                    {estTerminee ? <Check className="h-3 w-3 stroke-[3]" /> : m.numero}
+                  </span>
+                  <span className="truncate hidden sm:inline">{m.libelleCourt}</span>
+                </button>
               );
             })}
-          </div>
-        </section>
-      )}
+          </nav>
+        </div>
+      </header>
 
-      {/* Espace principal 12 colonnes occupant toute la largeur restante */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Colonne gauche : Formulaire complet multi-sections (8/12) */}
-        <section className="xl:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
-          <div className="px-6 py-5 sm:px-8 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-100">
-                {dict.cadre.modaleEntTitre}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                {dict.cadre.modaleEntSousTitre}
+      {/* Centre : invitation éventuelle + carte d'étape épurée */}
+      <div className="relative w-full max-w-3xl my-6 sm:my-8 space-y-4">
+        {pendingInvitations.length > 0 && (
+          <section className="rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/80 dark:bg-emerald-950/35 p-4 space-y-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                <MailPlus className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {pendingInvitations.length} invitation(s) en attente
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Rejoignez directement une entreprise existante ou poursuivez la création ci-dessous.
+                </p>
+              </div>
+            </div>
+            <div className="space-y-2">
+              {pendingInvitations.map((inv) => {
+                const cle = inv.id || inv.code;
+                const enCours = invitationEnCoursId === cle;
+                return (
+                  <div
+                    key={cle}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-200/70 dark:border-emerald-800/60"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-slate-900 dark:text-slate-100 truncate">
+                        {inv.companyName || dict.cadre.entrepriseParDefaut}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        Rôle : <span className="font-medium text-slate-700 dark:text-slate-200">{inv.role}</span>
+                        {inv.invitedByName ? ` · Par ${inv.invitedByName}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <BoutonSecondaire
+                        disabled={enCours}
+                        onClick={() => void gererReponseInvitation(cle, 'refuser')}
+                      >
+                        Refuser
+                      </BoutonSecondaire>
+                      <BoutonPrincipal
+                        disabled={enCours}
+                        onClick={() => void gererReponseInvitation(cle, 'accepter')}
+                      >
+                        {enCours ? 'Validation...' : 'Rejoindre'}
+                      </BoutonPrincipal>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        <form
+          onSubmit={soumettreCreation}
+          className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden"
+        >
+          <div className="p-6 sm:p-10 space-y-7">
+            {/* En-tête de l'étape active */}
+            <div className="space-y-2">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                {metaEtape.titre}
+              </h1>
+              <p className="text-sm sm:text-[15px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-xl">
+                {metaEtape.sousTitre}
               </p>
             </div>
-            <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-              {packActuel.accountingStandard} · {devise}
-            </span>
-          </div>
 
-          <form onSubmit={soumettreCreation}>
-            <div className="p-6 sm:p-8 space-y-8">
-              {erreur && (
-                <div
-                  role="alert"
-                  className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs sm:text-sm text-rose-700 dark:text-rose-200"
-                >
-                  {erreur}
-                </div>
-              )}
+            {erreur && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-xs sm:text-sm text-rose-700 dark:text-rose-200"
+              >
+                {erreur}
+              </div>
+            )}
 
-              {/* Section 01 : Identité & activité */}
-              <div className="space-y-5">
-                <div className="flex items-center gap-2.5 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
-                  <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    01
-                  </span>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Identité &amp; secteur d&apos;activité
-                  </h3>
-                </div>
-
+            {/* ÉTAPE 1 : Raison sociale uniquement */}
+            {etape === 1 && (
+              <div className="space-y-4 pt-1">
                 <div>
                   <label
                     htmlFor="onb-company-name"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2"
                   >
                     {dict.cadre.raisonSocialeLabel}
                   </label>
                   <div className="relative">
                     <Building2
-                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                      className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-slate-400"
                       aria-hidden="true"
                     />
                     <input
                       id="onb-company-name"
                       type="text"
-                      required
                       autoFocus
                       disabled={creationEnCours}
                       value={nomSociete}
-                      onChange={(e) => setNomSociete(e.target.value)}
+                      onChange={(e) => {
+                        setNomSociete(e.target.value);
+                        if (erreur) setErreur(null);
+                      }}
                       placeholder={dict.cadre.raisonSocialePlaceholder}
-                      className="w-full pl-10 pr-4 py-3 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600 transition-colors"
+                      className="w-full pl-12 pr-4 py-4 text-base sm:text-lg font-medium rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-4 focus:ring-emerald-500/15 focus:border-emerald-600 transition-all"
                     />
                   </div>
                 </div>
+                <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Vos données comptables sont strictement isolées par entreprise.
+                  </span>
+                </p>
+              </div>
+            )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="onb-sector"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {dict.cadre.secteurLabel}
-                    </label>
-                    <select
-                      id="onb-sector"
+            {/* ÉTAPE 2 : Secteur d'activité (cartes cliquables) */}
+            {etape === 2 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                {SECTEURS_CONFIG.map((item) => {
+                  const Icone = item.icon;
+                  const actif = secteur === item.id;
+                  const libelle = dict.cadre.secteurs[item.id] || item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
                       disabled={creationEnCours}
-                      value={secteur}
-                      onChange={(e) => setSecteur(e.target.value as ParametresEntreprise['sector'])}
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                      onClick={() => setSecteur(item.id)}
+                      className={`group flex items-start gap-3.5 text-left rounded-2xl border p-4 transition-all cursor-pointer ${
+                        actif
+                          ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/15 dark:border-emerald-500 dark:bg-emerald-950/40'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-900'
+                      }`}
                     >
-                      <option value="commerce">{dict.cadre.secteurs.commerce}</option>
-                      <option value="services">{dict.cadre.secteurs.services}</option>
-                      <option value="ong">{dict.cadre.secteurs.ong}</option>
-                      <option value="ecole">{dict.cadre.secteurs.ecole}</option>
-                      <option value="construction">{dict.cadre.secteurs.construction}</option>
-                      <option value="restaurant">{dict.cadre.secteurs.restaurant}</option>
-                    </select>
-                  </div>
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                          actif
+                            ? 'bg-emerald-600 text-white dark:bg-emerald-500'
+                            : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 group-hover:text-emerald-600'
+                        }`}
+                      >
+                        <Icone className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {libelle}
+                          </span>
+                          {actif && (
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                              <Check className="h-3 w-3 stroke-[3]" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {item.hint}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
-                  <div>
+            {/* ÉTAPE 3 : Pays & référentiel comptable */}
+            {etape === 3 && (
+              <div className="space-y-4 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {packsPays.map((pack) => {
+                    const actif = pack.code === packCode;
+                    return (
+                      <button
+                        key={pack.code}
+                        type="button"
+                        disabled={creationEnCours}
+                        onClick={() => appliquerPackPays(pack.code)}
+                        className={`text-left rounded-2xl border p-3.5 transition-all cursor-pointer ${
+                          actif
+                            ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/15 dark:border-emerald-500 dark:bg-emerald-950/40'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-900'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {pack.countryName}
+                          </span>
+                          {actif ? (
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+                              <Check className="h-3 w-3 stroke-[3]" />
+                            </span>
+                          ) : (
+                            <span className="font-mono text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                              {pack.primaryCurrency}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="truncate font-mono">{pack.accountingStandard}</span>
+                          <span className="shrink-0">
+                            {pack.indirectTaxName} · {pack.taxAuthorityName}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Paramètres fins repliables pour éviter la surcharge visuelle */}
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50">
+                  <button
+                    type="button"
+                    onClick={() => setOptionsLocalisationOuvertes((v) => !v)}
+                    className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer"
+                  >
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {pays || packActuel.countryName}
+                      </span>
+                      {' · '}
+                      <span>{ville || packActuel.defaultCity}</span>
+                      {' · '}
+                      <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-400">
+                        {devise}
+                      </span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400 shrink-0">
+                      <span>Ajuster</span>
+                      {optionsLocalisationOuvertes ? (
+                        <ChevronUp className="h-4 w-4" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" />
+                      )}
+                    </span>
+                  </button>
+
+                  {optionsLocalisationOuvertes && (
+                    <div className="px-4 pb-4 pt-1 border-t border-slate-200/70 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label
+                          htmlFor="onb-country"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {dict.cadre.paysLabel}
+                        </label>
+                        <div className="relative">
+                          <Globe
+                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="onb-country"
+                            type="text"
+                            disabled={creationEnCours}
+                            value={pays}
+                            onChange={(e) => setPays(e.target.value)}
+                            className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="onb-city"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {dict.cadre.villeLabel}
+                        </label>
+                        <div className="relative">
+                          <MapPin
+                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="onb-city"
+                            type="text"
+                            disabled={creationEnCours}
+                            value={ville}
+                            onChange={(e) => setVille(e.target.value)}
+                            placeholder={packActuel.defaultCity}
+                            className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="onb-currency"
+                          className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                        >
+                          {dict.cadre.devisePrincipaleLabel}
+                        </label>
+                        <select
+                          id="onb-currency"
+                          disabled={creationEnCours}
+                          value={devise}
+                          onChange={(e) => setDevise(e.target.value as CodeDevise)}
+                          className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                        >
+                          {devisesDisponibles.map((d) => (
+                            <option key={d.code} value={d.code}>
+                              {d.code} —{' '}
+                              {langue === 'en'
+                                ? d.nameEn
+                                : langue === 'es'
+                                  ? d.nameEs
+                                  : langue === 'ht'
+                                    ? d.nameHt
+                                    : d.nameFr}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Select masqué pour accessibilité */}
+                <select
+                  id="onb-country-pack"
+                  disabled={creationEnCours}
+                  value={packCode}
+                  onChange={(e) => appliquerPackPays(e.target.value as CodePackPays)}
+                  className="sr-only"
+                  aria-label={dict.cadre.profilPaysLabel}
+                >
+                  {packsPays.map((pack) => (
+                    <option key={pack.code} value={pack.code}>
+                      {pack.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* ÉTAPE 4 : Identifiant fiscal optionnel + récapitulatif clair */}
+            {etape === 4 && (
+              <div className="space-y-6 pt-1">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
                     <label
                       htmlFor="onb-nif"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                      className="text-xs font-semibold text-slate-700 dark:text-slate-300"
                     >
                       {t('cadre.idFiscalLabel', undefined, { label: packActuel.taxIdLabel })}
                     </label>
-                    <input
-                      id="onb-nif"
-                      type="text"
-                      disabled={creationEnCours}
-                      value={nif}
-                      onChange={(e) => setNif(e.target.value)}
-                      placeholder={packActuel.taxIdPlaceholder}
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 02 : Référentiel comptable & localisation */}
-              <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800/80 pb-2.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                      02
+                    <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                      Optionnel — modifiable plus tard
                     </span>
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Référentiel comptable, fiscalité &amp; devise
-                    </h3>
                   </div>
-                  <span className="text-xs text-slate-500 dark:text-slate-400">
-                    Sélectionnez un pack régional ou ajustez manuellement
-                  </span>
-                </div>
-
-                {/* Grille interactive des packs pays */}
-                <div>
-                  <label
-                    htmlFor="onb-country-pack"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2"
-                  >
-                    {dict.cadre.profilPaysLabel}
-                  </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 mb-3">
-                    {packsPays.map((pack) => {
-                      const actif = pack.code === packCode;
-                      return (
-                        <button
-                          key={pack.code}
-                          type="button"
-                          disabled={creationEnCours}
-                          onClick={() => appliquerPackPays(pack.code)}
-                          className={`group text-left rounded-xl border p-3 transition-all cursor-pointer ${
-                            actif
-                              ? 'border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/20 dark:border-emerald-500 dark:bg-emerald-950/40'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/50 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-900'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {pack.countryName}
-                            </span>
-                            {actif ? (
-                              <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-                                <Check className="h-2.5 w-2.5 stroke-[3]" />
-                              </span>
-                            ) : (
-                              <span className="font-mono text-[10px] font-medium text-slate-400 dark:text-slate-500">
-                                {pack.primaryCurrency}
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span className="truncate font-mono">{pack.accountingStandard}</span>
-                            <span className="shrink-0">
-                              {pack.indirectTaxName} · {pack.taxAuthorityName}
-                            </span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Select synchronisé pour accessibilité et sélection rapide */}
-                  <select
-                    id="onb-country-pack"
+                  <input
+                    id="onb-nif"
+                    type="text"
+                    autoFocus
                     disabled={creationEnCours}
-                    value={packCode}
-                    onChange={(e) => appliquerPackPays(e.target.value as CodePackPays)}
-                    className="sr-only"
-                  >
-                    {packsPays.map((pack) => (
-                      <option key={pack.code} value={pack.code}>
-                        {pack.label}
-                      </option>
-                    ))}
-                  </select>
+                    value={nif}
+                    onChange={(e) => setNif(e.target.value)}
+                    placeholder={packActuel.taxIdPlaceholder}
+                    className="w-full px-4 py-3 text-sm sm:text-base rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-4 focus:ring-emerald-500/15 focus:border-emerald-600 transition-all"
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  <div>
-                    <label
-                      htmlFor="onb-country"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                {/* Récapitulatif compact avant création */}
+                <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-5 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-700 dark:text-emerald-400">
+                        Récapitulatif de votre espace
+                      </p>
+                      <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900 dark:text-white">
+                        {nomSociete.trim()}
+                      </h2>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {libelleSecteur} · {ville.trim() || packActuel.defaultCity},{' '}
+                        {pays.trim() || packActuel.countryName}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => allerAEtape(1)}
+                      className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                     >
-                      {dict.cadre.paysLabel}
-                    </label>
-                    <div className="relative">
-                      <Globe
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="onb-country"
-                        type="text"
-                        disabled={creationEnCours}
-                        value={pays}
-                        onChange={(e) => setPays(e.target.value)}
-                        className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
+                      Modifier
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-slate-200/70 dark:border-slate-800 text-xs">
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Norme</div>
+                      <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white">
+                        {packActuel.accountingStandard}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Devise</div>
+                      <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                        {devise}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Exercice dès</div>
+                      <div className="mt-0.5 font-semibold text-slate-900 dark:text-white">
+                        {moisDebutFiscal}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-slate-500 dark:text-slate-400">Taxes prêtes</div>
+                      <div className="mt-0.5 font-mono font-semibold text-slate-900 dark:text-white tabular-nums">
+                        {packActuel.defaultTaxRates.length} taux
+                      </div>
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="onb-city"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {dict.cadre.villeLabel}
-                    </label>
-                    <div className="relative">
-                      <MapPin
-                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="onb-city"
-                        type="text"
-                        disabled={creationEnCours}
-                        value={ville}
-                        onChange={(e) => setVille(e.target.value)}
-                        placeholder={packActuel.defaultCity}
-                        className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="onb-currency"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {dict.cadre.devisePrincipaleLabel}
-                    </label>
-                    <select
-                      id="onb-currency"
-                      disabled={creationEnCours}
-                      value={devise}
-                      onChange={(e) => setDevise(e.target.value as CodeDevise)}
-                      className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
-                    >
-                      {devisesDisponibles.map((d) => (
-                        <option key={d.code} value={d.code}>
-                          {d.code} —{' '}
-                          {langue === 'en'
-                            ? d.nameEn
-                            : langue === 'es'
-                              ? d.nameEs
-                              : langue === 'ht'
-                                ? d.nameHt
-                                : d.nameFr}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex flex-wrap gap-x-5 gap-y-2 pt-3 border-t border-slate-200/70 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <BookOpen className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Plan comptable &amp; journaux générés
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Calendar className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                      Périodes mensuelles ouvertes
+                    </span>
+                    {emailActif && (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Mail className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                        Confirmation &amp; rappel d’échéance envoyés à{' '}
+                        <strong className="font-medium text-slate-900 dark:text-white">
+                          {emailActif}
+                        </strong>
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
-            </div>
+            )}
+          </div>
 
-            {/* Pied de formulaire avec résumé dynamique + CTA principal */}
-            <div className="px-6 py-4 sm:px-8 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Norme <span className="font-semibold text-slate-800 dark:text-slate-200">{packActuel.accountingStandard}</span>,
-                exercice dès <span className="font-semibold text-slate-800 dark:text-slate-200">{moisDebutFiscal}</span> et{' '}
-                <span className="tabular-nums font-semibold text-slate-800 dark:text-slate-200">
-                  {packActuel.defaultTaxRates.length}
-                </span>{' '}
-                taux fiscaux initialisés automatiquement.
-              </p>
+          {/* Barre d'action inférieure épurée */}
+          <div className="px-6 py-4 sm:px-10 bg-slate-50/80 dark:bg-slate-950/60 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+            {etape > 1 ? (
+              <BoutonSecondaire
+                type="button"
+                disabled={creationEnCours}
+                onClick={etapePrecedente}
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Retour</span>
+              </BoutonSecondaire>
+            ) : (
+              <span className="text-xs text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600/80 dark:text-emerald-400/80" />
+                Moins de 60 secondes
+              </span>
+            )}
+
+            {etape < TOTAL_ETAPES ? (
+              <BoutonPrincipal
+                type="button"
+                disabled={creationEnCours}
+                onClick={etapeSuivante}
+                className="px-5 py-2.5"
+              >
+                <span>Continuer</span>
+                <ArrowRight className="w-4 h-4" />
+              </BoutonPrincipal>
+            ) : (
               <BoutonPrincipal
                 type="submit"
                 disabled={creationEnCours}
-                className="sm:px-5 sm:py-2.5 shrink-0"
+                className="px-6 py-2.5"
               >
-                <span>{creationEnCours ? dict.cadre.creationEnCours : dict.cadre.creerEntrepriseBtn}</span>
+                <span>
+                  {creationEnCours ? dict.cadre.creationEnCours : dict.cadre.creerEntrepriseBtn}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </BoutonPrincipal>
-            </div>
-          </form>
-        </section>
-
-        {/* Colonne droite : Aperçu en direct du dossier & provisionnement (4/12) */}
-        <aside className="xl:col-span-4 space-y-5 xl:sticky xl:top-20">
-          {/* Aperçu en direct du dossier */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50">
-              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700 dark:text-emerald-400">
-                Aperçu du dossier comptable
-              </p>
-              <h3 className="mt-1 font-display text-base font-bold text-slate-900 dark:text-white break-words">
-                {nomSociete.trim() || 'Nouvelle entreprise'}
-              </h3>
-              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {[ville.trim() || packActuel.defaultCity, pays.trim() || packActuel.countryName, libelleSecteur]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </p>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Référentiel</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-slate-900 dark:text-white">
-                    {packActuel.accountingStandard}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Devise principale</div>
-                  <div className="mt-0.5 font-mono text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
-                    {devise}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Exercice fiscal</div>
-                  <div className="mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
-                    {moisDebutFiscal}
-                  </div>
-                </div>
-                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 p-3">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Format &amp; fuseau</div>
-                  <div className="mt-0.5 font-mono text-xs font-semibold text-slate-900 dark:text-white tabular-nums">
-                    {packActuel.dateFormat}
-                  </div>
-                </div>
-              </div>
-
-              {/* Taxes par défaut du pack */}
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
-                <div className="flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                  <span>Taxes préconfigurées ({packActuel.taxAuthorityName})</span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                    {packActuel.defaultTaxRates.length} taux
-                  </span>
-                </div>
-                <ul className="space-y-1.5">
-                  {packActuel.defaultTaxRates.slice(0, 4).map((taxe) => (
-                    <li
-                      key={taxe.id}
-                      className="flex items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400"
-                    >
-                      <span className="truncate">{taxe.name}</span>
-                      <span className="font-mono font-medium text-slate-800 dark:text-slate-200 tabular-nums shrink-0">
-                        {taxe.ratePercent}%
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-
-              {/* Paie & devises secondaires */}
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Paie &amp; retenues</span>
-                  <span className="font-medium text-slate-800 dark:text-slate-200 text-right">
-                    {packActuel.payrollRules.employeeSocialLabel} · {packActuel.payrollRules.incomeTaxLabel}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-500 dark:text-slate-400">Devises secondaires</span>
-                  <span className="font-mono text-slate-800 dark:text-slate-200">
-                    {packActuel.secondaryCurrencies.filter((c) => c !== devise).join(', ') || '—'}
-                  </span>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
-
-          {/* Ce qui est généré automatiquement */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-xs space-y-3.5">
-            <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
-              Provisionnement automatique
-            </h4>
-            <ul className="space-y-2.5 text-xs text-slate-600 dark:text-slate-300">
-              <li className="flex items-start gap-2.5">
-                <BookOpen className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                <span>
-                  Plan comptable <strong className="text-slate-900 dark:text-white">{packActuel.accountingStandard}</strong> et journaux (Ventes, Achats, Banque, Caisse, OD)
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Calendar className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                <span>
-                  Exercice fiscal débutant en <strong className="text-slate-900 dark:text-white">{moisDebutFiscal}</strong> avec périodes mensuelles ouvertes
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Landmark className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                <span>
-                  Trésorerie initiale ({packActuel.defaultBankName}) et caisse en <strong className="text-slate-900 dark:text-white">{devise}</strong>
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Receipt className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                <span>
-                  Facturation, paie et déclarations {packActuel.indirectTaxName} / {packActuel.taxAuthorityName} prêtes à l&apos;emploi
-                </span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" />
-                <span>
-                  Dossier isolé multi-tenant avec accès complet <strong className="text-slate-900 dark:text-white">Propriétaire</strong>
-                </span>
-              </li>
-            </ul>
-          </div>
-        </aside>
+        </form>
       </div>
+
+      {/* Pied discret pour équilibrer la respiration verticale */}
+      <footer className="relative w-full max-w-3xl text-center text-[11px] text-slate-400 dark:text-slate-500 pb-1">
+        Paramétrage modifiable à tout moment depuis les paramètres de votre entreprise.
+      </footer>
     </div>
   );
 }

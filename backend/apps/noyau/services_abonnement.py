@@ -526,6 +526,84 @@ def _envoyer_email_echeance_abonnement(
     return nb or 0
 
 
+def envoyer_email_bienvenue_entreprise(
+    entreprise: Entreprise,
+    destinataire_email: str,
+    nom_destinataire: str = "",
+) -> int:
+    """Envoie un courriel de bienvenue/remerciement à la création d'une entreprise avec rappel d'échéance."""
+    email = (destinataire_email or "").strip()
+    if not email or "@" not in email:
+        return 0
+    if HistoriqueAbonnement.objects.filter(
+        entreprise=entreprise,
+        action="email_bienvenue_envoye",
+    ).exists():
+        return 0
+
+    abonnement = (
+        AbonnementEntreprise.objects.select_related("plan")
+        .filter(entreprise=entreprise)
+        .first()
+    )
+    est_gratuit = True if abonnement is None else _est_forfait_gratuit(abonnement)
+    est_essai = bool(abonnement and abonnement.status == AbonnementEntreprise.Statut.ESSAI)
+    due_dt = None
+    if abonnement and not est_gratuit:
+        due_dt = (
+            abonnement.trial_end_at or abonnement.current_period_end
+            if est_essai
+            else abonnement.current_period_end or abonnement.trial_end_at
+        )
+    nom_plan = (
+        (abonnement.plan_name_snapshot or abonnement.plan_code)
+        if abonnement
+        else "Gratuit limité"
+    )
+    date_echeance = due_dt.date().isoformat() if due_dt else ""
+    nom_affiche = (nom_destinataire or email).strip()
+    sujet = f"Bienvenue sur ClairLivre — « {entreprise.name} » est prête"
+    if est_gratuit or not date_echeance:
+        rappel = f"Votre forfait actuel ({nom_plan}) ne comporte aucune date d'échéance."
+    elif est_essai:
+        rappel = f"Rappel : votre période d'essai ({nom_plan}) arrive à échéance le {date_echeance}."
+    else:
+        rappel = f"Rappel : la date d'échéance de votre abonnement ({nom_plan}) est fixée au {date_echeance}."
+
+    app_url = (getattr(settings, "APP_URL", "") or "").strip().rstrip("/")
+    lien = f"\nAccéder à mon tableau de bord : {app_url}/#/tableau-de-bord\n" if app_url else ""
+    message = (
+        f"Bonjour {nom_affiche},\n\n"
+        f"Merci d'avoir créé « {entreprise.name} » sur ClairLivre. Votre espace comptable ({nom_plan}) est désormais prêt à l'emploi.\n"
+        f"{rappel}\n\n"
+        f"Vous pouvez consulter ou modifier votre formule à tout moment depuis Forfait & abonnement.\n"
+        f"{lien}"
+    )
+    expediteur = getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@clairlivre.local")
+    nb = send_mail(sujet, message, expediteur, [email], fail_silently=True)
+    if nb and nb > 0 and abonnement is not None:
+        HistoriqueAbonnement.objects.create(
+            entreprise=entreprise,
+            abonnement=abonnement,
+            action="email_bienvenue_envoye",
+            previous_plan_code=abonnement.plan_code,
+            new_plan_code=abonnement.plan_code,
+            previous_status=abonnement.status,
+            new_status=abonnement.status,
+            previous_cycle=abonnement.billing_cycle,
+            new_cycle=abonnement.billing_cycle,
+            amount_cents=0,
+            currency=abonnement.currency_snapshot,
+            actor_name="Système ClairLivre",
+            reason=(
+                f"Courriel de bienvenue envoyé à {email} (échéance : {date_echeance})"
+                if date_echeance
+                else f"Courriel de bienvenue envoyé à {email} (forfait sans échéance)"
+            ),
+        )
+    return nb or 0
+
+
 def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> AbonnementEntreprise:
     now = timezone.now()
     if abonnement.status == AbonnementEntreprise.Statut.ESSAI and abonnement.trial_end_at and now >= abonnement.trial_end_at:
