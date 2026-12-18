@@ -3292,8 +3292,23 @@ export function PageAccueilPublique({
               </h3>
               <ul className="space-y-2 text-xs text-slate-600 dark:text-slate-400">
                 <li>
-                  <a href="#modules" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                  <a href="/fonctionnalites/" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
                     {tr.pied.lienCapacites}
+                  </a>
+                </li>
+                <li>
+                  <a href="/tarifs/" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                    {tr.pied.lienTarifs}
+                  </a>
+                </li>
+                <li>
+                  <a href="/guides/" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                    {tr.pied.lienGuides}
+                  </a>
+                </li>
+                <li>
+                  <a href="/blog/" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                    {tr.pied.lienBlog}
                   </a>
                 </li>
                 <li>
@@ -3424,21 +3439,13 @@ export function PageAccueilPublique({
           <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
             <div>{plateformeCopyright}</div>
             <div className="flex flex-wrap items-center gap-4">
-              <button
-                type="button"
-                onClick={() => setModaleLegale('mentions')}
-                className="hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-              >
+              <a href="/mentions-legales/" className="hover:text-slate-800 dark:hover:text-slate-200">
                 {tr.pied.mentionsLegales}
-              </button>
+              </a>
               <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                onClick={() => setModaleLegale('confidentialite')}
-                className="hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
-              >
+              <a href="/confidentialite/" className="hover:text-slate-800 dark:hover:text-slate-200">
                 {tr.pied.confidentialite}
-              </button>
+              </a>
               <span aria-hidden="true">·</span>
               <button
                 type="button"

@@ -10,6 +10,14 @@ from django.urls import include, path, re_path
 from django.views.decorators.cache import never_cache
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.noyau.views import DemandeContactView, GeoDefaultsView
+from apps.noyau.views_legales import PolitiqueConfidentialiteView
+from apps.noyau.views_public import (
+    PageBlogView,
+    PageFonctionnalitesView,
+    PageGuidesView,
+    PageMentionsLegalesView,
+    PageTarifsView,
+)
 from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
 from apps.noyau.views_dons import (
     DonPlateformeCapturerPayPalView,
@@ -111,6 +119,24 @@ def servir_spa_index(request):
 
 urlpatterns = [
     path("clairLivre/", admin.site.urls),
+    re_path(
+        r"^confidentialite/?$",
+        PolitiqueConfidentialiteView.as_view(),
+        name="politique-confidentialite",
+    ),
+    re_path(r"^tarifs/?$", PageTarifsView.as_view(), name="page-tarifs"),
+    re_path(
+        r"^fonctionnalites/?$",
+        PageFonctionnalitesView.as_view(),
+        name="page-fonctionnalites",
+    ),
+    re_path(
+        r"^mentions-legales/?$",
+        PageMentionsLegalesView.as_view(),
+        name="page-mentions-legales",
+    ),
+    re_path(r"^blog/?$", PageBlogView.as_view(), name="page-blog"),
+    re_path(r"^guides/?$", PageGuidesView.as_view(), name="page-guides"),
     path("api/v1/sante/", sante_api, name="sante-api"),
     path("api/v1/geo-defaults/", GeoDefaultsView.as_view(), name="geo-defaults"),
     path("api/v1/contact/demandes/", DemandeContactView.as_view(), name="contact-demandes"),

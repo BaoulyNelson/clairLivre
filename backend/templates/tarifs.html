@@ -1,0 +1,56 @@
+{% extends "base_public.html" %}
+{% block title %}Tarifs ClairLivre — Forfaits et abonnements{% endblock %}
+{% block description %}Consultez les forfaits ClairLivre, leurs fonctionnalités, les périodes d'essai et les modalités de facturation avant de choisir un abonnement.{% endblock %}
+{% block canonical_url %}https://www.clairlivre.com/tarifs/{% endblock %}
+{% block breadcrumb %}Tarifs{% endblock %}
+{% block content %}
+  <article>
+    <header class="hero">
+      <h1>Tarifs et forfaits ClairLivre</h1>
+      <p class="lead">Choisissez une offre adaptée à votre activité. Le catalogue ci-dessous reflète les forfaits actuellement activés sur ClairLivre.</p>
+    </header>
+    {% if plans %}
+      <div class="content-grid">
+        {% for plan in plans %}
+          <section class="card">
+            <h2>{{ plan.name }}</h2>
+            {% if plan.tagline %}<p class="muted">{{ plan.tagline }}</p>{% endif %}
+            {% if plan.is_free %}
+              <p class="price">Gratuit</p>
+            {% else %}
+              <p class="price">
+                {% if plan.allows_monthly and plan.monthly_price_cents > 0 %}
+                  {{ plan.monthly_price|floatformat:2 }} {{ plan.currency }} / mois
+                {% elif plan.allows_annual and plan.annual_price_cents > 0 %}
+                  {{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an
+                {% else %}
+                  Tarif affiché dans l'espace d'abonnement
+                {% endif %}
+              </p>
+              {% if plan.allows_monthly and plan.monthly_price_cents > 0 and plan.allows_annual and plan.annual_price_cents > 0 %}
+                <p>                {{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an</p>
+              {% endif %}
+            {% endif %}
+            {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
+            {% if plan.trial_eligible and plan.trial_duration_days %}
+              <p class="callout">Essai de {{ plan.trial_duration_days }} jours pour les comptes éligibles.</p>
+            {% endif %}
+            {% if plan.features %}
+              <h3>Fonctionnalités incluses</h3>
+              <ul>
+                {% for feature in plan.features %}<li>{{ feature }}</li>{% endfor %}
+              </ul>
+            {% endif %}
+          </section>
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="callout">Aucun forfait n'est actuellement disponible. Écrivez-nous à <a href="mailto:contact@clairlivre.com">contact@clairlivre.com</a> pour obtenir des informations.</p>
+    {% endif %}
+    <section class="card" style="margin-top: 20px">
+      <h2>Comment connaître le montant à payer ?</h2>
+      <p>Les tarifs des offres payantes sont configurés par l'administrateur de la plateforme. Le montant, la devise, la périodicité et les modalités applicables sont présentés dans l'espace d'abonnement avant toute confirmation de paiement.</p>
+      <p class="fine-print">Les tarifs affichés dans ClairLivre font foi au moment de la souscription. La disponibilité d'un essai dépend de l'éligibilité du compte et des conditions indiquées dans l'application.</p>
+    </section>
+  </article>
+{% endblock %}

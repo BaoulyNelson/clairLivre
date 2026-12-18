@@ -1,0 +1,117 @@
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from xml.etree import ElementTree
+
+from django.test import SimpleTestCase
+
+
+class PagesPubliquesSeoTests(SimpleTestCase):
+    def test_pages_secondaires_sont_accessibles_avec_leur_contenu_distinct(self):
+        pages = (
+            ("/fonctionnalites/", "fonctionnalites", "Comptabilité en partie double"),
+            ("/mentions-legales/", "mentions-legales", "Propriété intellectuelle"),
+            ("/guides/", "guides", "Réaliser un rapprochement bancaire"),
+            ("/blog/", "blog", "Une comptabilité utile se construit tout au long du mois"),
+        )
+        for url, chemin_canonique, contenu in pages:
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, contenu)
+                self.assertContains(
+                    response,
+                    f'<link rel="canonical" href="https://www.clairlivre.com/{chemin_canonique}/">',
+                    html=True,
+                )
+                self.assertEqual(self.client.get(url.rstrip("/")).status_code, 200)
+
+    @patch("apps.noyau.views_public.assurer_forfaits_par_defaut")
+    def test_page_tarifs_affiche_le_catalogue_public_actuel(self, obtenir_plans):
+        obtenir_plans.return_value = [
+            SimpleNamespace(
+                name="Gratuit limité",
+                tagline="Démarrage",
+                description="Comptabilité essentielle",
+                currency="USD",
+                monthly_price_cents=0,
+                annual_price_cents=0,
+                allows_monthly=False,
+                allows_annual=False,
+                trial_eligible=False,
+                trial_duration_days=0,
+                is_free=True,
+                is_active=True,
+                features=["Partie double"],
+            ),
+            SimpleNamespace(
+                name="Formule Pro PME",
+                tagline="Pour les équipes",
+                description="Gestion avancée",
+                currency="USD",
+                monthly_price_cents=1250,
+                annual_price_cents=12000,
+                allows_monthly=True,
+                allows_annual=True,
+                trial_eligible=True,
+                trial_duration_days=30,
+                is_free=False,
+                is_active=True,
+                features=["Rapprochement bancaire"],
+            ),
+        ]
+
+        response = self.client.get("/tarifs/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/tarifs").status_code, 200)
+        self.assertContains(response, "Gratuit limité")
+        self.assertContains(response, "12,50 USD / mois")
+        self.assertContains(response, "120,00 USD / an")
+        self.assertContains(response, "Essai de 30 jours")
+
+    @patch("apps.noyau.views_public.assurer_forfaits_par_defaut")
+    def test_page_tarifs_affiche_le_cycle_annuel_sans_fausse_periode_mensuelle(self, obtenir_plans):
+        obtenir_plans.return_value = [
+            SimpleNamespace(
+                name="Annuel",
+                tagline="",
+                description="",
+                currency="CAD",
+                monthly_price_cents=0,
+                annual_price_cents=9900,
+                allows_monthly=False,
+                allows_annual=True,
+                trial_eligible=False,
+                trial_duration_days=0,
+                is_free=False,
+                is_active=True,
+                features=[],
+            )
+        ]
+
+        response = self.client.get("/tarifs/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "99,00 CAD / an")
+        self.assertNotContains(response, "CAD / mois")
+
+    def test_sitemap_reference_toutes_les_pages_publiques(self):
+        chemin_sitemap = Path(__file__).resolve().parents[3] / "public" / "sitemap.xml"
+        racine = ElementTree.parse(chemin_sitemap).getroot()
+        urls = {
+            element.text
+            for element in racine.findall("{http://www.sitemaps.org/schemas/sitemap/0.9}url/{http://www.sitemaps.org/schemas/sitemap/0.9}loc")
+        }
+
+        for chemin in (
+            "/",
+            "/tarifs/",
+            "/fonctionnalites/",
+            "/mentions-legales/",
+            "/blog/",
+            "/guides/",
+            "/confidentialite/",
+        ):
+            with self.subTest(chemin=chemin):
+                self.assertIn(f"https://www.clairlivre.com{chemin}", urls)

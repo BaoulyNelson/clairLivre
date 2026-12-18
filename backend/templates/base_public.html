@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}ClairLivre{% endblock %}</title>
+    <meta name="description" content="{% block description %}Découvrez ClairLivre, la plateforme de comptabilité et de gestion pour les entreprises.{% endblock %}">
+    <meta name="robots" content="index,follow">
+    <link rel="canonical" href="{% block canonical_url %}https://www.clairlivre.com/{% endblock %}">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <style>
+      :root { color-scheme: light; font-family: Arial, sans-serif; color: #0f172a; background: #f8fafc; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      a { color: #047857; }
+      .site-header { background: #fff; border-bottom: 1px solid #e2e8f0; }
+      .site-header-inner, main, .site-footer-inner { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
+      .site-header-inner { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+      .brand { color: #047857; font-size: 1.2rem; font-weight: 800; text-decoration: none; }
+      nav { display: flex; flex-wrap: wrap; gap: 16px; }
+      nav a { color: #334155; font-size: .92rem; text-decoration: none; }
+      nav a:hover, nav a:focus { color: #047857; text-decoration: underline; }
+      main { min-height: 70vh; padding: 38px 0 64px; }
+      .breadcrumb { color: #64748b; font-size: .9rem; margin-bottom: 20px; }
+      .hero { padding: 24px 0 30px; }
+      h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.12; margin: 0 0 14px; letter-spacing: -.03em; }
+      h2 { font-size: 1.35rem; margin: 0 0 12px; }
+      h3 { font-size: 1.05rem; margin: 0 0 8px; }
+      p, li { line-height: 1.7; }
+      .lead { color: #475569; font-size: 1.12rem; max-width: 760px; margin: 0; }
+      .content-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; margin-top: 20px; }
+      .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px; }
+      .card p:first-of-type { margin-top: 0; }
+      .card ul { padding-left: 20px; }
+      .price { color: #047857; font-size: 1.5rem; font-weight: 800; margin: 14px 0; }
+      .muted, .fine-print { color: #64748b; }
+      .fine-print { font-size: .92rem; }
+      .callout { background: #ecfdf5; border-left: 4px solid #059669; border-radius: 8px; padding: 16px 18px; margin: 24px 0; }
+      .site-footer { background: #fff; border-top: 1px solid #e2e8f0; }
+      .site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; padding: 22px 0; color: #64748b; font-size: .9rem; }
+      .site-footer a { margin-right: 14px; }
+      @media (max-width: 640px) {
+        .site-header-inner { align-items: flex-start; flex-direction: column; padding: 16px 0; }
+        nav { gap: 10px 14px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="site-header-inner">
+        <a class="brand" href="/">ClairLivre</a>
+        <nav aria-label="Navigation principale">
+          <a href="/fonctionnalites/">Fonctionnalités</a>
+          <a href="/tarifs/">Tarifs</a>
+          <a href="/guides/">Guides</a>
+          <a href="/blog/">Blog</a>
+          <a href="/mentions-legales/">Mentions légales</a>
+        </nav>
+      </div>
+    </header>
+    <main>
+      <div class="breadcrumb"><a href="/">Accueil</a> <span aria-hidden="true">›</span> {% block breadcrumb %}{% endblock %}</div>
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <span>ClairLivre — Comptabilité &amp; gestion d'entreprise</span>
+        <span>
+          <a href="/confidentialite/">Confidentialité</a>
+          <a href="/mentions-legales/">Mentions légales</a>
+          <a href="mailto:contact@clairlivre.com">contact@clairlivre.com</a>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>
