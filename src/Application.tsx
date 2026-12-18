@@ -3,7 +3,7 @@
 // ============================================================================
 
 import React, { useEffect, useState } from 'react';
-import { EcranInitialisationConnexion } from './composants/authentification/EcranInitialisationConnexion';
+import { AppSplashLoader } from './composants/authentification/AppSplashLoader';
 import {
   PageVerificationEmail,
   extraireJetonVerificationDepuisHash,
@@ -45,7 +45,6 @@ import {
   extraireJetonFactureDepuisUrl,
 } from './composants/ventes/PagePortailFacturePublique';
 import { estAbonnementVerrouille } from './services/serviceAbonnement';
-import { utiliserTraduction } from './traductions';
 import {
   analyserNavigationUrl,
   estRouteAutoriseeSiAbonnementExpire,
@@ -53,7 +52,6 @@ import {
 } from './utilitaires/permissionsRoutes';
 
 export default function Application() {
-  const { t } = utiliserTraduction();
   const workspace = utiliserMagasinApplication((s) => s.workspace);
   const activeRoute = utiliserMagasinApplication((s) => s.activeRoute);
   const definirRoute = utiliserMagasinApplication((s) => s.definirRoute);
@@ -66,6 +64,8 @@ export default function Application() {
   const attachedCompaniesCount = utiliserMagasinApplication((s) => s.attachedCompaniesCount);
   const apiReady = utiliserMagasinApplication((s) => s.apiReady);
   const postLoginSplashActive = utiliserMagasinApplication((s) => s.postLoginSplashActive);
+  const splashStage = utiliserMagasinApplication((s) => s.splashStage);
+  const splashError = utiliserMagasinApplication((s) => s.splashError);
   const mustChangePassword = utiliserMagasinApplication((s) => s.mustChangePassword);
   const initialiserDepuisApi = utiliserMagasinApplication((s) => s.initialiserDepuisApi);
   const viewingPublicLanding = utiliserMagasinApplication((s) => s.viewingPublicLanding);
@@ -324,14 +324,12 @@ export default function Application() {
     );
   }
 
-  if (!apiReady) {
+  if (!apiReady || splashStage === 'error' || Boolean(splashError)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 mx-auto rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
-          <p className="text-sm font-medium">{t('application.connexionApi', undefined, { plateforme: plateforme.platformName })}</p>
-        </div>
-      </div>
+      <>
+        <AppSplashLoader />
+        <ConteneurNotifications />
+      </>
     );
   }
 
@@ -342,8 +340,6 @@ export default function Application() {
           initialVerifiedEmail={emailPreRempliVerif}
           onInitialVerifiedEmailConsumed={() => setEmailPreRempliVerif(undefined)}
         />
-      ) : postLoginSplashActive && !mustChangePassword ? (
-        <EcranInitialisationConnexion />
       ) : (
         <>
           <CadreApplication>
@@ -351,6 +347,7 @@ export default function Application() {
           </CadreApplication>
           {Boolean(entrepriseActive) && !abonnementVerrouille && <ModalesCreationRapide />}
           {Boolean(entrepriseActive) && !abonnementVerrouille && <SuperpositionsGlobales />}
+          {postLoginSplashActive && !mustChangePassword && <AppSplashLoader />}
         </>
       )}
       <ModaleChangementMotDePasseRequis />

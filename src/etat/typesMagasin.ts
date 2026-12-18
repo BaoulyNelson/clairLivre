@@ -123,6 +123,8 @@ export interface EtatMagasinApplication {
   apiReady: boolean;
   postLoginSplashActive: boolean;
   postLoginSyncCompleted: boolean;
+  splashStage: 'session' | 'company' | 'indicators' | 'ready' | 'error';
+  splashError: string | null;
   viewingPublicLanding: boolean;
   logoutModalOpen: boolean;
   newCompanyModalOpen: boolean;

@@ -144,6 +144,8 @@ export interface ReponseEspaceApi {
   migrationSaveError?: string;
   usedBytes?: number;
   updatedAt?: string;
+  networkError?: boolean;
+  errorMessage?: string;
 }
 
 export interface RapportIntegriteAudit {
@@ -535,6 +537,14 @@ export const clientApi = {
     }
     if (res.data.workspace?.activeCompanyId) {
       entrepriseActiveMemoire = res.data.workspace.activeCompanyId;
+    }
+    if (!res.ok && (res.status === 0 || res.status >= 500)) {
+      const errMsg = (res.data as unknown as { error?: string })?.error;
+      return {
+        ...res.data,
+        networkError: true,
+        ...(errMsg ? { errorMessage: errMsg } : {}),
+      };
     }
     return res.data;
   },

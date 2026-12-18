@@ -270,6 +270,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     apiReady: false,
     postLoginSplashActive: false,
     postLoginSyncCompleted: false,
+    splashStage: 'session',
+    splashError: null,
     viewingPublicLanding: false,
     logoutModalOpen: false,
     newCompanyModalOpen: false,
@@ -302,6 +304,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     effacerErreurSauvegarde: () => set({ saveError: null }),
 
     initialiserDepuisApi: async () => {
+      set({ splashStage: 'session', splashError: null });
       try {
         const nav =
           typeof window !== 'undefined'
@@ -314,6 +317,16 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
                 companyIdFromUrl: null,
               };
         const res = await serviceDonnees.chargerDepuisApi(nav.companyIdFromUrl);
+        if (res.networkError) {
+          set({
+            apiReady: true,
+            splashStage: 'error',
+            splashError:
+              res.errorMessage ||
+              obtenirDictionnaire().notifications.impossibleContacterServeur,
+          });
+          return;
+        }
         const wsBrut =
           res.authenticated && res.workspace
             ? res.workspace
@@ -437,10 +450,16 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             utilisateurSansEntreprise?.avatarDataUrl ??
             ''
           : '';
+        const doitChangerMdpInit = authentifie && Boolean(res.mustChangePassword);
+        const afficherSplashReload = authentifie && !doitChangerMdpInit;
         set({
           workspace: wsFinal,
           isAuthenticated: authentifie,
           apiReady: true,
+          postLoginSplashActive: afficherSplashReload,
+          postLoginSyncCompleted: !afficherSplashReload,
+          splashStage: afficherSplashReload ? 'company' : 'ready',
+          splashError: null,
           currentUserId: uidFinal,
           currentUserName: authentifie
             ? res.currentUserName || userActif?.name || utilisateurSansEntreprise?.name || ''
@@ -453,7 +472,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           require2faSetup: authentifie ? Boolean(res.require2faSetup) : false,
           attachedCompaniesCount,
           saveError: res.migrationSaveError || null,
-          mustChangePassword: authentifie ? Boolean(res.mustChangePassword) : false,
+          mustChangePassword: doitChangerMdpInit,
           pendingInvitations: authentifie ? res.pendingInvitations || [] : [],
           readNotificationKeys: authentifie ? res.readNotificationKeys || [] : [],
           pendingPaymentAlerts:
@@ -469,20 +488,33 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           activeSubTab: subTabFinal,
         });
         if (authentifie) {
+          const tachesSyncInit: Promise<unknown>[] = [];
           if (doitSauvegarderLangue && !estSansDossier) {
-            void serviceDonnees.sauvegarderVersApi(wsFinal);
+            tachesSyncInit.push(serviceDonnees.sauvegarderVersApi(wsFinal));
           }
           if (estSuperuserSansDossier) {
-            void get().chargerApercuPlateformeAdmin();
+            tachesSyncInit.push(get().chargerApercuPlateformeAdmin());
           } else if (!estUtilisateurSansDossier) {
-            void get().rafraichirMonAbonnement();
+            tachesSyncInit.push(get().rafraichirMonAbonnement());
           }
-          void get().rafraichirMesInvitations();
+          tachesSyncInit.push(get().rafraichirMesInvitations());
+          if (afficherSplashReload) {
+            void Promise.allSettled(tachesSyncInit).then(() => {
+              set({ splashStage: 'indicators' });
+              queueMicrotask(() => {
+                set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+              });
+            });
+          }
         } else {
           void get().chargerPlansPublics();
         }
       } catch {
-        set({ apiReady: true });
+        set({
+          apiReady: true,
+          splashStage: 'error',
+          splashError: obtenirDictionnaire().notifications.impossibleContacterServeur,
+        });
       }
     },
 
@@ -490,6 +522,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       set({
         postLoginSplashActive: false,
         postLoginSyncCompleted: true,
+        splashStage: 'ready',
+        splashError: null,
       }),
 
     obtenirEntrepriseActive: () => {
@@ -769,6 +803,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isAuthenticated: true,
           postLoginSplashActive: !doitChangerMdp,
           postLoginSyncCompleted: doitChangerMdp,
+          splashStage: doitChangerMdp ? 'ready' : 'company',
+          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -798,7 +834,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           }
           tachesSync.push(get().rafraichirMesInvitations());
           void Promise.allSettled(tachesSync).then(() => {
-            set({ postLoginSyncCompleted: true });
+            set({ splashStage: 'indicators' });
+            queueMicrotask(() => {
+              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+            });
           });
         }
         get().afficherNotification({
@@ -914,6 +953,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isAuthenticated: true,
           postLoginSplashActive: !doitChangerMdpOtp,
           postLoginSyncCompleted: doitChangerMdpOtp,
+          splashStage: doitChangerMdpOtp ? 'ready' : 'company',
+          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -943,7 +984,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           }
           tachesSyncOtp.push(get().rafraichirMesInvitations());
           void Promise.allSettled(tachesSyncOtp).then(() => {
-            set({ postLoginSyncCompleted: true });
+            set({ splashStage: 'indicators' });
+            queueMicrotask(() => {
+              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+            });
           });
         }
         get().afficherNotification({
@@ -1119,6 +1163,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isAuthenticated: true,
           postLoginSplashActive: !doitChangerMdpInscription,
           postLoginSyncCompleted: doitChangerMdpInscription,
+          splashStage: doitChangerMdpInscription ? 'ready' : 'company',
+          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
@@ -1138,7 +1184,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         tachesSyncInscription.push(get().rafraichirMonAbonnement());
         tachesSyncInscription.push(get().rafraichirMesInvitations());
         void Promise.allSettled(tachesSyncInscription).then(() => {
-          set({ postLoginSyncCompleted: true });
+          set({ splashStage: 'indicators' });
+          queueMicrotask(() => {
+            set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+          });
         });
         const notifDict = obtenirDictionnaire().notifications;
         const libellePlan =
@@ -1196,6 +1245,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isAuthenticated: true,
           postLoginSplashActive: !doitChangerMdpInv,
           postLoginSyncCompleted: doitChangerMdpInv,
+          splashStage: doitChangerMdpInv ? 'ready' : 'company',
+          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uid,
@@ -1217,7 +1268,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         tachesSyncInv.push(get().rafraichirMonAbonnement());
         tachesSyncInv.push(get().rafraichirMesInvitations());
         void Promise.allSettled(tachesSyncInv).then(() => {
-          set({ postLoginSyncCompleted: true });
+          set({ splashStage: 'indicators' });
+          queueMicrotask(() => {
+            set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+          });
         });
         const rappelTel = parametres.phone?.trim()
           ? obtenirDictionnaire().notifications.rappelTelProfil
@@ -1325,6 +1379,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           isAuthenticated: true,
           postLoginSplashActive: !doitChangerMdpGoogle,
           postLoginSyncCompleted: doitChangerMdpGoogle,
+          splashStage: doitChangerMdpGoogle ? 'ready' : 'company',
+          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
@@ -1356,7 +1412,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           }
           tachesSyncGoogle.push(get().rafraichirMesInvitations());
           void Promise.allSettled(tachesSyncGoogle).then(() => {
-            set({ postLoginSyncCompleted: true });
+            set({ splashStage: 'indicators' });
+            queueMicrotask(() => {
+              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
+            });
           });
         }
         const notifDict = obtenirDictionnaire().notifications;
@@ -2643,6 +2702,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         isAuthenticated: false,
         postLoginSplashActive: false,
         postLoginSyncCompleted: false,
+        splashStage: 'ready',
+        splashError: null,
         viewingPublicLanding: false,
         logoutModalOpen: false,
         pendingPhoneChallenge: null,
