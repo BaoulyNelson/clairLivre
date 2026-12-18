@@ -273,9 +273,10 @@ export const BoutonInstallerPwa: React.FC<{
   );
 };
 
-export const SuperpositionPwa: React.FC<{ onReconnexion?: () => void }> = ({
-  onReconnexion,
-}) => {
+export const SuperpositionPwa: React.FC<{
+  logoDataUrl?: string;
+  onReconnexion?: () => void;
+}> = ({ logoDataUrl, onReconnexion }) => {
   const { langue } = utiliserTraduction();
   const textes = TEXTES_PWA[langue] || TEXTES_PWA.fr;
   const { estEnLigne, vientDeSeReconnecter } = utiliserStatutConnexion();
@@ -400,7 +401,7 @@ export const SuperpositionPwa: React.FC<{ onReconnexion?: () => void }> = ({
         >
           <div className="flex items-start gap-3">
             <img
-              src="/pwa-192x192.png"
+              src={logoDataUrl || '/pwa-192x192.png'}
               alt="ClairLivre"
               className="w-9 h-9 rounded-lg border border-slate-200 dark:border-slate-700 shrink-0"
             />

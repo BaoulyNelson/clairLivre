@@ -373,6 +373,7 @@ export default function Application() {
       <ModaleDeconnexion />
       <ConteneurNotifications />
       <SuperpositionPwa
+        logoDataUrl={plateforme.logoDataUrl}
         onReconnexion={() => {
           if (!isAuthenticated) {
             void initialiserDepuisApi();
