@@ -2,19 +2,26 @@
 from datetime import timedelta
 import logging
 import uuid
+from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core import signing
 from django.core.validators import validate_email
 from django.db import DatabaseError, transaction
 from django.db.models import Q
+from django.http import HttpResponseRedirect
+from django.urls import reverse
 from django.utils import timezone
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
+import requests as http_requests
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError as DrfValidationError
+from rest_framework.parsers import JSONParser
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
@@ -115,6 +122,9 @@ from .services_verification_email import (
 )
 
 logger = logging.getLogger("clairlivre.auth")
+
+GOOGLE_OAUTH_STATE_SALT = "clairlivre.google.oauth.state"
+GOOGLE_OAUTH_STATE_TTL_SECONDS = 600
 
 
 def _synchroniser_session_admin(request, utilisateur: Utilisateur) -> None:
@@ -2491,6 +2501,191 @@ class ConnexionGoogleView(APIView):
             },
             status_code=statut_http,
         )
+
+
+def _rediriger_frontend_google_erreur(message: str) -> HttpResponseRedirect:
+    base = getattr(settings, "PUBLIC_APP_URL", "").strip().rstrip("/") or "/"
+    url = f"{base}/#/?{urlencode({'google_error': message})}"
+    return HttpResponseRedirect(url)
+
+
+def _rediriger_frontend_google_succes(
+    request,
+    auth_response: Response,
+) -> HttpResponseRedirect:
+    payload = auth_response.data if isinstance(auth_response.data, dict) else {}
+    route = str(payload.get("nextRoute") or "tableau-de-bord").strip()
+    if route not in {"tableau-de-bord", "creer-entreprise", "admin-plateforme"}:
+        route = "tableau-de-bord"
+
+    base = getattr(settings, "PUBLIC_APP_URL", "").strip().rstrip("/") or "/"
+    redirect = HttpResponseRedirect(f"{base}/#/{route}")
+    redirect["Cache-Control"] = "no-store"
+
+    for cookie_name, morsel in auth_response.cookies.items():
+        redirect.cookies[cookie_name] = morsel
+
+    if getattr(request, "session", None) and request.session.session_key:
+        request.session.save()
+        redirect.set_cookie(
+            settings.SESSION_COOKIE_NAME,
+            request.session.session_key,
+            secure=settings.SESSION_COOKIE_SECURE,
+            httponly=settings.SESSION_COOKIE_HTTPONLY,
+            samesite=settings.SESSION_COOKIE_SAMESITE,
+            domain=settings.SESSION_COOKIE_DOMAIN,
+        )
+
+    return redirect
+
+
+def _appeler_connexion_google(request, payload: dict) -> Response:
+    django_request = request._request if isinstance(request, Request) else request
+    drf_request = Request(django_request, parsers=[JSONParser()])
+    drf_request._full_data = payload
+    return ConnexionGoogleView().post(drf_request)
+
+
+class GoogleOAuthLoginView(APIView):
+    """Démarre l'autorisation OAuth 2.0 Google avec redirection directe."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        client_id = getattr(settings, "GOOGLE_CLIENT_ID", "") or getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
+        client_secret = getattr(settings, "GOOGLE_CLIENT_SECRET", "")
+        if not client_id or not client_secret:
+            return _rediriger_frontend_google_erreur(
+                "Connexion Google indisponible : identifiants OAuth serveur manquants."
+            )
+
+        flow = (request.query_params.get("flow") or "login").strip().lower()
+        if flow not in {"login", "register", "invite"}:
+            return _rediriger_frontend_google_erreur("Parcours Google invalide.")
+
+        invitation_code = (request.query_params.get("invitation_code") or "").strip()
+        if flow == "invite" and not invitation_code:
+            return _rediriger_frontend_google_erreur("Code d'invitation Google manquant.")
+
+        redirect_uri = (
+            getattr(settings, "GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+            or request.build_absolute_uri(reverse("auth-google-callback"))
+        )
+        state = signing.dumps(
+            {
+                "flow": "login" if flow == "register" else flow,
+                "invitation_code": invitation_code,
+            },
+            salt=GOOGLE_OAUTH_STATE_SALT,
+        )
+        params = urlencode(
+            {
+                "client_id": client_id,
+                "redirect_uri": redirect_uri,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "state": state,
+                "prompt": "select_account",
+                "access_type": "online",
+                "include_granted_scopes": "true",
+            }
+        )
+        return HttpResponseRedirect(f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
+
+
+class GoogleOAuthCallbackView(APIView):
+    """Échange le code Google, valide l'identité puis ouvre la session ClairLivre."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        error = (request.query_params.get("error") or "").strip()
+        if error:
+            return _rediriger_frontend_google_erreur("Connexion Google annulée ou refusée.")
+
+        state = (request.query_params.get("state") or "").strip()
+        code = (request.query_params.get("code") or "").strip()
+        if not state or not code:
+            return _rediriger_frontend_google_erreur("Réponse OAuth Google incomplète.")
+
+        try:
+            state_data = signing.loads(
+                state,
+                salt=GOOGLE_OAUTH_STATE_SALT,
+                max_age=GOOGLE_OAUTH_STATE_TTL_SECONDS,
+            )
+        except signing.BadSignature:
+            return _rediriger_frontend_google_erreur("État OAuth Google invalide ou expiré.")
+
+        flow = str(state_data.get("flow") or "login").strip()
+        invitation_code = str(state_data.get("invitation_code") or "").strip()
+        if flow not in {"login", "invite"}:
+            return _rediriger_frontend_google_erreur("Parcours OAuth Google invalide.")
+
+        client_id = getattr(settings, "GOOGLE_CLIENT_ID", "") or getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
+        client_secret = getattr(settings, "GOOGLE_CLIENT_SECRET", "")
+        redirect_uri = (
+            getattr(settings, "GOOGLE_OAUTH_REDIRECT_URI", "").strip()
+            or request.build_absolute_uri(reverse("auth-google-callback"))
+        )
+        if not client_id or not client_secret:
+            return _rediriger_frontend_google_erreur(
+                "Connexion Google indisponible : identifiants OAuth serveur manquants."
+            )
+
+        try:
+            token_response = http_requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                },
+                timeout=10,
+            )
+        except http_requests.RequestException:
+            return _rediriger_frontend_google_erreur("Impossible de joindre Google pour finaliser la connexion.")
+
+        if token_response.status_code != status.HTTP_200_OK:
+            try:
+                token_error_payload = token_response.json()
+            except ValueError:
+                token_error_payload = {}
+            google_error = (
+                token_error_payload.get("error")
+                if isinstance(token_error_payload, dict)
+                else None
+            )
+            logger.warning(
+                "Échange du code OAuth Google refusé (HTTP %s, erreur=%s).",
+                token_response.status_code,
+                google_error or "inconnue",
+            )
+            return _rediriger_frontend_google_erreur("Google a refusé le code de connexion.")
+
+        try:
+            token_payload = token_response.json()
+        except ValueError:
+            return _rediriger_frontend_google_erreur("Réponse OAuth Google invalide.")
+
+        id_token = str(token_payload.get("id_token") or "").strip()
+        if not id_token:
+            return _rediriger_frontend_google_erreur("Google n'a pas fourni de jeton d'identité.")
+
+        payload = {"id_token": id_token, "flow": flow}
+        if flow == "invite":
+            payload["invitation_code"] = invitation_code
+
+        auth_response = _appeler_connexion_google(request, payload)
+        if auth_response.status_code not in {status.HTTP_200_OK, status.HTTP_201_CREATED}:
+            detail = auth_response.data.get("detail") if isinstance(auth_response.data, dict) else None
+            return _rediriger_frontend_google_erreur(
+                str(detail or "Connexion Google refusée.")
+            )
+
+        return _rediriger_frontend_google_succes(request, auth_response)
 
 
 class DefinirMotDePasseView(APIView):
