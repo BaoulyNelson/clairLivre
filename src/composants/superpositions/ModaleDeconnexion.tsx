@@ -24,7 +24,6 @@ export function ModaleDeconnexion() {
     workspace,
     logoutModalOpen,
     definirModaleDeconnexionOuverte,
-    obtenirEntrepriseActive,
     obtenirUtilisateurConnecte,
     currentUserId,
     currentUserName,
@@ -38,6 +37,7 @@ export function ModaleDeconnexion() {
   } = utiliserMagasinApplication();
 
   const [deconnexionEnCours, setDeconnexionEnCours] = useState(false);
+  const entreprise = workspace.companies[workspace.activeCompanyId];
 
   useEffect(() => {
     if (!logoutModalOpen) return;
@@ -54,7 +54,6 @@ export function ModaleDeconnexion() {
   if (!logoutModalOpen) return null;
 
   const estSuperuserSansDossier = isSuperuser && attachedCompaniesCount === 0;
-  const entreprise = obtenirEntrepriseActive();
   const utilisateur = estSuperuserSansDossier ? undefined : obtenirUtilisateurConnecte();
   const superuser = isSuperuser
     ? (workspace.platformSuperusers || []).find((u) => u.id === currentUserId)
@@ -65,7 +64,7 @@ export function ModaleDeconnexion() {
   const avatarAffiche = utilisateur?.avatarDataUrl || superuser?.avatarDataUrl;
   const txBancairesEnAttente = estSuperuserSansDossier
     ? 0
-    : entreprise.bankTransactions.filter((t) => t.status === 'à_catégoriser').length;
+    : entreprise?.bankTransactions.filter((t) => t.status === 'à_catégoriser').length || 0;
 
   const exporterCopieSecurite = () => {
     const json = serviceDonnees.exporterSauvegardeJson(workspace);
@@ -155,7 +154,9 @@ export function ModaleDeconnexion() {
                 {estSuperuserSansDossier ? dict.deconnexion.espaceActif : dict.deconnexion.entrepriseActive}
               </div>
               <div className="text-xs font-semibold text-slate-800 dark:text-slate-200 max-w-[160px] truncate">
-                {estSuperuserSansDossier ? dict.deconnexion.consolePlateforme : entreprise.settings.name}
+                {estSuperuserSansDossier
+                  ? dict.deconnexion.consolePlateforme
+                  : entreprise?.settings.name || dict.deconnexion.aucuneEntreprise}
               </div>
             </div>
           </div>
@@ -168,7 +169,9 @@ export function ModaleDeconnexion() {
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
                   {estSuperuserSansDossier
                     ? dict.deconnexion.plateformePersistee
-                    : dict.deconnexion.donneesPersistees}
+                    : entreprise
+                      ? dict.deconnexion.donneesPersistees
+                      : dict.deconnexion.comptePersiste}
                 </span>
                 <p className="mt-0.5 text-slate-500 dark:text-slate-400">
                   {estSuperuserSansDossier ? (
@@ -178,6 +181,8 @@ export function ModaleDeconnexion() {
                       </span>{' '}
                       {dict.deconnexion.entreprisesSupervisees}
                     </>
+                  ) : !entreprise ? (
+                    dict.deconnexion.aucuneEntrepriseLiee
                   ) : (
                     <>
                       <span className="font-mono tabular-nums">{entreprise.journalEntries.length}</span>{' '}
@@ -227,7 +232,9 @@ export function ModaleDeconnexion() {
             className="inline-flex items-center justify-center sm:justify-start gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <UserCheck className="w-3.5 h-3.5" />{' '}
-            {estSuperuserSansDossier ? dict.deconnexion.monProfilPhoto : dict.deconnexion.changerUtilisateur}
+            {estSuperuserSansDossier || !entreprise
+              ? dict.deconnexion.monProfilPhoto
+              : dict.deconnexion.changerUtilisateur}
           </button>
 
           <div className="flex items-center justify-end gap-2">
