@@ -1,13 +1,17 @@
-from django.utils import timezone
 from datetime import timedelta
+from django.core import mail
+from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase, APIClient
 
 from apps.noyau.models import (
     AbonnementEntreprise,
     Entreprise,
+    HistoriqueAbonnement,
     PaiementAbonnement,
     PlanAbonnement,
 )
+from apps.noyau.services_abonnement import envoyer_email_bienvenue_entreprise
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
 
@@ -101,3 +105,34 @@ class MonAbonnementPrivacyTests(APITestCase):
         payment = response.data["payments"][0]
         for field in ("proofNote", "checkoutUrl", "idempotencyKey"):
             self.assertIn(field, payment)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+    def test_company_welcome_email_includes_expiry_and_is_sent_once(self):
+        date_echeance = self.abonnement.current_period_end.date().isoformat()
+
+        nombre_envoye = envoyer_email_bienvenue_entreprise(
+            self.entreprise,
+            self.owner.email,
+            self.owner.full_name,
+        )
+
+        self.assertEqual(nombre_envoye, 1)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(self.entreprise.name, mail.outbox[0].subject)
+        self.assertIn(date_echeance, mail.outbox[0].body)
+        self.assertTrue(
+            HistoriqueAbonnement.objects.filter(
+                entreprise=self.entreprise,
+                abonnement=self.abonnement,
+                action="email_bienvenue_envoye",
+            ).exists()
+        )
+        self.assertEqual(
+            envoyer_email_bienvenue_entreprise(
+                self.entreprise,
+                self.owner.email,
+                self.owner.full_name,
+            ),
+            0,
+        )
+        self.assertEqual(len(mail.outbox), 1)
