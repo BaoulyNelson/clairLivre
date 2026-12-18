@@ -58,6 +58,7 @@ import { utiliserMagasinApplication } from '../etat/magasinApplication';
 import { clientApi } from '../services/clientApi';
 import { MOYENS_PAIEMENT_EN_LIGNE } from '../services/moyensPaiement';
 import { estAbonnementVerrouille } from '../services/serviceAbonnement';
+import { trierProduitsChronoDecroissant } from '../utilitaires/produits';
 import {
   ajouterVentePosEnAttente,
   calculerDeductionsStockHorsLigne,
@@ -1049,9 +1050,9 @@ export function PageCaissePOS() {
     [deductionsVariantesHorsLigne, quantitesVariantesDansPanier]
   );
 
-  // Produits actifs & catégories
+  // Produits actifs & catégories (ordre chronologique décroissant : plus récents en premier)
   const produitsActifs = useMemo(
-    () => produitsSource.filter((pr) => pr.isActive !== false),
+    () => trierProduitsChronoDecroissant(produitsSource.filter((pr) => pr.isActive !== false)),
     [produitsSource]
   );
 

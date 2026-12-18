@@ -261,6 +261,8 @@ export interface Produit {
   stockByWarehouse?: Record<string, number>;
   variants?: VarianteProduit[];
   isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface MouvementStock {

@@ -44,6 +44,7 @@ import {
   validerEtNormaliserCodeBarre,
   validerLignesImportClient,
 } from '../../src/utilitaires/codesBarres';
+import { trierProduitsChronoDecroissant } from '../../src/utilitaires/produits';
 import type { DossierEntreprise, Produit } from '../../src/types/comptabilite';
 
 describe('Invitations massives & suivi statuts', () => {
@@ -616,5 +617,23 @@ describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email
     const evalRenouvele = doitEnvoyerEmailJourJ(subPayant, '2026-07-10T09:00:00.000Z');
     assert.equal(evalRenouvele.shouldSend, true);
     assert.equal(evalRenouvele.dueDateKey, '2026-07-10');
+  });
+});
+
+describe('Tri chronologique décroissant des produits', () => {
+  it('place les produits les plus récents en premier et préserve l’ordre des anciens produits sans date', () => {
+    const produits = [
+      { id: 'legacy-1' },
+      { id: 'old', createdAt: '2026-01-10T08:00:00.000Z' },
+      { id: 'legacy-2' },
+      { id: 'newest', createdAt: '2026-12-18T10:00:00.000Z' },
+      { id: 'same-1', createdAt: '2026-06-01T12:00:00.000Z' },
+      { id: 'same-2', createdAt: '2026-06-01T12:00:00.000Z' },
+    ];
+    const tries = trierProduitsChronoDecroissant(produits);
+    assert.deepEqual(
+      tries.map((p) => p.id),
+      ['newest', 'same-1', 'same-2', 'old', 'legacy-1', 'legacy-2']
+    );
   });
 });

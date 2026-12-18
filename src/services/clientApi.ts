@@ -4140,6 +4140,8 @@ export const clientApi = {
       stockQty: Number(d.stockQty ?? d.stock_qty ?? 0),
       reorderPoint: Number(d.reorderPoint ?? d.reorder_point ?? 0),
       isActive: (d.isActive ?? d.is_active) !== false,
+      createdAt: d.createdAt ? String(d.createdAt) : d.created_at ? String(d.created_at) : undefined,
+      updatedAt: d.updatedAt ? String(d.updatedAt) : d.updated_at ? String(d.updated_at) : undefined,
     };
     return { ok: true, status: res.status, produit, matchedVariant };
   },

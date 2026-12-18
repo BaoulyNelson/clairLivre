@@ -367,6 +367,8 @@ def projeter_produit_snapshot(produit: Produit) -> dict[str, Any]:
         "reservedByWarehouse": getattr(produit, "reserved_by_warehouse", None) or {},
         "variants": list(produit.variants or []),
         "isActive": bool(produit.is_active),
+        "createdAt": produit.created_at.isoformat() if getattr(produit, "created_at", None) else None,
+        "updatedAt": produit.updated_at.isoformat() if getattr(produit, "updated_at", None) else None,
     }
 
 

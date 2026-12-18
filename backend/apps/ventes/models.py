@@ -83,7 +83,7 @@ class Produit(ModeleEntreprise):
 
     class Meta:
         unique_together = [("entreprise", "sku")]
-        ordering = ["name"]
+        ordering = ["-created_at", "-id"]
 
     def __str__(self) -> str:
         return f"{self.sku} - {self.name}"

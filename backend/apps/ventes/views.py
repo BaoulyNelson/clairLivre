@@ -294,7 +294,7 @@ class ProduitViewSet(BaseEntrepriseViewSet):
     search_fields = ["sku", "barcode", "codes_barres__code", "name", "category", "brand"]
 
     def get_queryset(self):
-        return super().get_queryset().distinct()
+        return super().get_queryset().distinct().order_by("-created_at", "-id")
 
     @staticmethod
     def _normaliser_donnees(brut, entreprise, comp_snap=None):

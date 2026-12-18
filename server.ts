@@ -11438,6 +11438,8 @@ async function demarrerServeur(): Promise<void> {
         reservedByWarehouse: undefined,
         ...(variantes ? { variants: variantes } : {}),
         isActive: true,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
       ctx.comp.products.unshift(copie);
       ctx.comp.auditLogs = seed.ajouterJournalAuditScelle(ctx.comp.auditLogs || [], {
@@ -11769,6 +11771,10 @@ async function demarrerServeur(): Promise<void> {
               ? body.stockByWarehouse
               : existant?.stockByWarehouse,
           isActive: body.isActive !== undefined ? Boolean(body.isActive) : existant?.isActive !== false,
+          createdAt: estCreation
+            ? new Date().toISOString()
+            : existant?.createdAt || body.createdAt || undefined,
+          updatedAt: new Date().toISOString(),
         };
         if (estCreation) {
           comp.products.unshift(produitFinal);
@@ -12318,6 +12324,8 @@ async function demarrerServeur(): Promise<void> {
             stockQty: item.stock_qty,
             reorderPoint: 5,
             isActive: true,
+            createdAt: nowIso,
+            updatedAt: nowIso,
           };
           comp.products = [nouveauProd, ...(comp.products || [])];
           crees.push(nouveauProd);

@@ -50,6 +50,7 @@ import {
 import { utiliserTraduction } from '../traductions';
 import type { Client, ClientSegment, DocumentVente, Produit } from '../types/comptabilite';
 import { nettoyerUrlImageProduit } from '../utilitaires/posEnterprise';
+import { trierProduitsChronoDecroissant } from '../utilitaires/produits';
 import {
   exporterVersCsv,
   exporterVersExcel,
@@ -165,6 +166,10 @@ export function PageVentes() {
     ['Propriétaire', 'Administrateur', 'Comptable', 'Gestionnaire de ventes'].includes(
       currentUserRole
     );
+  const produitsTries = useMemo(
+    () => trierProduitsChronoDecroissant(company.products || []),
+    [company.products]
+  );
   const nbProduitsSansCodeBarre = useMemo(
     () => company.products.filter((p) => listerCodesBarresProduit(p).length === 0).length,
     [company.products]
@@ -1052,7 +1057,7 @@ export function PageVentes() {
             )}
           </div>
           <TableauDonnees
-            data={company.products}
+            data={produitsTries}
             selectable={peutGererProduits}
             bulkActions={
               peutGererProduits

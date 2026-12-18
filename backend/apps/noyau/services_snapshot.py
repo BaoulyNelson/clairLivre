@@ -436,7 +436,7 @@ def _synchroniser_projections_financieres(entreprise: Any, comp: dict[str, Any])
 
     produits_sql = [
         projeter_produit_snapshot(p)
-        for p in Produit.objects.filter(entreprise=entreprise).prefetch_related("codes_barres").order_by("name", "id")
+        for p in Produit.objects.filter(entreprise=entreprise).prefetch_related("codes_barres").order_by("-created_at", "-id")
     ]
     if comp.get("products") != produits_sql:
         comp["products"] = produits_sql
