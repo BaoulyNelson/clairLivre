@@ -127,6 +127,7 @@ export interface ReponseEspaceApi {
   currentUserName?: string;
   currentUserEmail?: string;
   currentUserAvatarDataUrl?: string;
+  currentUserGooglePictureUrl?: string;
   currentUserRole?: TypeRole;
   isSuperuser?: boolean;
   isStaff?: boolean;
@@ -208,6 +209,8 @@ export interface ReponseAuthApi {
   currentUserId?: string;
   currentUserName?: string;
   currentUserEmail?: string;
+  currentUserAvatarDataUrl?: string;
+  currentUserGooglePictureUrl?: string;
   currentUserRole?: TypeRole;
   isSuperuser?: boolean;
   isStaff?: boolean;

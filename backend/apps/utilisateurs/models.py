@@ -74,6 +74,7 @@ class Utilisateur(AbstractUser):
     auth_provider = models.CharField(max_length=16, choices=FournisseurAuth.choices, default=FournisseurAuth.LOCAL)
     google_sub = models.CharField(max_length=255, blank=True, default="", db_index=True)
     google_email = models.EmailField(blank=True, default="")
+    google_picture_url = models.URLField(max_length=2048, blank=True, default="")
     password_updated_at = models.DateTimeField(null=True, blank=True)
     must_change_password = models.BooleanField(default=False)
     credential_version = models.PositiveIntegerField(default=0)

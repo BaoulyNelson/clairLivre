@@ -46,6 +46,8 @@ export function AppSplashLoader() {
   const attachedCompaniesCount = utiliserMagasinApplication((s) => s.attachedCompaniesCount);
   const currentUserName = utiliserMagasinApplication((s) => s.currentUserName);
   const currentUserAvatarDataUrl = utiliserMagasinApplication((s) => s.currentUserAvatarDataUrl);
+  const currentUserGooglePictureUrl = utiliserMagasinApplication((s) => s.currentUserGooglePictureUrl);
+  const avatarUtilisateurActif = currentUserAvatarDataUrl || currentUserGooglePictureUrl;
   const currentUserRole = utiliserMagasinApplication((s) => s.currentUserRole);
   const postLoginSplashActive = utiliserMagasinApplication((s) => s.postLoginSplashActive);
   const postLoginSyncCompleted = utiliserMagasinApplication((s) => s.postLoginSyncCompleted);
@@ -352,9 +354,9 @@ export function AppSplashLoader() {
                 {[roleAffiche, libelleDossier].filter(Boolean).join(' · ')}
               </p>
             </div>
-            {currentUserAvatarDataUrl ? (
+            {avatarUtilisateurActif ? (
               <img
-                src={currentUserAvatarDataUrl}
+                src={avatarUtilisateurActif}
                 alt={currentUserName}
                 className="h-8 w-8 shrink-0 rounded-lg border border-slate-200 object-cover dark:border-white/15"
               />

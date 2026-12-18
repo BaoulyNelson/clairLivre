@@ -280,6 +280,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     currentUserRole: 'Employé',
     currentUserName: '',
     currentUserAvatarDataUrl: '',
+    currentUserGooglePictureUrl: '',
     isSuperuser: false,
     isStaff: false,
     platformRole: '',
@@ -450,6 +451,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             utilisateurSansEntreprise?.avatarDataUrl ??
             ''
           : '';
+        const avatarGoogleServeur = authentifie ? res.currentUserGooglePictureUrl || '' : '';
         const doitChangerMdpInit = authentifie && Boolean(res.mustChangePassword);
         const afficherSplashReload = authentifie && !doitChangerMdpInit;
         set({
@@ -465,6 +467,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             ? res.currentUserName || userActif?.name || utilisateurSansEntreprise?.name || ''
             : '',
           currentUserAvatarDataUrl: avatarSqlServeur,
+          currentUserGooglePictureUrl: avatarGoogleServeur,
           currentUserRole: roleFinal,
           isSuperuser,
           isStaff,
@@ -1400,6 +1403,8 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
+          currentUserAvatarDataUrl: res.currentUserAvatarDataUrl || '',
+          currentUserGooglePictureUrl: res.currentUserGooglePictureUrl || '',
           currentUserName:
             res.currentUserName || res.name || parametres.fullName || get().currentUserName,
           currentUserRole:
@@ -2713,6 +2718,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         currentUserId: '',
         currentUserName: '',
         currentUserAvatarDataUrl: '',
+        currentUserGooglePictureUrl: '',
         currentUserRole: 'Employé',
         undoSnapshot: null,
         isAuthenticated: false,

@@ -638,6 +638,7 @@ class EspaceSnapshotView(APIView):
                 "currentUserName": request.user.full_name or request.user.email,
                 "currentUserEmail": request.user.email or "",
                 "currentUserAvatarDataUrl": (getattr(request.user, "avatar_data_url", "") or "").strip(),
+                "currentUserGooglePictureUrl": (getattr(request.user, "google_picture_url", "") or "").strip(),
                 "currentUserRole": role_courant,
                 "isSuperuser": bool(request.user.is_superuser),
                 "isStaff": bool(request.user.is_staff),

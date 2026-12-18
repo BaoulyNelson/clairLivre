@@ -169,6 +169,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     currentUserId,
     currentUserName,
     currentUserAvatarDataUrl,
+    currentUserGooglePictureUrl,
     currentUserRole,
     isSuperuser,
     platformRole,
@@ -209,7 +210,8 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
   const avatarUtilisateurActif =
     currentUserAvatarDataUrl ||
     utilisateurConnecte?.avatarDataUrl ||
-    utilisateurSuperuser?.avatarDataUrl;
+    utilisateurSuperuser?.avatarDataUrl ||
+    currentUserGooglePictureUrl;
   const emailActifNorm = (
     utilisateurConnecte?.email ||
     utilisateurSuperuser?.email ||

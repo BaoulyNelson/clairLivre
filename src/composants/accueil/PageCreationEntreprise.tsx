@@ -40,6 +40,7 @@ export function PageCreationEntreprise() {
   const {
     currentUserName,
     currentUserAvatarDataUrl,
+    currentUserGooglePictureUrl,
     currentUserId,
     workspace,
     pendingInvitations,
@@ -56,7 +57,8 @@ export function PageCreationEntreprise() {
   const emailActif = utilisateur?.email || utilisateurSansDossier?.email || '';
   const nomActif =
     utilisateur?.name || utilisateurSansDossier?.name || currentUserName || emailActif;
-  const avatarActif = currentUserAvatarDataUrl || utilisateur?.avatarDataUrl || '';
+  const avatarActif =
+    currentUserAvatarDataUrl || utilisateur?.avatarDataUrl || currentUserGooglePictureUrl || '';
 
   const packsPays = useMemo(() => listerPacksPays(), []);
   const devisesDisponibles = useMemo(() => listerDevises(), []);

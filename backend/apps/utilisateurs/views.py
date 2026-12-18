@@ -2,7 +2,7 @@
 from datetime import timedelta
 import logging
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
@@ -320,6 +320,8 @@ def _generer_reponse_tokens(
         "currentUserId": str(utilisateur.id),
         "currentUserName": utilisateur.full_name or utilisateur.email,
         "currentUserEmail": utilisateur.email or "",
+        "currentUserAvatarDataUrl": (utilisateur.avatar_data_url or "").strip(),
+        "currentUserGooglePictureUrl": (utilisateur.google_picture_url or "").strip(),
         "currentUserRole": role_courant,
         "utilisateur": UtilisateurSerializer(utilisateur).data,
         "entreprises": appartenances,
@@ -342,6 +344,26 @@ def _generer_reponse_tokens(
     if workspace is not None:
         reponse["workspace"] = workspace
     return reponse
+
+
+def _normaliser_url_photo_google(valeur: object) -> str:
+    if not isinstance(valeur, str):
+        return ""
+    url = valeur.strip()
+    if not url or len(url) > 2048:
+        return ""
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return ""
+    hote = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme.lower() != "https"
+        or not hote.endswith(".googleusercontent.com")
+        or parsed.netloc.lower() != hote
+    ):
+        return ""
+    return url
 
 
 def _charger_workspace_connexion(utilisateur: Utilisateur) -> dict | None:
@@ -2114,6 +2136,7 @@ class ConnexionGoogleView(APIView):
             return Response({"detail": "Identité Google incomplète (sub ou email manquant)."}, status=status.HTTP_401_UNAUTHORIZED)
 
         nom = str(infos.get("name") or email.split("@")[0]).strip()
+        google_picture_url = _normaliser_url_photo_google(infos.get("picture"))
 
         def _trouver_utilisateur():
             par_sub = Utilisateur.objects.filter(google_sub=google_sub).first()
@@ -2144,6 +2167,7 @@ class ConnexionGoogleView(APIView):
                     auth_provider=Utilisateur.FournisseurAuth.GOOGLE,
                     google_sub=google_sub,
                     google_email=email,
+                    google_picture_url=google_picture_url,
                     last_active_company=None,
                 )
                 utilisateur.last_login = timezone.now()
@@ -2175,6 +2199,9 @@ class ConnexionGoogleView(APIView):
             utilisateur.google_sub = google_sub
             utilisateur.google_email = email
             champs_maj = ["auth_provider", "google_sub", "google_email", "last_login"]
+            if google_picture_url:
+                utilisateur.google_picture_url = google_picture_url
+                champs_maj.append("google_picture_url")
             if not getattr(utilisateur, "email_verified", True):
                 utilisateur.email_verified = True
                 utilisateur.email_verified_at = timezone.now()
@@ -2301,6 +2328,8 @@ class ConnexionGoogleView(APIView):
                 utilisateur.auth_provider = Utilisateur.FournisseurAuth.GOOGLE
                 utilisateur.google_sub = google_sub
                 utilisateur.google_email = email
+                if google_picture_url:
+                    utilisateur.google_picture_url = google_picture_url
                 utilisateur.last_active_company = entreprise
                 utilisateur.last_login = timezone.now()
                 utilisateur.save()
@@ -2319,6 +2348,7 @@ class ConnexionGoogleView(APIView):
                     auth_provider=Utilisateur.FournisseurAuth.GOOGLE,
                     google_sub=google_sub,
                     google_email=email,
+                    google_picture_url=google_picture_url,
                     last_active_company=entreprise,
                 )
             MembreEntreprise.objects.create(
@@ -2418,8 +2448,12 @@ class ConnexionGoogleView(APIView):
             utilisateur.google_email = email
             utilisateur.last_active_company = inv.entreprise
             utilisateur.last_login = timezone.now()
+            champs_maj = ["auth_provider", "google_sub", "google_email", "last_active_company", "last_login"]
+            if google_picture_url:
+                utilisateur.google_picture_url = google_picture_url
+                champs_maj.append("google_picture_url")
             utilisateur.save(
-                update_fields=["auth_provider", "google_sub", "google_email", "last_active_company", "last_login"]
+                update_fields=champs_maj
             )
             MembreEntreprise.objects.update_or_create(
                 utilisateur=utilisateur,
@@ -2460,6 +2494,7 @@ class ConnexionGoogleView(APIView):
                 auth_provider=Utilisateur.FournisseurAuth.GOOGLE,
                 google_sub=google_sub,
                 google_email=email,
+                google_picture_url=google_picture_url,
                 last_active_company=inv.entreprise,
             )
             MembreEntreprise.objects.create(

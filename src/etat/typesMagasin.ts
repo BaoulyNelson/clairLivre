@@ -133,6 +133,7 @@ export interface EtatMagasinApplication {
   currentUserRole: TypeRole;
   currentUserName: string;
   currentUserAvatarDataUrl: string;
+  currentUserGooglePictureUrl: string;
   isSuperuser: boolean;
   isStaff: boolean;
   platformRole: string;
