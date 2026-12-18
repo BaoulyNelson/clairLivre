@@ -11,7 +11,6 @@ from django.views.decorators.cache import never_cache
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from apps.noyau.views import DemandeContactView, GeoDefaultsView
 from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
-from apps.noyau.views_legales import PolitiqueConfidentialiteView
 from apps.noyau.views_dons import (
     DonPlateformeCapturerPayPalView,
     DonPlateformeCreerView,
@@ -143,8 +142,6 @@ urlpatterns = [
     path("api/v1/achats/", include("apps.achats.urls")),
     path("api/v1/banque/", include("apps.banque.urls")),
     path("api/v1/paie-projets/", include("apps.paie_projets.urls")),
-    path("confidentialite", PolitiqueConfidentialiteView.as_view(), name="confidentialite-no-slash"),
-    path("confidentialite/", PolitiqueConfidentialiteView.as_view(), name="confidentialite"),
 ]
 
 if getattr(settings, "ENABLE_API_DOCS", settings.DEBUG):

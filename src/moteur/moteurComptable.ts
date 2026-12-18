@@ -28,12 +28,7 @@ import type {
   TransactionBancaire,
   TypeSourceEcriture,
 } from '../types/comptabilite';
-import {
-  EMPREINTE_GENESE,
-  calculerSha256Hex,
-  jsonCanonique,
-  jsonCanoniquePython,
-} from '../utilitaires/hachage';
+import { EMPREINTE_GENESE, calculerSha256Hex, jsonCanonique } from '../utilitaires/hachage';
 import {
   convertirCentimesVersBase,
   depuisCentimes,
@@ -1811,29 +1806,6 @@ export function calculerEmpreinteEcriture(
   return calculerSha256Hex(jsonCanonique(chargeUtile));
 }
 
-export function calculerEmpreinteEcritureDjangoV1(ecriture: EcritureComptable): string {
-  const lignes = [...ecriture.lines]
-    .sort(
-      (a, b) =>
-        (a.lineIndex ?? Number.MAX_SAFE_INTEGER) - (b.lineIndex ?? Number.MAX_SAFE_INTEGER) ||
-        a.id.localeCompare(b.id)
-    )
-    .map((ligne) => ({
-      account_code: ligne.accountCode,
-      debit_cents: ligne.debitCents,
-      credit_cents: ligne.creditCents,
-    }));
-  const charge = {
-    chain_index: ecriture.chainIndex ?? 0,
-    previous_hash: ecriture.previousHash ?? 'GENESIS',
-    entry_number: ecriture.entryNumber,
-    date: ecriture.date,
-    journal: ecriture.journal,
-    lines: lignes,
-  };
-  return calculerSha256Hex(jsonCanoniquePython(charge));
-}
-
 export function scellerChaineEcritures(
   ecrituresChronologiques: EcritureComptable[]
 ): EcritureComptable[] {
@@ -1981,26 +1953,7 @@ export function verifierChaineEcritures(
           headHash: prevAttendue,
         };
       }
-      if (e.lines.some((ligne) => typeof ligne.lineIndex !== 'number')) {
-        contentHashesUnverifiable++;
-        prevAttendue = ecritureHash;
-        continue;
-      }
-      const recalculee = calculerEmpreinteEcritureDjangoV1(e);
-      if (ecritureHash !== recalculee) {
-        return {
-          valid: false,
-          totalChecked: i + 1,
-          contentHashesVerified,
-          contentHashesUnverifiable,
-          brokenAtIndex: i,
-          brokenItemId: e.id,
-          brokenItemLabel: e.entryNumber,
-          reason: `Empreinte SHA-256 invalide sur ${e.entryNumber} : contenu comptable altéré.`,
-          headHash: prevAttendue,
-        };
-      }
-      contentHashesVerified++;
+      contentHashesUnverifiable++;
       prevAttendue = ecritureHash;
       continue;
     }
@@ -2296,7 +2249,7 @@ export function verifierReconciliationCroisee(
     (s, p) =>
       s +
       Math.round(
-        p.stockQty * Math.max(0, Math.round(Number(p.purchaseCostCents || 0)))
+        Math.max(0, p.stockQty) * Math.max(0, Math.round(Number(p.purchaseCostCents || 0)))
       ),
     0
   );

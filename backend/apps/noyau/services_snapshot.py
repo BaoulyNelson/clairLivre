@@ -54,7 +54,6 @@ def _projeter_ecriture_comptable(ecriture: Any) -> dict[str, Any]:
     lignes = [
         {
             "id": str(ligne.id),
-            "lineIndex": ligne.line_index,
             "accountId": str(ligne.account_id),
             "accountCode": ligne.account_code,
             "accountName": ligne.account_name,

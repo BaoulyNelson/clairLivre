@@ -140,21 +140,6 @@ export function jsonCanonique(valeur: unknown): string {
   return `{${cles.map((k) => `${JSON.stringify(k)}:${jsonCanonique(objet[k])}`).join(',')}}`;
 }
 
-/** Sérialisation JSON compatible avec json.dumps(sort_keys=True, ensure_ascii=False) de Django. */
-export function jsonCanoniquePython(valeur: unknown): string {
-  if (valeur === null || typeof valeur !== 'object') {
-    return JSON.stringify(valeur);
-  }
-  if (Array.isArray(valeur)) {
-    return `[${valeur.map((item) => jsonCanoniquePython(item)).join(', ')}]`;
-  }
-  const objet = valeur as Record<string, unknown>;
-  const cles = Object.keys(objet)
-    .filter((k) => objet[k] !== undefined)
-    .sort();
-  return `{${cles.map((k) => `${JSON.stringify(k)}: ${jsonCanoniquePython(objet[k])}`).join(', ')}}`;
-}
-
 /** Calcule un condensat SHA-256 local salé par le courriel normalisé. */
 export function hacherMotDePasseLocal(email: string, motDePasse: string): string {
   const emailNorm = email.trim().toLowerCase();

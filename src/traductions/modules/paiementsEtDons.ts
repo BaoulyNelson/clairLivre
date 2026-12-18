@@ -109,7 +109,7 @@ const paiementsEtDonsFr = {
     },
     abonnement: {
       cartePaiementSousTitre:
-        'Le montant et les étapes de finalisation s’adaptent au moyen choisi. La confirmation reste soumise à la vérification du serveur.',
+        'Sélectionnez un moyen de paiement ci-dessous pour afficher le montant converti, copier les coordonnées et soumettre votre référence de transfert.',
       moyenSelectionne: 'Moyen sélectionné',
       moyenCol: 'Moyen',
       preuveTransmiseTitre: 'Preuve de paiement transmise — en cours de vérification',
@@ -349,7 +349,7 @@ const paiementsEtDonsEn: typeof paiementsEtDonsFr = {
     },
     abonnement: {
       cartePaiementSousTitre:
-        'The amount and completion steps adapt to the selected method. Confirmation remains subject to server verification.',
+        'Select a payment method below to view the converted amount, copy the account details, and submit your transfer reference.',
       moyenSelectionne: 'Selected method',
       moyenCol: 'Method',
       preuveTransmiseTitre: 'Payment proof submitted — under review',
@@ -587,7 +587,7 @@ const paiementsEtDonsHt: typeof paiementsEtDonsFr = {
     },
     abonnement: {
       cartePaiementSousTitre:
-        'Montan an ak etap pou finalize yo adapte ak mwayen ou chwazi a. Sèvè a dwe verifye peman an anvan li konfime.',
+        'Chwazi yon mwayen peman anba a pou wè montan konvèti a, kopye kowòdone yo epi soumèt referans transfè ou a.',
       moyenSelectionne: 'Mwayen chwazi',
       moyenCol: 'Mwayen',
       preuveTransmiseTitre: 'Prèv peman an voye — ap verifye',
@@ -826,7 +826,7 @@ const paiementsEtDonsEs: typeof paiementsEtDonsFr = {
     },
     abonnement: {
       cartePaiementSousTitre:
-        'El importe y los pasos de finalización se adaptan al método elegido. La confirmación queda sujeta a la verificación del servidor.',
+        'Selecciona un método de pago a continuación para ver el monto convertido, copiar los datos y enviar tu referencia de transferencia.',
       moyenSelectionne: 'Método seleccionado',
       moyenCol: 'Método',
       preuveTransmiseTitre: 'Comprobante de pago enviado — en revisión',

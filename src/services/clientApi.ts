@@ -60,7 +60,6 @@ import type {
   PlanAbonnement,
   PosteCaissePOS,
   PreferencesNotifications,
-  PieceJointe,
   Produit,
   Projet,
   PromotionPOS,
@@ -4542,39 +4541,6 @@ export const clientApi = {
       };
     }
     return { ok: true, status: res.status };
-  },
-
-  async televerserPieceJointeServeur(
-    fichier: File,
-    piece: Pick<PieceJointe, 'fiscalYear' | 'uploadedBy' | 'linkedType' | 'linkedId' | 'linkedLabel'>
-  ): Promise<{ ok: boolean; status?: number; id?: string; error?: string }> {
-    const formData = new FormData();
-    formData.set('file', fichier, fichier.name);
-    formData.set('file_name', fichier.name);
-    formData.set('file_type', fichier.type || 'application/octet-stream');
-    formData.set('size_bytes', String(fichier.size));
-    formData.set('fiscal_year', piece.fiscalYear);
-    formData.set('uploaded_by', piece.uploadedBy);
-    if (piece.linkedType) formData.set('linked_type', piece.linkedType);
-    if (piece.linkedId) formData.set('linked_id', piece.linkedId);
-    if (piece.linkedLabel) formData.set('linked_label', piece.linkedLabel);
-
-    const res = await appelApi<{ id?: string; detail?: string; error?: string }>(
-      '/api/v1/noyau/pieces-jointes/',
-      { method: 'POST', body: formData }
-    );
-    if (!res.ok) {
-      return {
-        ok: false,
-        status: res.status,
-        error: extraireMessageErreurApi(res.data, "Impossible d'envoyer cette pièce jointe."),
-      };
-    }
-    return {
-      ok: true,
-      status: res.status,
-      id: typeof res.data.id === 'string' ? res.data.id : undefined,
-    };
   },
 
   async enregistrerBonCommandeServeur(bc: BonCommandeAchat): Promise<{

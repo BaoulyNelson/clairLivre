@@ -73,7 +73,6 @@ export type TypeSourceEcriture =
 
 export interface LigneEcriture {
   id: string;
-  lineIndex?: number;
   accountId: string;
   accountCode: string;
   accountName: string;

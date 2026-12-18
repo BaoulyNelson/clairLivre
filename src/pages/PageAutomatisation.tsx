@@ -71,28 +71,6 @@ export function PageAutomatisation() {
   const stepDevise = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : obtenirDecimalesDevise(baseCurrency) === 3 ? '0.001' : '0.01';
   const todayIso = dateDuJourDansFuseau(company.settings.timezone);
   const tab = activeSubTab || 'workflows';
-  const trouverCompteEtalement = (
-    kind: CalendrierEtalement['kind'],
-    role: 'bilan' | 'reconnaissance'
-  ) => {
-    const estPca = kind === 'produit_constate_avance';
-    const nature =
-      role === 'bilan'
-        ? estPca
-          ? 'passif'
-          : 'actif'
-        : estPca
-          ? 'produits'
-          : 'charges';
-    const code = role === 'bilan' ? (estPca ? '4870' : '4860') : estPca ? '4120' : '6170';
-    const compteParCode = company.accounts.find((account) => account.code === code && account.nature === nature);
-    if (compteParCode) return compteParCode.id;
-    if (role === 'reconnaissance') {
-      const prefixe = estPca ? '41' : '61';
-      return company.accounts.find((account) => account.code.startsWith(prefixe) && account.nature === nature)?.id || '';
-    }
-    return '';
-  };
 
   // Formulaire nouvelle règle Workflow
   const [wfName, setWfName] = useState('');
@@ -103,15 +81,9 @@ export function PageAutomatisation() {
   // Formulaire nouvel échéancier PCA / CCA
   const [defKind, setDefKind] = useState<CalendrierEtalement['kind']>('produit_constate_avance');
   const [defLabel, setDefLabel] = useState('');
-  const [defAmount, setDefAmount] = useState('');
+  const [defAmount, setDefAmount] = useState('120000');
   const [defMonths, setDefMonths] = useState('6');
-  const [defStart, setDefStart] = useState(todayIso);
-  const [defBalanceAccountId, setDefBalanceAccountId] = useState(
-    trouverCompteEtalement('produit_constate_avance', 'bilan')
-  );
-  const [defRecognitionAccountId, setDefRecognitionAccountId] = useState(
-    trouverCompteEtalement('produit_constate_avance', 'reconnaissance')
-  );
+  const [defStart, setDefStart] = useState(`${todayIso.slice(0, 7)}-01`);
   const [expandedSchedId, setExpandedSchedId] = useState<string | null>(
     company.deferredSchedules?.[0]?.id || null
   );
@@ -175,21 +147,12 @@ export function PageAutomatisation() {
   const handleAddDeferred = (e: React.FormEvent) => {
     e.preventDefault();
     const totalCents = versCentimes(parseFloat(defAmount) || 0, baseCurrency);
-    const balanceAccount = company.accounts.find((account) => account.id === defBalanceAccountId);
-    const recognitionAccount = company.accounts.find((account) => account.id === defRecognitionAccountId);
-    const monthsCount = parseInt(defMonths, 10);
-    if (
-      !defLabel.trim() ||
-      totalCents <= 0 ||
-      !balanceAccount ||
-      !recognitionAccount ||
-      balanceAccount.id === recognitionAccount.id ||
-      !Number.isInteger(monthsCount) ||
-      monthsCount < 2 ||
-      monthsCount > 60
-    ) {
-      return;
-    }
+    if (!defLabel.trim() || totalCents <= 0) return;
+
+    const pcaAcc = company.accounts.find((a) => a.code === '4870') || company.accounts[0];
+    const ccaAcc = company.accounts.find((a) => a.code === '4860') || company.accounts[0];
+    const revAcc = company.accounts.find((a) => a.code === '4120') || company.accounts[0];
+    const expAcc = company.accounts.find((a) => a.code === '6170') || company.accounts[0];
 
     const sched = construireCalendrierEtalement({
       code: `${defKind === 'produit_constate_avance' ? 'PCA' : 'CCA'}-${todayIso.slice(0, 4)}-${String(deferredList.length + 1).padStart(3, '0')}`,
@@ -197,9 +160,9 @@ export function PageAutomatisation() {
       label: defLabel.trim(),
       totalAmountCents: totalCents,
       startDate: defStart,
-      monthsCount,
-      balanceAccountId: balanceAccount.id,
-      recognitionAccountId: recognitionAccount.id,
+      monthsCount: parseInt(defMonths, 10) || 6,
+      balanceAccountId: defKind === 'produit_constate_avance' ? pcaAcc.id : ccaAcc.id,
+      recognitionAccountId: defKind === 'produit_constate_avance' ? revAcc.id : expAcc.id,
     });
     creerCalendrierEtalement(sched);
     setExpandedSchedId(sched.id);
@@ -568,12 +531,7 @@ export function PageAutomatisation() {
                 <label className="block font-semibold mb-1">{aut.typeEtalementLabel}</label>
                 <select
                   value={defKind}
-                  onChange={(e) => {
-                    const kind = e.target.value as CalendrierEtalement['kind'];
-                    setDefKind(kind);
-                    setDefBalanceAccountId(trouverCompteEtalement(kind, 'bilan'));
-                    setDefRecognitionAccountId(trouverCompteEtalement(kind, 'reconnaissance'));
-                  }}
+                  onChange={(e) => setDefKind(e.target.value as CalendrierEtalement['kind'])}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                 >
                   <option value="produit_constate_avance">{aut.pcaOption}</option>
@@ -598,7 +556,6 @@ export function PageAutomatisation() {
                   <input
                     type="number"
                     step={stepDevise}
-                    min={stepDevise}
                     required
                     value={defAmount}
                     onChange={(e) => setDefAmount(e.target.value)}
@@ -611,7 +568,6 @@ export function PageAutomatisation() {
                     type="number"
                     min="2"
                     max="60"
-                    required
                     value={defMonths}
                     onChange={(e) => setDefMonths(e.target.value)}
                     className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
@@ -622,47 +578,10 @@ export function PageAutomatisation() {
                 <label className="block font-semibold mb-1">{aut.date1reEcheanceLabel}</label>
                 <input
                   type="date"
-                  required
                   value={defStart}
                   onChange={(e) => setDefStart(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                 />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">{aut.compteBilanEtalementLabel}</label>
-                <select
-                  required
-                  value={defBalanceAccountId}
-                  onChange={(e) => setDefBalanceAccountId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                >
-                  <option value="" disabled>{aut.selectionnerCompteEtalement}</option>
-                  {company.accounts
-                    .filter((account) => account.nature === (defKind === 'produit_constate_avance' ? 'passif' : 'actif'))
-                    .map((account) => (
-                      <option key={account.id} value={account.id} disabled={account.id === defRecognitionAccountId}>
-                        {account.code} {account.name}
-                      </option>
-                    ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold mb-1">{aut.compteReconnaissanceEtalementLabel}</label>
-                <select
-                  required
-                  value={defRecognitionAccountId}
-                  onChange={(e) => setDefRecognitionAccountId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
-                >
-                  <option value="" disabled>{aut.selectionnerCompteEtalement}</option>
-                  {company.accounts
-                    .filter((account) => account.nature === (defKind === 'produit_constate_avance' ? 'produits' : 'charges'))
-                    .map((account) => (
-                      <option key={account.id} value={account.id} disabled={account.id === defBalanceAccountId}>
-                        {account.code} {account.name}
-                      </option>
-                    ))}
-                </select>
               </div>
               <BoutonPrincipal type="submit" className="w-full">
                 <CalendarClock className="w-3.5 h-3.5" /> {aut.creerEcheancierBtn}

@@ -299,8 +299,6 @@ JWT_COOKIE_DOMAIN = (os.environ.get("JWT_COOKIE_DOMAIN") or "").strip() or None
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID") or os.environ.get("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_ID = GOOGLE_CLIENT_ID
-GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
-GOOGLE_OAUTH_REDIRECT_URI = os.environ.get("GOOGLE_OAUTH_REDIRECT_URI", "").strip()
 
 # Authentification par téléphone & codes OTP SMS (E.164 international)
 DEFAULT_PHONE_REGION = (os.environ.get("DEFAULT_PHONE_REGION") or "").strip().upper()

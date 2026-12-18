@@ -656,31 +656,6 @@ export function PageBanque() {
         </div>
       )}
 
-      {tab === 'rapprochement' && !activeRec && (
-        <Carte
-          title={selectedBank ? bq.aucunRapprochementTitre : bq.aucunCompteRapprochementTitre}
-          subtitle={selectedBank ? bq.aucunRapprochementDescription : bq.aucunCompteRapprochementDescription}
-        >
-          {selectedBank && (
-            <BoutonPrincipal
-              onClick={() => {
-                setNewRecEnding(
-                  String(
-                    depuisCentimes(
-                      calculerSoldeBancaireGrandLivreCentimes(selectedBank, company.journalEntries),
-                      bankCurrency
-                    )
-                  )
-                );
-                setNewRecOpen(true);
-              }}
-            >
-              <Plus className="w-3.5 h-3.5" /> {bq.nouveauRapprochement}
-            </BoutonPrincipal>
-          )}
-        </Carte>
-      )}
-
       {/* ONGLET 3 : RÈGLES BANCAIRES */}
       {tab === 'regles' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

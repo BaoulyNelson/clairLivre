@@ -199,7 +199,7 @@ export function CarteFeuilleTempsHebdo() {
             </div>
           </div>
           <div className="font-mono text-xs text-slate-600 dark:text-slate-300">
-            Total semaine : <strong>{totalGeneralHeures.toFixed(2)} h</strong>
+            Total semaine : <strong>{totalGeneralHeures.toFixed(1)} h</strong>
           </div>
         </div>
 
@@ -307,7 +307,7 @@ export function CarteFeuilleTempsHebdo() {
                       />
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold">
-                      {sommeLigne.toFixed(2)} h
+                      {sommeLigne.toFixed(1)} h
                     </td>
                   </tr>
                 );
@@ -550,7 +550,7 @@ export function SectionRentabiliteProjets({
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-slate-500">
                   {t('feuillesTempsEtRentabilite.avancementLabel', '', {
-                    h: rentabilite.totalLoggedHours.toFixed(2),
+                    h: rentabilite.totalLoggedHours.toFixed(1),
                   })}
                 </span>
                 <span className="font-mono font-semibold">{proj.progressPercent} %</span>

@@ -14,7 +14,6 @@ from django.core.mail import send_mail
 from django.core.validators import URLValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, transaction
-from django.db.models.fields.files import FieldFile
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -397,8 +396,6 @@ class BaseEntrepriseViewSet(viewsets.ModelViewSet):
         def convert(value):
             if isinstance(value, (uuid.UUID, datetime.date, datetime.datetime, decimal.Decimal)):
                 return str(value)
-            if isinstance(value, FieldFile):
-                return value.name
             if isinstance(value, (list, tuple, set)):
                 return [convert(item) for item in value]
             if isinstance(value, dict):
@@ -1251,7 +1248,7 @@ class _MixinNormalisationEtSyncNoyau:
     snapshot_key: str = ""
 
     def _normaliser(self, brut):
-        data = brut.dict() if hasattr(brut, "dict") else dict(brut) if isinstance(brut, dict) else {}
+        data = dict(brut) if isinstance(brut, dict) else {}
         for camel, snake in self.camel_map.items():
             if camel in data and snake not in data:
                 data[snake] = data.pop(camel)

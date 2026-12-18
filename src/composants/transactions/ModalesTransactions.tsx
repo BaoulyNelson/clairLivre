@@ -1331,13 +1331,7 @@ export function ModaleEditeurAchat({
   docType: TypeDocumentAchat;
   onClose: () => void;
 }) {
-  const {
-    obtenirEntrepriseActive,
-    enregistrerDocumentAchat,
-    ajouterPieceJointe,
-    currentUserName,
-    afficherNotification,
-  } = utiliserMagasinApplication();
+  const { obtenirEntrepriseActive, enregistrerDocumentAchat, ajouterPieceJointe, afficherNotification } = utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const entreprise = obtenirEntrepriseActive();
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
@@ -1351,12 +1345,11 @@ export function ModaleEditeurAchat({
   const [compteBancaireId, setCompteBancaireId] = useState(entreprise.bankAccounts[0]?.id || '');
   const [compteId, setCompteId] = useState(entreprise.vendors[0]?.defaultExpenseAccountId || 'acc_6140');
   const [description, setDescription] = useState(dict.modalesTx.achat.descriptionDefaut);
-  const [saisieMontant, setSaisieMontant] = useState('');
+  const [saisieMontant, setSaisieMontant] = useState('8500');
   const [tauxTaxeId, setTauxTaxeId] = useState(defaultTaxId);
   const [estRefacturable, setEstRefacturable] = useState(false);
   const [clientRefacturableId, setClientRefacturableId] = useState(entreprise.customers[0]?.id || '');
-  const [attachmentId, setAttachmentId] = useState<string>();
-  const [statutPieceJointe, setStatutPieceJointe] = useState<string | null>(null);
+  const [statutOcr, setStatutOcr] = useState<string | null>(null);
 
   const fournisseur = entreprise.vendors.find((v) => v.id === fournisseurId);
   const devise = fournisseur?.currency || baseCurrency;
@@ -1378,17 +1371,33 @@ export function ModaleEditeurAchat({
     isWithholding: taxe?.isWithholding,
   });
 
-  const gererDepotRecu = async (fichier: File) => {
-    const resultat = await ajouterPieceJointe({
+  // Simulation d'extraction OCR lors du dépôt d'une photo ou d'un PDF de reçu
+  const gererDepotRecu = (fichier: File) => {
+    const fournisseurSimule = entreprise.vendors[Math.floor(fichier.name.length) % entreprise.vendors.length];
+    const montantSimule = 14_250;
+    const devOcr = fournisseurSimule.currency || baseCurrency;
+    setFournisseurId(fournisseurSimule.id);
+    setCompteId(fournisseurSimule.defaultExpenseAccountId);
+    const nomFichierCourt = fichier.name.replace(/\.[^.]+$/, '');
+    const montantFmt = formaterMontant(versCentimes(montantSimule, devOcr), devOcr);
+    setDescription(t('modalesTx.achat.ocrExtraitDefaut', { nom: nomFichierCourt }));
+    setSaisieMontant(String(montantSimule));
+    setStatutOcr(
+      t('modalesTx.achat.ocrSucces', { fournisseur: fournisseurSimule.name, montant: montantFmt })
+    );
+
+    ajouterPieceJointe({
+      id: identifiantSuivantMoteur('att'),
       fileName: fichier.name,
       fileType: fichier.type || 'application/pdf',
       sizeBytes: fichier.size,
       fiscalYear: entreprise.settings.fiscalYearLabel,
-      uploadedBy: currentUserName,
-    }, fichier);
-    if (!resultat.ok) return;
-    setAttachmentId(resultat.id);
-    setStatutPieceJointe(t('modalesTx.achat.fichierJointAjoute'));
+      uploadedAt: new Date().toISOString(),
+      uploadedBy: dict.modalesTx.achat.utilisateurActuel,
+      extractedVendor: fournisseurSimule.name,
+      extractedDate: date,
+      extractedAmountCents: versCentimes(montantSimule, devOcr),
+    });
   };
 
   const gererSoumission = async (e: React.FormEvent) => {
@@ -1430,7 +1439,6 @@ export function ModaleEditeurAchat({
       status: typeDoc === 'depense' ? 'payée' : 'approuvée',
       isBillableToCustomer: estRefacturable,
       billableCustomerId: estRefacturable ? clientRefacturableId : undefined,
-      attachmentId,
       createdAt: new Date().toISOString(),
     };
 
@@ -1476,16 +1484,16 @@ export function ModaleEditeurAchat({
             className="hidden"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) void gererDepotRecu(f);
+              if (f) gererDepotRecu(f);
             }}
           />
           <FileUp className="w-5 h-5 mx-auto text-emerald-600 mb-1" />
           <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
             {dict.modalesTx.achat.depotRecu}
           </div>
-          {statutPieceJointe && (
+          {statutOcr && (
             <div className="mt-1.5 inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
-              <CheckCircle2 className="w-3.5 h-3.5" /> {statutPieceJointe}
+              <Sparkles className="w-3.5 h-3.5" /> {statutOcr}
             </div>
           )}
         </label>
@@ -1568,8 +1576,6 @@ export function ModaleEditeurAchat({
             <input
               type="number"
               step={stepDevise}
-              min={stepDevise}
-              required
               value={saisieMontant}
               onChange={(e) => setSaisieMontant(e.target.value)}
               className="w-full px-2.5 py-2 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
@@ -1630,17 +1636,7 @@ export function ModaleEditeurAchat({
 
         <div className="flex justify-end gap-2">
           <BoutonSecondaire onClick={onClose}>{dict.modalesTx.achat.annuler}</BoutonSecondaire>
-          {typeDoc === 'depense' && !compteBancaireId && (
-            <p role="alert" className="self-center text-xs text-amber-700 dark:text-amber-400">
-              {dict.modalesTx.encaissement.aucunCompteTresorerieConfigure}
-            </p>
-          )}
-          <BoutonPrincipal
-            type="submit"
-            disabled={typeDoc === 'depense' && !compteBancaireId}
-          >
-            {dict.modalesTx.achat.valider}
-          </BoutonPrincipal>
+          <BoutonPrincipal type="submit">{dict.modalesTx.achat.valider}</BoutonPrincipal>
         </div>
       </form>
     </Modale>
@@ -3214,8 +3210,6 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const premierCompte = entreprise.accounts[0];
-  const secondCompte = entreprise.accounts[1] || premierCompte;
 
   const [date, setDate] = useState(todayIso);
   const [journal, setJournal] = useState<CodeJournal>('OD');
@@ -3223,15 +3217,13 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
   const [memo, setMemo] = useState(dict.modalesTx.ecriture.memoDefaut);
   const [lignes, setLignes] = useState<
     { id: string; accountId: string; description: string; debit: string; credit: string }[]
-  >(premierCompte
-    ? [
-        { id: identifiantSuivantMoteur('jl'), accountId: premierCompte.id, description: '', debit: '0', credit: '0' },
-        { id: identifiantSuivantMoteur('jl'), accountId: secondCompte?.id || premierCompte.id, description: '', debit: '0', credit: '0' },
-      ]
-    : []);
+  >([
+    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
+    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[1]?.id || entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
+  ]);
 
-  const lignesConstruites: LigneEcriture[] = premierCompte ? lignes.map((l) => {
-    const acc = entreprise.accounts.find((a) => a.id === l.accountId) || premierCompte;
+  const lignesConstruites: LigneEcriture[] = lignes.map((l) => {
+    const acc = entreprise.accounts.find((a) => a.id === l.accountId) || entreprise.accounts[0];
     return {
       id: l.id,
       accountId: acc.id,
@@ -3242,13 +3234,12 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
       creditCents: versCentimes(parseFloat(l.credit) || 0, baseCurrency),
       currency: baseCurrency,
     };
-  }) : [];
+  });
 
   const verificationEquilibre = verifierEquilibreEcriture(lignesConstruites);
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!premierCompte) return;
     const res = await comptabiliserEcritureManuelle({ date, journal, reference, memo, lines: lignesConstruites });
     if (res.ok) onClose();
   };
@@ -3287,13 +3278,7 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
           </div>
         </div>
 
-        {!premierCompte && (
-          <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
-            {dict.modalesTx.ecriture.aucunCompteDisponible}
-          </p>
-        )}
-
-        {premierCompte && <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+        <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
           <table className="w-full text-xs">
             <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
               <tr>
@@ -3352,7 +3337,7 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() =>
-                setLignes((prev) => [...prev, { id: identifiantSuivantMoteur('jl'), accountId: premierCompte.id, description: '', debit: '0', credit: '0' }])
+                setLignes((prev) => [...prev, { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' }])
               }
               className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
             >
@@ -3378,11 +3363,11 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
               </span>
             </div>
           </div>
-        </div>}
+        </div>
 
         <div className="flex justify-end gap-2">
           <BoutonSecondaire onClick={onClose}>{dict.modalesTx.ecriture.annuler}</BoutonSecondaire>
-          <BoutonPrincipal type="submit" disabled={!premierCompte}>{dict.modalesTx.ecriture.valider}</BoutonPrincipal>
+          <BoutonPrincipal type="submit">{dict.modalesTx.ecriture.valider}</BoutonPrincipal>
         </div>
       </form>
     </Modale>

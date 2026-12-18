@@ -68,15 +68,6 @@ export function estGoogleOAuthReelConfigure(): boolean {
   return obtenirGoogleClientId().length > 0;
 }
 
-export function redirigerVersConnexionGoogle(
-  flow: 'login' | 'register' | 'invite',
-  invitationCode?: string
-): void {
-  const params = new URLSearchParams({ flow });
-  if (invitationCode) params.set('invitation_code', invitationCode);
-  window.location.assign(`/api/v1/auth/google/login/?${params.toString()}`);
-}
-
 let promesseChargementGis: Promise<void> | null = null;
 
 export function chargerScriptGoogleGis(): Promise<void> {

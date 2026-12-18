@@ -64,7 +64,7 @@ export function PageMultiDevises() {
     [baseCurrency, company.exchangeRates]
   );
   const [nouvelleDevise, setNouvelleDevise] = useState<string>(devisesDisponibles[0]?.code || 'EUR');
-  const [nouveauTaux, setNouveauTaux] = useState('');
+  const [nouveauTaux, setNouveauTaux] = useState<string>('1');
 
   const handlePostRevaluation = async () => {
     const diff = unrealized.totalUnrealizedCents;
@@ -198,7 +198,7 @@ export function PageMultiDevises() {
               const taux = parseFloat(nouveauTaux);
               if (!nouvelleDevise || !Number.isFinite(taux) || taux <= 0) return;
               const res = await mettreAJourTauxChange(nouvelleDevise, taux);
-              if (res.ok) setNouveauTaux('');
+              if (res.ok) setNouveauTaux('1');
             }}
             className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-end gap-3 text-xs"
           >
@@ -224,7 +224,6 @@ export function PageMultiDevises() {
                 type="number"
                 step="0.0001"
                 min="0.0001"
-                required
                 value={nouveauTaux}
                 onChange={(e) => setNouveauTaux(e.target.value)}
                 className="w-32 px-3 py-1.5 font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"

@@ -64,8 +64,8 @@ import type {
 } from '../types/comptabilite';
 import {
   afficherBoutonGoogleGis,
+  demanderIdTokenGoogleGis,
   estGoogleOAuthReelConfigure,
-  redirigerVersConnexionGoogle,
   type IdentiteGoogleClient,
 } from '../utilitaires/googleOAuth';
 import {
@@ -591,7 +591,7 @@ export function PageAccueilPublique({
     setModaleInscriptionOuverte(false);
   };
 
-  const ouvrirModaleGoogle = (options?: {
+  const ouvrirModaleGoogle = async (options?: {
     flow?: 'login' | 'register' | 'invite';
     invitationCode?: string;
     defaultEmail?: string;
@@ -615,7 +615,26 @@ export function PageAccueilPublique({
     }
 
     setGoogleEnCours(true);
-    redirigerVersConnexionGoogle(flow, options?.invitationCode);
+    try {
+      const identite = await demanderIdTokenGoogleGis();
+      await executerIdentiteGoogle(flow, identite, { invitationCode: options?.invitationCode });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg === 'CONNEXION_GOOGLE_ANNULEE') {
+        return;
+      }
+      if (msg === 'FENETRE_GOOGLE_BLOQUEE') {
+        // One Tap masqué par le navigateur : affiche le bouton officiel Google Sign-In
+        setModaleGoogleOuverte(true);
+        return;
+      }
+      const texteErr = msg || tr.modaleGoogle.errOuvrir;
+      if (flow === 'login') setErreurConnexion(texteErr);
+      if (flow === 'register') setErreurInscription(texteErr);
+      if (flow === 'invite') setErreurInvitation(texteErr);
+    } finally {
+      setGoogleEnCours(false);
+    }
   };
 
   useEffect(() => {
@@ -647,24 +666,6 @@ export function PageAccueilPublique({
       window.clearTimeout(timer);
     };
   }, [modaleGoogleOuverte, googleFlowActif, googleCodeInvitation, langue]);
-
-  useEffect(() => {
-    const hash = window.location.hash;
-    const queryStart = hash.indexOf('?');
-    if (queryStart < 0) return;
-    const params = new URLSearchParams(hash.slice(queryStart + 1));
-    const googleError = params.get('google_error');
-    if (!googleError) return;
-
-    setErreurConnexion(googleError);
-    setModaleConnexionOuverte(true);
-    const cleanHash = hash.slice(0, queryStart);
-    window.history.replaceState(
-      null,
-      '',
-      `${window.location.pathname}${window.location.search}${cleanHash}`
-    );
-  }, []);
 
   useEffect(() => {
     if (!modaleConnexionOuverte && !modaleInscriptionOuverte) return;

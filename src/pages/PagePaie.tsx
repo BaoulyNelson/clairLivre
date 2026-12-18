@@ -29,7 +29,6 @@ import {
   OngletPrestataires,
 } from '../composants/paie/SectionNotesFraisEtPrestataires';
 import { ModaleImportMassePaie } from '../composants/paie/ModaleImportMassePaie';
-import { obtenirDecimalesDevise } from '../configuration/devises';
 import { obtenirPackPays } from '../configuration/packsPays';
 import {
   AVERTISSEMENT_FISCAL_GLOBAL,
@@ -67,7 +66,6 @@ export function PagePaie() {
   }, [isAuthenticated, initialiserDepuisApi]);
   const company = obtenirEntrepriseActive();
   const baseCurrency = company.settings.primaryCurrency || 'USD';
-  const salaryStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
   const pack = obtenirPackPays(company.settings.countryPackCode || company.settings.countryCode);
   const isHaitiPack = (company.settings.countryPackCode || pack.code) === 'HT_PCGH';
   const paiePack = pack.payrollRules;
@@ -80,7 +78,7 @@ export function PagePaie() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [roleTitle, setRoleTitle] = useState('');
-  const [baseSalary, setBaseSalary] = useState('');
+  const [baseSalary, setBaseSalary] = useState('1500');
 
   const [runModalOpen, setRunModalOpen] = useState(false);
   const [savingCycle, setSavingCycle] = useState(false);
@@ -603,9 +601,6 @@ export function PagePaie() {
             <label className="block font-semibold mb-1">{t('paie.modaleEmploye.salaireMensuel', '', { devise: baseCurrency })}</label>
             <input
               type="number"
-              min={salaryStep}
-              step={salaryStep}
-              required
               value={baseSalary}
               onChange={(e) => setBaseSalary(e.target.value)}
               className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"

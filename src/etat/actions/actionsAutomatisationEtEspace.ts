@@ -65,45 +65,15 @@ export function creerActionsAutomatisationEtEspace(
   ctx: ContexteActionsMagasin
 ): ActionsAutomatisationEtEspace {
   return {
-    ajouterPieceJointe: async (piece, fichier) => {
-      const etat = ctx.lireEtat();
-      if (!piece.uploadedBy.trim()) {
-        const message = obtenirDictionnaire().erreurs.champObligatoire;
-        etat.afficherNotification({
-          title: obtenirDictionnaire().notifications.enregistrementRefuse,
-          description: message,
-          variant: 'erreur',
-        });
-        return { ok: false, error: message };
-      }
-
-      const resultat = await clientApi.televerserPieceJointeServeur(fichier, piece);
-      if (!resultat.ok) {
-        const message = resultat.error || obtenirDictionnaire().notifications.erreurGenerique;
-        etat.afficherNotification({
-          title: obtenirDictionnaire().notifications.enregistrementRefuse,
-          description: message,
-          variant: 'erreur',
-        });
-        return { ok: false, error: message };
-      }
-      await etat.initialiserDepuisApi();
-
-      if (!resultat.id) {
-        const message = "Le serveur n'a pas retourné l'identifiant de la pièce jointe.";
-        etat.afficherNotification({
-          title: obtenirDictionnaire().notifications.enregistrementRefuse,
-          description: message,
-          variant: 'erreur',
-        });
-        return { ok: false, error: message };
-      }
-
-      etat.afficherNotification({
+    ajouterPieceJointe: (piece) => {
+      ctx.modifierEntrepriseActive((c) => ({
+        ...c,
+        attachments: [piece, ...c.attachments],
+      }));
+      ctx.lireEtat().afficherNotification({
         title: traduire('notifications.pieceJointeAjoutee', { nom: piece.fileName }),
         variant: 'succes',
       });
-      return { ok: true, id: resultat.id };
     },
 
     basculerIntegration: (id) => {
