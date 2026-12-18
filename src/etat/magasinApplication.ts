@@ -453,14 +453,14 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           : '';
         const avatarGoogleServeur = authentifie ? res.currentUserGooglePictureUrl || '' : '';
         const doitChangerMdpInit = authentifie && Boolean(res.mustChangePassword);
-        const afficherSplashReload = authentifie && !doitChangerMdpInit;
+        // This rehydration also runs after mutations; only auth actions activate the login splash.
         set({
           workspace: wsFinal,
           isAuthenticated: authentifie,
           apiReady: true,
-          postLoginSplashActive: afficherSplashReload,
-          postLoginSyncCompleted: !afficherSplashReload,
-          splashStage: afficherSplashReload ? 'company' : 'ready',
+          postLoginSplashActive: false,
+          postLoginSyncCompleted: true,
+          splashStage: 'ready',
           splashError: null,
           currentUserId: uidFinal,
           currentUserName: authentifie
@@ -501,14 +501,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             tachesSyncInit.push(get().rafraichirMonAbonnement());
           }
           tachesSyncInit.push(get().rafraichirMesInvitations());
-          if (afficherSplashReload) {
-            void Promise.allSettled(tachesSyncInit).then(() => {
-              set({ splashStage: 'indicators' });
-              queueMicrotask(() => {
-                set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-              });
-            });
-          }
+          void Promise.allSettled(tachesSyncInit);
         } else {
           void get().chargerPlansPublics();
         }
