@@ -2,9 +2,13 @@
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation
 import re
+import unicodedata
 import uuid
+from urllib.parse import urlsplit
+import requests
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import action
@@ -130,6 +134,75 @@ def _remplacer_references_client_snapshot(valeur, ancien_id: str, nouvel_id: str
     elif isinstance(valeur, list):
         for contenu in valeur:
             _remplacer_references_client_snapshot(contenu, ancien_id, nouvel_id)
+
+
+def _normaliser_texte_recherche_produit(valeur: object) -> str:
+    texte = unicodedata.normalize("NFD", str(valeur or ""))
+    texte = texte.encode("ascii", "ignore").decode("ascii").lower()
+    return re.sub(r"[^a-z0-9]+", " ", texte).strip()
+
+
+def _extraire_mots_cles_image_produit(source: str) -> str:
+    source = str(source or "").strip()
+    if not source:
+        return ""
+    try:
+        parsed = urlsplit(source)
+        segment = (
+            parsed.path.rsplit("/", 1)[-1]
+            if parsed.scheme.lower() in {"http", "https"}
+            else source.replace("\\", "/").rsplit("/", 1)[-1]
+        )
+    except ValueError:
+        segment = source.replace("\\", "/").rsplit("/", 1)[-1]
+    segment = re.sub(r"\.[a-z0-9]{2,5}$", "", segment, flags=re.IGNORECASE)
+    segment = re.sub(
+        r"\b(img|image|photo|pic|product|produit|thumb|thumbnail|upload|file|copy|final|large|small|medium|scaled|jpg|jpeg|png|webp|gif)\b",
+        " ",
+        segment,
+        flags=re.IGNORECASE,
+    )
+    segment = re.sub(r"\b\d{6,}\b", " ", segment)
+    return re.sub(r"\s+", " ", segment.replace("_", " ").replace("-", " ")).strip()[:80]
+
+
+def _nettoyer_url_image_produit(valeur: object) -> str:
+    url = str(valeur or "").strip()
+    if not url or len(url) > 2048 or re.search(r"""[\s"'<>]""", url):
+        return ""
+    try:
+        parsed = urlsplit(url)
+        if (
+            parsed.scheme.lower() not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or re.search(r"\.svg(?:[?#]|$)", parsed.path, flags=re.IGNORECASE)
+        ):
+            return ""
+        parsed.port
+        return parsed.geturl()
+    except ValueError:
+        return ""
+
+
+def _charger_reponse_open_food_facts(url: str, params: dict[str, str]) -> tuple[dict | None, bool]:
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=4.5,
+            headers={
+                "User-Agent": "ClairLivre/1.0 (https://www.clairlivre.com)",
+                "Accept": "application/json",
+            },
+        )
+        if not response.ok:
+            return None, False
+        payload = response.json()
+        return (payload, True) if isinstance(payload, dict) else (None, False)
+    except (requests.RequestException, ValueError):
+        return None, False
 
 
 class ClientViewSet(BaseEntrepriseViewSet):
@@ -295,6 +368,211 @@ class ProduitViewSet(BaseEntrepriseViewSet):
 
     def get_queryset(self):
         return super().get_queryset().distinct().order_by("-created_at", "-id")
+
+    @action(detail=False, methods=["post"], url_path="rechercher-relatifs")
+    def rechercher_relatifs(self, request):
+        body = request.data if isinstance(request.data, dict) else {}
+        query = str(body.get("query") or "").strip()[:160]
+        brand = str(body.get("brand") or "").strip()[:80]
+        image_url = str(body.get("imageUrl") or "").strip()[:2048]
+        image_file_name = str(body.get("imageFileName") or "").strip()[:240]
+        exclude_product_id = parse_uuid(
+            body.get("exclureProduitId") or body.get("excludeProductId")
+        )
+        try:
+            barcode = normaliser_code_barre(body.get("barcode") or "")
+        except ErreurCodeBarre as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        query_candidate = (
+            query
+            or _extraire_mots_cles_image_produit(image_file_name)
+            or _extraire_mots_cles_image_produit(image_url)
+        )
+        query_normalisee = _normaliser_texte_recherche_produit(
+            " ".join(valeur for valeur in (query_candidate, brand) if valeur)
+        )
+        tokens = list(dict.fromkeys(token for token in query_normalisee.split() if len(token) >= 2))
+        if not barcode and not tokens:
+            return Response(
+                {
+                    "ok": False,
+                    "detail": (
+                        "Saisissez une désignation, un code-barres, une URL d’image descriptive "
+                        "ou téléversez une photo nommée."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        critere = Q()
+        if barcode:
+            critere |= Q(barcode__iexact=barcode) | Q(codes_barres__code__iexact=barcode)
+        for token in tokens:
+            critere |= (
+                Q(name__icontains=token)
+                | Q(brand__icontains=token)
+                | Q(category__icontains=token)
+                | Q(sku__icontains=token)
+            )
+
+        produits = self.get_queryset().filter(is_active=True).filter(critere).distinct()
+        if exclude_product_id:
+            produits = produits.exclude(pk=exclude_product_id)
+
+        suggestions: list[dict] = []
+        cles_vues: set[str] = set()
+        for produit in produits[:100]:
+            nom_normalise = _normaliser_texte_recherche_produit(produit.name)
+            marque_normalisee = _normaliser_texte_recherche_produit(produit.brand)
+            categorie_normalisee = _normaliser_texte_recherche_produit(produit.category)
+            sku_normalise = _normaliser_texte_recherche_produit(produit.sku)
+            codes = [produit.barcode, *(code.code for code in produit.codes_barres.all())]
+            correspond_code = bool(barcode and any(code.upper() == barcode.upper() for code in codes if code))
+
+            score = 100 if correspond_code else 0
+            if query_normalisee and nom_normalise == query_normalisee:
+                score += 60
+            elif query_normalisee and query_normalisee in nom_normalise:
+                score += 35
+            for token in tokens:
+                if token in nom_normalise:
+                    score += 12
+                elif token in marque_normalisee:
+                    score += 8
+                elif token in categorie_normalisee:
+                    score += 5
+                elif token in sku_normalise:
+                    score += 6
+            if score < 8:
+                continue
+
+            name_key = f"name:{nom_normalise}"
+            barcode_key = f"bc:{produit.barcode.upper()}" if produit.barcode else ""
+            if f"cat:{produit.pk}" in cles_vues or name_key in cles_vues:
+                continue
+            cles_vues.add(f"cat:{produit.pk}")
+            cles_vues.add(name_key)
+            if barcode_key:
+                cles_vues.add(barcode_key)
+            suggestions.append(
+                {
+                    "id": str(produit.pk),
+                    "name": produit.name.strip(),
+                    "brand": produit.brand.strip() or None,
+                    "category": produit.category.strip() or None,
+                    "imageUrl": _nettoyer_url_image_produit(produit.image_url) or None,
+                    "barcode": produit.barcode.strip() or None,
+                    "sku": produit.sku.strip() or None,
+                    "source": "catalogue",
+                    "alreadyInCatalog": True,
+                    "score": score,
+                }
+            )
+        suggestions.sort(key=lambda suggestion: suggestion["score"], reverse=True)
+
+        external_lookup_ok = False
+        champs_off = (
+            "code,product_name,product_name_fr,generic_name,generic_name_fr,brands,"
+            "categories,image_front_small_url,image_front_url,image_url"
+        )
+
+        def ajouter_off(item: dict) -> None:
+            nom = str(
+                item.get("product_name_fr")
+                or item.get("product_name")
+                or item.get("generic_name_fr")
+                or item.get("generic_name")
+                or ""
+            ).strip()
+            if not nom:
+                return
+            code = str(item.get("code") or "").strip()
+            nom_normalise = _normaliser_texte_recherche_produit(nom)
+            if (code and f"bc:{code.upper()}" in cles_vues) or (
+                nom_normalise and f"name:{nom_normalise}" in cles_vues
+            ):
+                return
+
+            marque_externe = str(item.get("brands") or "").split(",")[0].strip()
+            categorie_externe = next(
+                (
+                    valeur.strip().replace("en:", "").replace("fr:", "")
+                    for valeur in str(item.get("categories") or "").split(",")
+                    if valeur.strip()
+                ),
+                "",
+            )
+            image_externe = (
+                _nettoyer_url_image_produit(item.get("image_front_small_url"))
+                or _nettoyer_url_image_produit(item.get("image_front_url"))
+                or _nettoyer_url_image_produit(item.get("image_url"))
+            )
+            if nom_normalise:
+                cles_vues.add(f"name:{nom_normalise}")
+            if code:
+                cles_vues.add(f"bc:{code.upper()}")
+            id_externe = code or re.sub(r"\s+", "_", nom_normalise[:24])
+            suggestions.append(
+                {
+                    "id": f"off_{id_externe}",
+                    "name": nom,
+                    "brand": marque_externe or None,
+                    "category": categorie_externe or None,
+                    "imageUrl": image_externe or None,
+                    "barcode": code or None,
+                    "sku": None,
+                    "source": "openfoodfacts",
+                    "alreadyInCatalog": False,
+                    "score": 90 if code and code == barcode else 20,
+                }
+            )
+
+        if barcode and re.fullmatch(r"\d{8,14}", barcode):
+            payload, external_lookup_ok = _charger_reponse_open_food_facts(
+                f"https://world.openfoodfacts.org/api/v2/product/{barcode}.json",
+                {"fields": champs_off},
+            )
+            if payload and payload.get("status") == 1 and isinstance(payload.get("product"), dict):
+                ajouter_off(payload["product"])
+
+        if query_candidate and len(query_candidate) >= 2:
+            suggestions_externes = sum(
+                1 for suggestion in suggestions if suggestion["source"] == "openfoodfacts"
+            )
+            if suggestions_externes < 6:
+                payload, requete_ok = _charger_reponse_open_food_facts(
+                    "https://world.openfoodfacts.org/cgi/search.pl",
+                    {
+                        "search_terms": query_candidate,
+                        "search_simple": "1",
+                        "action": "process",
+                        "json": "1",
+                        "page_size": "8",
+                        "fields": champs_off,
+                    },
+                )
+                external_lookup_ok = external_lookup_ok or requete_ok
+                for item in (payload or {}).get("products", []):
+                    if not isinstance(item, dict):
+                        continue
+                    if sum(
+                        1 for suggestion in suggestions if suggestion["source"] == "openfoodfacts"
+                    ) >= 6:
+                        break
+                    ajouter_off(item)
+
+        return Response(
+            {
+                "ok": True,
+                "queryUsed": query_candidate or barcode,
+                "externalLookupOk": external_lookup_ok,
+                "suggestions": [
+                    {key: value for key, value in suggestion.items() if key != "score"}
+                    for suggestion in suggestions[:10]
+                ],
+            }
+        )
 
     @staticmethod
     def _normaliser_donnees(brut, entreprise, comp_snap=None):

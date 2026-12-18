@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
 import io
 import zipfile
+from unittest.mock import Mock, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
@@ -152,6 +153,72 @@ class CodesBarresAPITests(APITestCase):
         self.client = APIClient()
         self.client.force_authenticate(user=self.owner_a)
         self.client.credentials(HTTP_X_COMPANY_ID=str(self.entreprise_a.id))
+
+    @patch("apps.ventes.views.requests.get")
+    def test_recherche_produits_relatifs_isole_entreprise_et_enrichit(self, requete_externe):
+        produit_local = Produit.objects.create(
+            entreprise=self.entreprise_a,
+            sku="ART-COCA",
+            name="Coca-Cola",
+            brand="Coca-Cola",
+        )
+        Produit.objects.create(
+            entreprise=self.entreprise_b,
+            sku="ART-COCA-B",
+            name="Coca-Cola privé Beta",
+            brand="Coca-Cola",
+        )
+        reponse_externe = Mock()
+        reponse_externe.ok = True
+        reponse_externe.json.return_value = {
+            "products": [
+                {
+                    "code": "1234567890123",
+                    "product_name_fr": "Coca-Cola Zero",
+                    "brands": "Coca-Cola",
+                    "categories": "en:beverages",
+                    "image_front_small_url": "https://images.openfoodfacts.org/front.jpg",
+                }
+            ]
+        }
+        requete_externe.return_value = reponse_externe
+        nombre_produits_avant = Produit.objects.count()
+
+        response = self.client.post(
+            "/api/v1/ventes/produits/rechercher-relatifs/",
+            {"query": "Coca-Cola"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["ok"])
+        self.assertTrue(response.data["externalLookupOk"])
+        suggestions = response.data["suggestions"]
+        locale = next(item for item in suggestions if item["source"] == "catalogue")
+        externe = next(item for item in suggestions if item["source"] == "openfoodfacts")
+        self.assertEqual(locale["id"], str(produit_local.id))
+        self.assertTrue(locale["alreadyInCatalog"])
+        self.assertEqual(externe["name"], "Coca-Cola Zero")
+        self.assertEqual(externe["category"], "beverages")
+        self.assertFalse(externe["alreadyInCatalog"])
+        self.assertEqual(
+            [item["name"] for item in suggestions if item["source"] == "catalogue"],
+            ["Coca-Cola"],
+        )
+        self.assertEqual(Produit.objects.count(), nombre_produits_avant)
+        requete_externe.assert_called_once()
+
+    @patch("apps.ventes.views.requests.get")
+    def test_recherche_produits_relatifs_refuse_une_requete_vide(self, requete_externe):
+        response = self.client.post(
+            "/api/v1/ventes/produits/rechercher-relatifs/",
+            {},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.data["ok"])
+        requete_externe.assert_not_called()
 
     def test_validation_cles_controle_et_contournement_interne(self):
         # EAN-13 valide avec tirets/espaces -> normalisé + zéros conservés
