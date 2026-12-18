@@ -112,6 +112,25 @@ export default function Application() {
     document.title = `${plateforme.platformName} — ${plateforme.tagline}`;
   }, [plateforme.platformName, plateforme.tagline]);
 
+  useEffect(() => {
+    const logoDataUrl = plateforme.logoDataUrl?.trim() || '';
+    const typeImage = /^data:(image\/[a-zA-Z0-9.+-]+)[;,]/.exec(logoDataUrl)?.[1];
+    const icones = document.querySelectorAll<HTMLLinkElement>('link[rel~="icon"]');
+
+    icones.forEach((icone) => {
+      icone.dataset.defaultHref ||= icone.href;
+      icone.dataset.defaultType ||= icone.type;
+
+      if (logoDataUrl && typeImage) {
+        icone.href = logoDataUrl;
+        icone.type = typeImage;
+      } else {
+        icone.href = icone.dataset.defaultHref;
+        icone.type = icone.dataset.defaultType;
+      }
+    });
+  }, [plateforme.logoDataUrl]);
+
   // Réagir immédiatement à un refus serveur HTTP 402 (échéance J+0)
   useEffect(() => {
     const onSubExpired = () => {
