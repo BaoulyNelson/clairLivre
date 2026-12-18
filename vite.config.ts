@@ -31,7 +31,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         injectRegister: 'inline',
         filename: 'sw.js',
-        manifestFilename: 'manifest.webmanifest',
+        manifest: false,
         includeAssets: [
           'favicon.svg',
           'favicon-16x16.png',
@@ -43,49 +43,6 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
           'offline.html',
         ],
-        manifest: {
-          id: '/',
-          name: 'ClairLivre — Comptabilité & gestion PME',
-          short_name: 'ClairLivre',
-          description:
-            'Application complète de comptabilité en partie double, facturation multi-devises, rapprochement bancaire, paie et rapports financiers pour PME.',
-          lang: 'fr',
-          dir: 'ltr',
-          start_url: '/',
-          scope: '/',
-          display: 'standalone',
-          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
-          orientation: 'any',
-          theme_color: '#059669',
-          background_color: '#f9f9f9',
-          categories: ['business', 'finance', 'productivity'],
-          icons: [
-            {
-              src: '/pwa-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'any',
-            },
-            {
-              src: '/pwa-maskable-192x192.png',
-              sizes: '192x192',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-            {
-              src: '/pwa-maskable-512x512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-        },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: ['**/og-cover.png'],

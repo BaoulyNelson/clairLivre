@@ -18,6 +18,7 @@ from apps.noyau.views_public import (
     PageMentionsLegalesView,
     PageTarifsView,
 )
+from apps.noyau.views_pwa import servir_icone_pwa, servir_manifest_pwa
 from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
 from apps.noyau.views_dons import (
     DonPlateformeCapturerPayPalView,
@@ -88,6 +89,10 @@ def servir_fichier_pwa(_request, filename: str):
         cache_control = "public, max-age=31536000, immutable"
     else:
         raise Http404("Fichier PWA inconnu.")
+
+    if filename in {"manifest.webmanifest", "site.webmanifest"}:
+        cible = _resoudre_fichier_dist("site.webmanifest")
+        return servir_manifest_pwa(_request, cible)
 
     cible = _resoudre_fichier_dist(filename)
     response = FileResponse(cible.open("rb"), content_type=content_type)
@@ -182,6 +187,11 @@ if settings.DEBUG:
 if getattr(settings, "SERVE_FRONTEND_DIST", False):
     urlpatterns += [
         path("", servir_spa_index, name="pwa-index"),
+        re_path(
+            r"^pwa-icons/(?P<revision>[a-f0-9]{16})/(?P<taille>192|512)(?P<maskable>-maskable)?\.png$",
+            servir_icone_pwa,
+            name="pwa-logo-icon",
+        ),
         re_path(
             r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.ico|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.jpg|og-cover\.png|robots\.txt|sitemap\.xml))$",
             servir_fichier_pwa,
