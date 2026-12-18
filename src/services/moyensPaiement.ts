@@ -4,7 +4,7 @@ import type { CodeLangue } from '../types/comptabilite';
 
 // ============================================================================
 // CATALOGUE OFFICIEL DES 7 MOYENS DE PAIEMENT, CONVERSION & REÇUS — CLAIRLIVRE
-// Logos attendus dans backend_django/static/images/ (servis sous /static/images/)
+// Logos sources dans public/ et servis à la racine du site.
 // ============================================================================
 
 export type CodeMoyenPaiement =
@@ -77,7 +77,7 @@ export const MOYENS_PAIEMENT_EN_LIGNE: MoyenPaiementDefinition[] = [
     ratePerUsd: 1.0,
     rateDisplay: '1 USD = 1,00 USD',
     logoFilename: 'carte-en-ligne.svg',
-    logoUrl: '/static/images/carte-en-ligne.svg',
+    logoUrl: '/carte-en-ligne.svg',
     brandBg: 'bg-slate-900',
     brandBorder: 'border-slate-300 dark:border-slate-700',
     brandText: 'text-white',
@@ -102,7 +102,7 @@ export const MOYENS_PAIEMENT_EN_LIGNE: MoyenPaiementDefinition[] = [
     ratePerUsd: 1.0,
     rateDisplay: '1 USD = 1,00 USD',
     logoFilename: 'paypal.svg',
-    logoUrl: '/static/images/paypal.svg',
+    logoUrl: '/paypal.svg',
     brandBg: 'bg-[#003087]',
     brandBorder: 'border-blue-200 dark:border-blue-800',
     brandText: 'text-white',
@@ -128,8 +128,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'HTG',
     ratePerUsd: 133.5,
     rateDisplay: '1 USD = 133,50 HTG',
-    logoFilename: 'moncash.png',
-    logoUrl: '/static/images/moncash.png',
+    logoFilename: 'moncash.svg',
+    logoUrl: '/moncash.svg',
     brandBg: 'bg-rose-600',
     brandBorder: 'border-rose-200 dark:border-rose-800',
     brandText: 'text-white',
@@ -157,8 +157,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'HTG',
     ratePerUsd: 135.0,
     rateDisplay: '1 USD = 135,00 HTG',
-    logoFilename: 'natcash.png',
-    logoUrl: '/static/images/natcash.png',
+    logoFilename: 'natcash.svg',
+    logoUrl: '/natcash.svg',
     brandBg: 'bg-amber-500',
     brandBorder: 'border-amber-200 dark:border-amber-800',
     brandText: 'text-slate-950',
@@ -186,8 +186,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'HTG',
     ratePerUsd: 133.0,
     rateDisplay: '1 USD = 133,00 HTG',
-    logoFilename: 'sogebank-gds.png',
-    logoUrl: '/static/images/sogebank-gds.png',
+    logoFilename: 'sogebank-gds.svg',
+    logoUrl: '/sogebank-gds.svg',
     brandBg: 'bg-blue-700',
     brandBorder: 'border-blue-200 dark:border-blue-800',
     brandText: 'text-white',
@@ -217,8 +217,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'USD',
     ratePerUsd: 1.0,
     rateDisplay: '1 USD = 1,00 USD',
-    logoFilename: 'sogebank-usd.png',
-    logoUrl: '/static/images/sogebank-usd.png',
+    logoFilename: 'sogebank-usd.svg',
+    logoUrl: '/sogebank-usd.svg',
     brandBg: 'bg-indigo-900',
     brandBorder: 'border-indigo-200 dark:border-indigo-800',
     brandText: 'text-white',
@@ -248,8 +248,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'USD',
     ratePerUsd: 1.0,
     rateDisplay: '1 USD = 1,00 USD',
-    logoFilename: 'unibank-usd.png',
-    logoUrl: '/static/images/unibank-usd.png',
+    logoFilename: 'unibank-usd.svg',
+    logoUrl: '/unibank-usd.svg',
     brandBg: 'bg-red-800',
     brandBorder: 'border-red-200 dark:border-red-800',
     brandText: 'text-white',
@@ -279,8 +279,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'HTG',
     ratePerUsd: 133.0,
     rateDisplay: '1 USD = 133,00 HTG',
-    logoFilename: 'unibank-gds.png',
-    logoUrl: '/static/images/unibank-gds.png',
+    logoFilename: 'unibank-gds.svg',
+    logoUrl: '/unibank-gds.svg',
     brandBg: 'bg-teal-700',
     brandBorder: 'border-teal-200 dark:border-teal-800',
     brandText: 'text-white',
@@ -311,8 +311,8 @@ export const MOYENS_PAIEMENT_OFFICIELS: MoyenPaiementDefinition[] = [
     currency: 'USD',
     ratePerUsd: 1.0,
     rateDisplay: '1 USD = 1,00 USD',
-    logoFilename: 'zelle-usd.png',
-    logoUrl: '/static/images/zelle-usd.png',
+    logoFilename: 'zelle-usd.svg',
+    logoUrl: '/zelle-usd.svg',
     brandBg: 'bg-purple-700',
     brandBorder: 'border-purple-200 dark:border-purple-800',
     brandText: 'text-white',
@@ -632,7 +632,11 @@ function echapperHtml(valeur: string): string {
 
 function validerCheminLogo(url: string): string {
   const brut = String(url || '').trim();
-  if (/^\/static\/images\/[a-z0-9._-]+\.(?:png|jpg|jpeg|webp|svg)$/i.test(brut)) {
+  if (
+    /^\/(?:carte-en-ligne|paypal|moncash|natcash|sogebank-(?:gds|usd)|unibank-(?:gds|usd)|zelle-usd)\.svg$/i.test(
+      brut
+    )
+  ) {
     return brut;
   }
   return '';

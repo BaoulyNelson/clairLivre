@@ -33,7 +33,6 @@ import {
   Modale,
 } from '../interface/ComposantsCommuns';
 import {
-  IconeCarreeMoyenSvg,
   LogoAmexSvg,
   LogoApplePaySvg,
   LogoGooglePaySvg,
@@ -67,7 +66,11 @@ export function LogoMoyenPaiement({
       className={`${dimensions} shrink-0 overflow-hidden bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 flex items-center justify-center ${className}`}
       title={moyen.name}
     >
-      <IconeCarreeMoyenSvg code={moyen.code} className="w-full h-full" />
+      <img
+        src={moyen.logoUrl}
+        alt={moyen.name}
+        className="w-full h-full object-contain"
+      />
     </div>
   );
 }
@@ -453,8 +456,16 @@ export function GrilleMoyensPaiement({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center bg-white rounded-md px-1.5 py-1 border border-slate-200/80 dark:border-slate-700">
-                    <WordmarkMoyenPaiementSvg code={moyen.code} className="h-4 w-auto" />
+                  <span className="inline-flex w-28 h-6 items-center justify-center bg-white rounded-md px-1.5 py-1 border border-slate-200/80 dark:border-slate-700">
+                    {moyen.code === 'carte_en_ligne' ? (
+                      <WordmarkMoyenPaiementSvg code={moyen.code} className="h-4 w-auto" />
+                    ) : (
+                      <img
+                        src={moyen.logoUrl}
+                        alt={moyen.name}
+                        className="max-w-24 max-h-4 object-contain"
+                      />
+                    )}
                   </span>
                   {actif ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />

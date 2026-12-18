@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" role="img" aria-label="Carte bancaire et portefeuilles">
-  <rect width="64" height="40" rx="6" fill="#0F172A"/>
-  <rect x="6" y="7" width="52" height="26" rx="4" fill="#1E293B" stroke="#334155"/>
-  <rect x="12" y="13" width="11" height="8" rx="1.8" fill="#FBBF24"/>
-  <path d="M44 16C45.8 17.4 45.8 22.6 44 24M48 14C50.7 16.5 50.7 23.5 48 26" stroke="#34D399" stroke-width="2" stroke-linecap="round" fill="none"/>
-  <rect x="12" y="26" width="22" height="2.4" rx="1.2" fill="#94A3B8"/>
-</svg>

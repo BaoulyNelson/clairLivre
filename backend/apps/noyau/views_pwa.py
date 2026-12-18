@@ -6,6 +6,7 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 
+from django.conf import settings
 from django.http import Http404, HttpResponse
 from PIL import Image, ImageOps
 
@@ -102,4 +103,22 @@ def servir_icone_pwa(_request, revision: str, taille: str, maskable: str | None 
     contenu = _generer_icone_png(logo_data_url, int(taille), bool(maskable))
     response = HttpResponse(contenu, content_type="image/png")
     response["Cache-Control"] = "public, max-age=31536000, immutable"
+    return response
+
+
+def servir_logo_plateforme(_request) -> HttpResponse:
+    logo_data_url = obtenir_logo_data_url()
+    if logo_data_url:
+        contenu = _generer_icone_png(logo_data_url, 192, False)
+        revision = _revision_logo(logo_data_url)
+    else:
+        chemin_repli = Path(settings.FRONTEND_DIST_DIR) / "pwa-192x192.png"
+        if not chemin_repli.is_file():
+            raise Http404("Aucun logo de plateforme n'est disponible.")
+        contenu = chemin_repli.read_bytes()
+        revision = hashlib.sha256(contenu).hexdigest()[:16]
+
+    response = HttpResponse(contenu, content_type="image/png")
+    response["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    response["ETag"] = f'"{revision}"'
     return response

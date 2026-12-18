@@ -18,7 +18,7 @@ from apps.noyau.views_public import (
     PageMentionsLegalesView,
     PageTarifsView,
 )
-from apps.noyau.views_pwa import servir_icone_pwa, servir_manifest_pwa
+from apps.noyau.views_pwa import servir_icone_pwa, servir_logo_plateforme, servir_manifest_pwa
 from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
 from apps.noyau.views_dons import (
     DonPlateformeCapturerPayPalView,
@@ -52,6 +52,15 @@ _FICHIERS_RACINE_PWA = {
     "pwa-maskable-512x512.png": ("image/png", "public, max-age=86400"),
     "og-cover.jpg": ("image/jpeg", "public, max-age=86400"),
     "og-cover.png": ("image/png", "public, max-age=86400"),
+    "carte-en-ligne.svg": ("image/svg+xml", "public, max-age=86400"),
+    "paypal.svg": ("image/svg+xml", "public, max-age=86400"),
+    "moncash.svg": ("image/svg+xml", "public, max-age=86400"),
+    "natcash.svg": ("image/svg+xml", "public, max-age=86400"),
+    "sogebank-gds.svg": ("image/svg+xml", "public, max-age=86400"),
+    "sogebank-usd.svg": ("image/svg+xml", "public, max-age=86400"),
+    "unibank-gds.svg": ("image/svg+xml", "public, max-age=86400"),
+    "unibank-usd.svg": ("image/svg+xml", "public, max-age=86400"),
+    "zelle-usd.svg": ("image/svg+xml", "public, max-age=86400"),
     "robots.txt": ("text/plain; charset=utf-8", "public, max-age=3600"),
     "sitemap.xml": ("application/xml; charset=utf-8", "public, max-age=3600"),
 }
@@ -124,6 +133,7 @@ def servir_spa_index(request):
 
 urlpatterns = [
     path("clairLivre/", admin.site.urls),
+    path("platform-logo.png", servir_logo_plateforme, name="platform-logo"),
     re_path(
         r"^confidentialite/?$",
         PolitiqueConfidentialiteView.as_view(),
@@ -193,7 +203,7 @@ if getattr(settings, "SERVE_FRONTEND_DIST", False):
             name="pwa-logo-icon",
         ),
         re_path(
-            r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.ico|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.jpg|og-cover\.png|robots\.txt|sitemap\.xml))$",
+            r"^(?P<filename>(?:manifest\.webmanifest|site\.webmanifest|sw\.js|registerSW\.js|workbox-[A-Za-z0-9_.-]+\.js|offline\.html|favicon\.ico|favicon\.svg|favicon-16x16\.png|favicon-32x32\.png|apple-touch-icon\.png|pwa-192x192\.png|pwa-512x512\.png|pwa-maskable-192x192\.png|pwa-maskable-512x512\.png|og-cover\.jpg|og-cover\.png|carte-en-ligne\.svg|paypal\.svg|moncash\.svg|natcash\.svg|sogebank-gds\.svg|sogebank-usd\.svg|unibank-gds\.svg|unibank-usd\.svg|zelle-usd\.svg|robots\.txt|sitemap\.xml))$",
             servir_fichier_pwa,
             name="pwa-root-file",
         ),

@@ -11,7 +11,7 @@ from django.test import RequestFactory, SimpleTestCase
 from PIL import Image
 
 from config.urls import servir_fichier_pwa
-from apps.noyau.views_pwa import servir_icone_pwa, servir_manifest_pwa
+from apps.noyau.views_pwa import servir_icone_pwa, servir_logo_plateforme, servir_manifest_pwa
 
 
 class BrandingPwaTests(SimpleTestCase):
@@ -94,6 +94,39 @@ class BrandingPwaTests(SimpleTestCase):
             self.assertEqual(image.size, (192, 192))
             self.assertEqual(image.getpixel((0, 0)), (255, 255, 255, 255))
         self.assertEqual(response["Cache-Control"], "public, max-age=31536000, immutable")
+
+    @patch("apps.noyau.views_pwa.obtenir_logo_data_url")
+    def test_logo_public_utilise_le_logo_courant_et_se_revalide(self, obtenir_logo):
+        obtenir_logo.return_value = self.logo_data_url
+
+        response = servir_logo_plateforme(
+            self.request_factory.get("/platform-logo.png"),
+        )
+
+        with Image.open(BytesIO(response.content)) as image:
+            self.assertEqual(image.format, "PNG")
+            self.assertEqual(image.size, (192, 192))
+        self.assertEqual(response["Cache-Control"], "no-cache, no-store, must-revalidate")
+        self.assertEqual(response["ETag"], f'"{self.revision}"')
+
+    @patch("config.urls._resoudre_fichier_dist")
+    def test_logo_paiement_public_est_servi_depuis_dist(self, resoudre_fichier):
+        with TemporaryDirectory() as dossier:
+            logo_path = Path(dossier) / "moncash.svg"
+            logo_path.write_text("<svg/>", encoding="utf-8")
+            resoudre_fichier.return_value = logo_path
+
+            response = servir_fichier_pwa(
+                self.request_factory.get("/moncash.svg"),
+                "moncash.svg",
+            )
+
+            self.assertEqual(response["Content-Type"], "image/svg+xml")
+            self.assertEqual(response["Cache-Control"], "public, max-age=86400")
+            self.assertEqual(b"".join(response.streaming_content), b"<svg/>")
+            response.close()
+
+        resoudre_fichier.assert_called_once_with("moncash.svg")
 
     @patch("apps.noyau.views_pwa.obtenir_logo_data_url")
     def test_icone_d_une_ancienne_revision_est_introuvable(self, obtenir_logo):
