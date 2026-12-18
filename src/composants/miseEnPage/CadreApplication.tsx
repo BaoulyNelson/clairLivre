@@ -662,7 +662,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         </div>
 
         {/* Bouton rapide + Nouveau dans la barre latérale */}
-        {!estSuperuserSansDossier && (
+        {!estSuperuserSansDossier && !estUtilisateurSansDossier && (
           <div className="p-3 shrink-0">
             <button
               type="button"
@@ -679,7 +679,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Groupes de navigation */}
-        <nav className={`flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-4 space-y-5 ${estSuperuserSansDossier ? 'pt-3' : ''}`}>
+        <nav className={`flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-4 space-y-5 ${estSuperuserSansDossier || estUtilisateurSansDossier ? 'pt-3' : ''}`}>
           {estSuperuserSansDossier ? (
             <div>
               {!sidebarCollapsed && (
@@ -1559,7 +1559,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Bannière discrète de quota local ou rappel de sauvegarde hebdomadaire */}
-        {!estSuperuserSansDossier && !banniereSauvegardeMasquee && (infoQuota.isWarning || sauvegardeHebdoDue) && (
+        {!estSuperuserSansDossier && !estUtilisateurSansDossier && !banniereSauvegardeMasquee && (infoQuota.isWarning || sauvegardeHebdoDue) && (
           <div className="no-print border-b border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-100">
             <div className="flex items-center gap-2 min-w-0">
               <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
@@ -1692,7 +1692,13 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Corps principal */}
-        <main className="flex-1 p-4 sm:p-6 pb-24 md:pb-8 max-w-[1440px] w-full mx-auto">
+        <main
+          className={`flex-1 p-4 sm:p-6 pb-24 md:pb-8 w-full mx-auto ${
+            estUtilisateurSansDossier && activeRoute === 'creer-entreprise'
+              ? 'lg:px-8'
+              : 'max-w-[1440px]'
+          }`}
+        >
           {abonnementVerrouille && activeRoute === 'abonnement' && (
             <div className="mb-4 flex items-center gap-2.5 rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
               <Lock className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />

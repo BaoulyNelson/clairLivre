@@ -154,6 +154,7 @@ export interface EtatMagasinApplication {
   // Initialisation & Accès rapide
   initialiserDepuisApi: () => Promise<void>;
   terminerSplashConnexion: () => void;
+  revenirAConnexionDepuisSplash: () => void;
   obtenirEntrepriseActive: () => DossierEntreprise;
   obtenirUtilisateurConnecte: () => CompteUtilisateur | undefined;
   obtenirConfigPlateforme: () => ConfigPlateforme;

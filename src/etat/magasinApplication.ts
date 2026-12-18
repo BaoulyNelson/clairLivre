@@ -526,6 +526,22 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         splashError: null,
       }),
 
+    revenirAConnexionDepuisSplash: () => {
+      definirContexteApi({ token: null, companyId: null });
+      if (typeof window !== 'undefined') {
+        window.location.hash = '#/';
+      }
+      set({
+        apiReady: true,
+        isAuthenticated: false,
+        postLoginSplashActive: false,
+        postLoginSyncCompleted: false,
+        splashStage: 'ready',
+        splashError: null,
+        viewingPublicLanding: false,
+      });
+    },
+
     obtenirEntrepriseActive: () => {
       const ws = get().workspace;
       return ws.companies[ws.activeCompanyId];
