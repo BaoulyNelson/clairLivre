@@ -25,6 +25,7 @@ import {
   PlayCircle,
   Plus,
   Printer,
+  Receipt,
   RefreshCw,
   RotateCcw,
   ScanBarcode,
@@ -277,6 +278,7 @@ export function PageCaissePOS() {
 
   // Catalogue & recherche / scanner code-barres
   const [recherche, setRecherche] = useState('');
+  const [scanCodeSaisi, setScanCodeSaisi] = useState('');
   const [dernierCodeAffiche, setDernierCodeAffiche] = useState<{
     code: string;
     nom: string;
@@ -2791,29 +2793,33 @@ export function PageCaissePOS() {
   return (
     <div className="space-y-4">
       {/* Barre supérieure compacte de l'espace de caisse */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pb-1">
         <div className="flex flex-wrap items-center gap-3 min-w-0">
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight truncate">
-              {p.titre}
+            <h1 className="text-lg sm:text-xl font-display font-bold text-[#0F172A] dark:text-slate-100 tracking-tight truncate">
+              Caisse POS Comptoir
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{p.sousTitre}</p>
+            <p className="text-xs text-[#64748B] dark:text-slate-400 truncate">{p.sousTitre}</p>
           </div>
 
           <div
             role="tablist"
-            className="inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 p-0.5 text-xs font-medium"
+            className="inline-flex items-center rounded-xl border border-[#E5E9F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-1 text-xs font-medium shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
           >
             {(
               [
-                ['caisse', p.ongletCaisse],
-                ['tickets', `${p.ongletTickets} (${ticketsDuJour.length})`],
-                [
-                  'hors-ligne',
-                  fileAttente.length > 0
-                    ? `${p.ongletHorsLigne} (${fileAttente.length})`
-                    : p.ongletHorsLigne,
-                ],
+                ['caisse', 'Caisse active'],
+                ['tickets', `Historique (${ticketsDuJour.length})`],
+                ...(fileAttente.length > 0 || !enLigne
+                  ? ([
+                      [
+                        'hors-ligne',
+                        fileAttente.length > 0
+                          ? `${p.ongletHorsLigne} (${fileAttente.length})`
+                          : p.ongletHorsLigne,
+                      ],
+                    ] as Array<[OngletPos, string]>)
+                  : []),
               ] as Array<[OngletPos, string]>
             ).map(([id, label]) => (
               <button
@@ -2822,10 +2828,10 @@ export function PageCaissePOS() {
                 aria-selected={onglet === id}
                 type="button"
                 onClick={() => setOnglet(id)}
-                className={`px-3 py-1.5 rounded-md whitespace-nowrap transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   onglet === id
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold border border-slate-200 dark:border-slate-700'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-[#0F172A] dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
+                    : 'text-[#475569] dark:text-slate-400 hover:text-[#0F172A] dark:hover:text-slate-200'
                 }`}
               >
                 {label}
@@ -2856,7 +2862,7 @@ export function PageCaissePOS() {
                 }}
                 className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
               >
-                <Tag className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <Tag className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400" />
                 <span>{p.gererPromosBtn}</span>
               </button>
               <button
@@ -3003,7 +3009,7 @@ export function PageCaissePOS() {
                   setFondsParDeviseSaisi({});
                   setModaleOuvrirSessionOuverte(true);
                 }}
-                className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap cursor-pointer hover:bg-emerald-700"
+                className="px-2.5 py-1 rounded-lg bg-[#1D4ED8] text-white font-semibold whitespace-nowrap cursor-pointer hover:bg-[#1E40AF]"
               >
                 {p.ouvrirCaisseBtn}
               </button>
@@ -3038,238 +3044,227 @@ export function PageCaissePOS() {
       {/* ONGLET 1 : CAISSE RAPIDE (2 COLONNES DESKTOP)                      */}
       {/* ================================================================= */}
       {onglet === 'caisse' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* COLONNE GAUCHE : SCANNER USB + CATÉGORIES + CATALOGUE */}
-          <div className="lg:col-span-7 xl:col-span-8 space-y-3">
-            {/* Barre de scan / recherche + bouton article libre */}
-            <div className="flex flex-col sm:flex-row gap-2">
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const q = recherche.trim();
-                  if (!q || rechercheScanEnCours) return;
-                  if (produitsFiltres.length === 1 && !/^\d{8,14}$/.test(q.replace(/[\s-]+/g, ''))) {
-                    ajouterProduitAuPanier(produitsFiltres[0], true);
-                    setRecherche('');
-                    return;
-                  }
-                  const exactTrouve = await traiterScanCodeBarres(q);
-                  if (!exactTrouve && produitsFiltres.length === 1) {
-                    ajouterProduitAuPanier(produitsFiltres[0], true);
-                    setRecherche('');
-                  }
-                }}
-                className="relative flex-1"
-              >
-                <ScanBarcode
-                  className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors ${
-                    !recherche && dernierCodeAffiche
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : 'text-slate-400'
-                  }`}
-                />
-                <input
-                  ref={champRechercheRef}
-                  type="text"
-                  autoFocus
-                  autoComplete="off"
-                  aria-label="Scanner un code-barres ou rechercher un produit"
-                  value={recherche}
-                  onChange={(e) => {
-                    if (dernierCodeAffiche) setDernierCodeAffiche(null);
-                    setRecherche(e.target.value);
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* COLONNE GAUCHE : PANNEAU SCAN + RECHERCHE + CATÉGORIES + CATALOGUE */}
+          <div className="lg:col-span-7 xl:col-span-8 min-w-0 space-y-4">
+            {/* Panneau unique blanc combinant scan, recherche, actions rapides et catégories */}
+            <div className="bg-white dark:bg-slate-900 border border-[#E5E9F0] dark:border-slate-800 rounded-2xl p-4 space-y-3 shadow-[0_4px_20px_rgba(15,23,42,0.03)]">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* Champ scan code-barres dédié */}
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const q = scanCodeSaisi.trim();
+                    if (!q || rechercheScanEnCours) return;
+                    const exactTrouve = await traiterScanCodeBarres(q);
+                    if (exactTrouve) {
+                      setScanCodeSaisi('');
+                    } else if (produitsFiltres.length === 1 && !/^\d{8,14}$/.test(q.replace(/[\s-]+/g, ''))) {
+                      ajouterProduitAuPanier(produitsFiltres[0], true);
+                      setScanCodeSaisi('');
+                    }
                   }}
-                  placeholder={dernierCodeAffiche ? '' : p.recherchePlaceholder}
-                  className="w-full h-10 pl-9 pr-9 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500"
-                />
-                {!recherche && dernierCodeAffiche && (
-                  <div
-                    aria-live="polite"
-                    className="pointer-events-none absolute inset-y-0 left-9.5 right-9 flex items-center gap-2 overflow-hidden"
-                  >
-                    <span className="font-mono text-sm font-medium tabular-nums text-slate-800 dark:text-slate-100 shrink-0">
-                      {dernierCodeAffiche.code}
-                    </span>
-                    <span className="hidden sm:inline text-slate-300 dark:text-slate-600 shrink-0">
-                      ·
-                    </span>
-                    <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400 truncate">
-                      {dernierCodeAffiche.nom}
-                    </span>
-                  </div>
-                )}
-                {(recherche || dernierCodeAffiche) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRecherche('');
-                      setDernierCodeAffiche(null);
-                      champRechercheRef.current?.focus();
+                  className="relative flex items-center min-w-0"
+                >
+                  <ScanBarcode className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-[#1D4ED8] dark:text-blue-400" />
+                  <input
+                    ref={champRechercheRef}
+                    type="text"
+                    autoFocus
+                    autoComplete="off"
+                    aria-label="Scanner un code-barres"
+                    value={scanCodeSaisi}
+                    onChange={(e) => {
+                      if (dernierCodeAffiche) setDernierCodeAffiche(null);
+                      setScanCodeSaisi(e.target.value);
                     }}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                    aria-label={dict.actions.fermer}
+                    placeholder={dernierCodeAffiche ? '' : 'Scanner ou saisir un code-barres…'}
+                    className="w-full h-10 pl-9 pr-20 rounded-lg border border-[#CBD5E1] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-950 font-mono text-xs sm:text-sm text-[#0F172A] dark:text-slate-100 placeholder:text-[#94A3B8] placeholder:font-sans focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/25 focus:border-[#1D4ED8]"
+                  />
+                  {!scanCodeSaisi && dernierCodeAffiche && (
+                    <div
+                      aria-live="polite"
+                      className="pointer-events-none absolute inset-y-0 left-9 right-20 flex items-center gap-1.5 overflow-hidden text-xs"
+                    >
+                      <span className="font-medium text-[#0F172A] dark:text-slate-100 truncate">
+                        {dernierCodeAffiche.nom}
+                      </span>
+                      <span className="text-[#94A3B8] shrink-0">—</span>
+                      <span className="font-mono tabular-nums text-[#64748B] dark:text-slate-400 shrink-0">
+                        {dernierCodeAffiche.code}
+                      </span>
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={rechercheScanEnCours}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 px-2.5 rounded-md bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50"
                   >
-                    <X className="w-4 h-4" />
+                    Ajouter
                   </button>
-                )}
-              </form>
-              <div className="flex items-center gap-2 shrink-0">
+                </form>
+
+                {/* Champ recherche / filtre catalogue */}
+                <div className="relative flex items-center min-w-0">
+                  <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none text-[#64748B] dark:text-slate-400" />
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    aria-label="Rechercher par nom, marque ou SKU"
+                    value={recherche}
+                    onChange={(e) => setRecherche(e.target.value)}
+                    placeholder="Rechercher par nom, marque ou SKU…"
+                    className="w-full h-10 pl-9 pr-9 rounded-lg border border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm text-[#0F172A] dark:text-slate-100 placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/20 focus:border-[#1D4ED8]"
+                  />
+                  {recherche && (
+                    <button
+                      type="button"
+                      onClick={() => setRecherche('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#475569] dark:hover:text-slate-200 cursor-pointer"
+                      aria-label={dict.actions.fermer}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Actions rapides compactes (caméra & article libre) */}
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setScannerCameraOuvert(true)}
-                  className="inline-flex items-center justify-center gap-1.5 h-10 px-3 rounded-lg border border-emerald-600/30 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/50 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 whitespace-nowrap cursor-pointer transition-colors"
+                  className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border border-[#E5E9F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-xs font-medium text-[#475569] dark:text-slate-200 hover:border-[#1D4ED8] hover:text-[#1D4ED8] whitespace-nowrap cursor-pointer transition-colors"
                 >
-                  <Camera className="w-4 h-4" />
+                  <Camera className="w-3.5 h-3.5" />
                   <span>{p.scannerCameraBtn}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setArticleLibreOuvert((o) => !o)}
-                  className="h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                  className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    articleLibreOuvert
+                      ? 'border-[#1D4ED8] bg-[#EFF6FF]/70 text-[#1D4ED8] font-semibold'
+                      : 'border-[#E5E9F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-800 text-[#475569] dark:text-slate-200 hover:border-[#1D4ED8] hover:text-[#1D4ED8]'
+                  }`}
                 >
-                  {p.articleLibreBtn}
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{p.articleLibreBtn.replace(/^\+\s*/, '')}</span>
                 </button>
+              </div>
+
+              {feedbackScan && (
+                <div
+                  role={feedbackScan.type === 'err' ? 'alert' : 'status'}
+                  className={`text-xs px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+                    feedbackScan.type === 'ok'
+                      ? 'border-[#047857]/20 dark:border-emerald-900 bg-[#ECFDF5] dark:bg-emerald-950/40 text-[#047857] dark:text-emerald-300'
+                      : 'border-[#B91C1C]/20 dark:border-rose-900 bg-[#FEF2F2] dark:bg-rose-950/40 text-[#B91C1C] dark:text-rose-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{feedbackScan.texte}</span>
+                  </div>
+                  {feedbackScan.codeInconnu && peutCreerProduitPos && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const code = feedbackScan.codeInconnu!;
+                        setFeedbackScan(null);
+                        setCodeCreationRapide(code);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#B91C1C] hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Créer le produit
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Formulaire compact d'article libre */}
+              {articleLibreOuvert && (
+                <form
+                  onSubmit={ajouterArticleLibre}
+                  className="space-y-2 p-3 rounded-xl border border-[#E5E9F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-900/70"
+                >
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={libreNom}
+                      onChange={(e) => setLibreNom(e.target.value)}
+                      placeholder={p.articleLibreNom}
+                      className="flex-1 h-9 px-3 rounded-lg border border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-[#0F172A] dark:text-slate-100"
+                    />
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      step="0.01"
+                      value={librePrix}
+                      onChange={(e) => setLibrePrix(e.target.value)}
+                      placeholder={`${p.articleLibrePrix} (${deviseTicket})`}
+                      className="w-full sm:w-36 h-9 px-3 rounded-lg border border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums text-[#0F172A] dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      className="h-9 px-4 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {p.articleLibreAjouter}
+                    </button>
+                  </div>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400">
+                    {p.articleLibreInfo}
+                  </p>
+                </form>
+              )}
+
+              {/* Rangée UNIQUE de filtres catégories scrollable horizontalement */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTypeActif('__ALL__');
+                    setCategorieActive('__ALL__');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                    categorieActive === '__ALL__' && typeActif === '__ALL__'
+                      ? 'bg-[#1D4ED8] text-white'
+                      : 'bg-[#F8FAFC] dark:bg-slate-800 text-[#475569] dark:text-slate-300 border border-[#E5E9F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {p.toutesCategories} ({produitsActifs.length})
+                </button>
+                {categories.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setTypeActif('__ALL__');
+                      setCategorieActive(cat);
+                    }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                      categorieActive === cat
+                        ? 'bg-[#1D4ED8] text-white'
+                        : 'bg-[#F8FAFC] dark:bg-slate-800 text-[#475569] dark:text-slate-300 border border-[#E5E9F0] dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {feedbackScan && (
-              <div
-                role={feedbackScan.type === 'err' ? 'alert' : 'status'}
-                className={`text-xs px-3 py-2 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
-                  feedbackScan.type === 'ok'
-                    ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
-                    : 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
-                }`}
-              >
-                <div className="flex items-center gap-2">
-                  <ScanBarcode className="w-3.5 h-3.5 shrink-0" />
-                  <span>{feedbackScan.texte}</span>
-                </div>
-                {feedbackScan.codeInconnu && peutCreerProduitPos && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const code = feedbackScan.codeInconnu!;
-                      setFeedbackScan(null);
-                      setCodeCreationRapide(code);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Créer le produit
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Formulaire compact d'article libre */}
-            {articleLibreOuvert && (
-              <form
-                onSubmit={ajouterArticleLibre}
-                className="space-y-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70"
-              >
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={libreNom}
-                    onChange={(e) => setLibreNom(e.target.value)}
-                    placeholder={p.articleLibreNom}
-                    className="flex-1 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-slate-100"
-                  />
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="0.01"
-                    value={librePrix}
-                    onChange={(e) => setLibrePrix(e.target.value)}
-                    placeholder={`${p.articleLibrePrix} (${deviseTicket})`}
-                    className="w-full sm:w-36 h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100"
-                  />
-                  <BoutonPrincipal type="submit" className="h-9 text-xs">
-                    {p.articleLibreAjouter}
-                  </BoutonPrincipal>
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {p.articleLibreInfo}
-                </p>
-              </form>
-            )}
-
-            {/* Filtres par type d'article & par catégorie */}
-            {(typesDisponibles.length > 1 || categories.length > 0) && (
-              <div className="space-y-1.5">
-                {typesDisponibles.length > 1 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setTypeActif('__ALL__')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                        typeActif === '__ALL__'
-                          ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {p.tousTypes} ({produitsActifs.length})
-                    </button>
-                    {typesDisponibles.map((tItem) => (
-                      <button
-                        key={tItem.id}
-                        type="button"
-                        onClick={() => setTypeActif(tItem.id)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                          typeActif === tItem.id
-                            ? 'bg-slate-900 dark:bg-slate-100 border-slate-900 dark:border-slate-100 text-white dark:text-slate-900'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {tItem.label} ({tItem.count})
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {categories.length > 0 && (
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                    <button
-                      type="button"
-                      onClick={() => setCategorieActive('__ALL__')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                        categorieActive === '__ALL__'
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {p.toutesCategories}
-                    </button>
-                    {categories.map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setCategorieActive(cat)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors cursor-pointer ${
-                          categorieActive === cat
-                            ? 'bg-emerald-600 border-emerald-600 text-white'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
             {/* Grille catalogue */}
             {produitsActifs.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
-                <ShoppingBag className="w-7 h-7 mx-auto text-slate-400" />
-                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
+              <div className="rounded-2xl border border-[#E5E9F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center space-y-2">
+                <ShoppingBag className="w-7 h-7 mx-auto text-[#94A3B8]" />
+                <p className="text-sm font-semibold text-[#0F172A] dark:text-slate-100">
                   {p.catalogueVideTitre}
                 </p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                <p className="text-xs text-[#64748B] dark:text-slate-400 max-w-md mx-auto">
                   {p.catalogueVideDesc}
                 </p>
                 <div className="pt-2">
@@ -3279,8 +3274,8 @@ export function PageCaissePOS() {
                 </div>
               </div>
             ) : produitsFiltres.length === 0 ? (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2.5">
-                <Search className="w-5 h-5 mx-auto text-slate-400" />
+              <div className="rounded-2xl border border-[#E5E9F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-xs text-[#64748B] dark:text-slate-400 space-y-2.5">
+                <Search className="w-5 h-5 mx-auto text-[#94A3B8]" />
                 <p>
                   {recherche.trim()
                     ? t('pos.aucunResultat', undefined, { q: recherche })
@@ -3295,14 +3290,14 @@ export function PageCaissePOS() {
                       setCategorieActive('__ALL__');
                       champRechercheRef.current?.focus();
                     }}
-                    className="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    className="inline-flex items-center px-3 py-1.5 rounded-lg border border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-[#475569] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-800 cursor-pointer"
                   >
                     {p.reinitialiserFiltres}
                   </button>
                 )}
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
                 {produitsFiltres.map((prod) => {
                   const estStocke = prod.trackInventory && prod.type !== 'service';
                   const dispo = estStocke ? obtenirStockDisponible(prod) : null;
@@ -3321,68 +3316,67 @@ export function PageCaissePOS() {
                       key={prod.id}
                       type="button"
                       onClick={() => ajouterProduitAuPanier(prod)}
-                      className={`group text-left rounded-xl border p-3 bg-white dark:bg-slate-900 hover:border-emerald-500 dark:hover:border-emerald-500 transition-colors cursor-pointer flex flex-col justify-between min-h-[112px] ${
+                      className={`group text-left rounded-xl border overflow-hidden bg-white dark:bg-slate-900 flex flex-col transition-all cursor-pointer min-w-0 ${
                         dansPanier > 0
-                          ? 'border-emerald-500 ring-1 ring-emerald-500/30'
-                          : 'border-slate-200 dark:border-slate-800'
+                          ? 'border-[#1D4ED8] ring-1 ring-[#1D4ED8]/30'
+                          : 'border-[#E5E9F0] dark:border-slate-800 hover:border-[#1D4ED8]/50'
                       }`}
                     >
-                      <div className="flex items-start gap-2.5">
-                        {imgUrl && (
+                      <div className="relative aspect-[4/3] w-full bg-[#F8FAFC] dark:bg-slate-800 overflow-hidden flex items-center justify-center">
+                        {imgUrl ? (
                           <img
                             src={imgUrl}
                             alt={prod.name}
                             loading="lazy"
-                            className="w-10 h-10 rounded-lg object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
                           />
+                        ) : (
+                          <ShoppingBag className="w-7 h-7 text-[#CBD5E1] dark:text-slate-600" />
                         )}
-                        <div className="space-y-0.5 min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1 text-[11px] font-mono text-slate-400 dark:text-slate-500">
-                            <span className="truncate">{prod.barcode || prod.sku}</span>
-                            {dansPanier > 0 && (
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
-                                ×{dansPanier}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 line-clamp-2 leading-snug">
+                        {dansPanier > 0 && (
+                          <span className="absolute top-2 right-2 bg-[#1D4ED8] text-white font-mono text-[11px] font-bold px-2 py-0.5 rounded-md tabular-nums shadow-sm">
+                            ×{dansPanier}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="p-3 flex-1 flex flex-col justify-between gap-2 min-w-0 w-full">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-[#0F172A] dark:text-slate-100 line-clamp-2 leading-snug">
                             {prod.name}
                           </p>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {prod.brand && (
-                              <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 truncate">
-                                {prod.brand}
-                              </span>
-                            )}
-                            {nbVariantesActives > 0 && (
-                              <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
-                                {t('pos.variantesBadge', undefined, { n: nbVariantesActives })}
-                              </span>
-                            )}
+                          <div className="mt-1 font-mono text-[10px] text-[#64748B] dark:text-slate-400 truncate tabular-nums">
+                            {prod.barcode || prod.sku}
                           </div>
+                          {nbVariantesActives > 0 && (
+                            <div className="mt-0.5 text-[10px] font-semibold text-[#1D4ED8] dark:text-blue-400">
+                              {t('pos.variantesBadge', undefined, { n: nbVariantesActives })}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                      <div className="pt-2.5 mt-auto flex items-baseline justify-between gap-1.5 border-t border-slate-100 dark:border-slate-800/80">
-                        <span className="text-sm font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                          {formaterMontant(prixAfficheCents, deviseTicket)}
-                        </span>
-                        <span
-                          className={`text-[11px] font-mono tabular-nums truncate ${
-                            !estStocke
-                              ? 'text-slate-400 dark:text-slate-500'
+
+                        <div className="pt-2 border-t border-[#F1F5F9] dark:border-slate-800 flex flex-col gap-0.5 min-w-0">
+                          <span className="font-mono text-sm font-bold text-[#1D4ED8] dark:text-blue-400 tabular-nums whitespace-nowrap">
+                            {formaterMontant(prixAfficheCents, deviseTicket)}
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono tabular-nums whitespace-nowrap ${
+                              !estStocke
+                                ? 'text-[#64748B] dark:text-slate-500'
+                                : estRupture
+                                  ? 'text-[#B91C1C] dark:text-rose-400 font-semibold'
+                                  : estFaible
+                                    ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                    : 'text-[#64748B] dark:text-slate-400'
+                            }`}
+                          >
+                            {!estStocke
+                              ? p.serviceLabel
                               : estRupture
-                                ? 'text-rose-600 dark:text-rose-400 font-semibold'
-                                : estFaible
-                                  ? 'text-amber-600 dark:text-amber-400 font-medium'
-                                  : 'text-slate-500 dark:text-slate-400'
-                          }`}
-                        >
-                          {!estStocke
-                            ? p.serviceLabel
-                            : estRupture
-                              ? t('pos.stockEpuise', undefined, { qty: dispo ?? 0 })
-                              : t('pos.enStock', undefined, { qty: dispo ?? 0 })}
-                        </span>
+                                ? `Rupture (${dispo ?? 0})`
+                                : `Stock : ${dispo ?? 0}`}
+                          </span>
+                        </div>
                       </div>
                     </button>
                   );
@@ -3391,29 +3385,25 @@ export function PageCaissePOS() {
             )}
           </div>
 
-          {/* COLONNE DROITE : PANIER & ENCAISSEMENT */}
-          <aside className="lg:col-span-5 xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col lg:sticky lg:top-16 overflow-hidden">
-            {/* En-tête panier */}
-            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          {/* COLONNE DROITE : TICKET EN COURS & ENCAISSEMENT */}
+          <aside className="lg:col-span-5 xl:col-span-4 min-w-0 rounded-2xl border border-[#E5E9F0] dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col lg:sticky lg:top-20 overflow-hidden shadow-[0_4px_20px_rgba(15,23,42,0.03)]">
+            {/* En-tête sombre #0F172A du ticket */}
+            <div className="bg-[#0F172A] text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <h2 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100 truncate">
-                  {p.panierTitre}
+                <Receipt className="w-4 h-4 text-slate-300 shrink-0" />
+                <h2 className="text-sm font-display font-bold truncate">
+                  Ticket en cours ({calculsPanier.nbArticles})
                 </h2>
-                {calculsPanier.nbArticles > 0 && (
-                  <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    ({calculsPanier.nbArticles})
-                  </span>
-                )}
               </div>
               {panier.length > 0 && (
                 <div className="flex items-center gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={mettrePanierEnAttente}
-                    className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 hover:underline font-medium whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap cursor-pointer"
                   >
                     <PauseCircle className="w-3.5 h-3.5" />
-                    <span>{p.mettreEnAttenteBtn}</span>
+                    <span className="hidden sm:inline">{p.mettreEnAttenteBtn}</span>
                   </button>
                   <button
                     type="button"
@@ -3426,7 +3416,7 @@ export function PageCaissePOS() {
                       setLoyaltyPointsSaisi('');
                       setMontantRemisSaisi('');
                     }}
-                    className="text-xs text-rose-600 dark:text-rose-400 hover:underline font-medium whitespace-nowrap cursor-pointer"
+                    className="text-[11px] text-slate-300 hover:text-white hover:underline font-medium whitespace-nowrap cursor-pointer"
                   >
                     {p.viderPanier}
                   </button>
@@ -3435,7 +3425,7 @@ export function PageCaissePOS() {
             </div>
 
             {/* Client, devise ticket, grille tarifaire, fidélité & plafond de crédit */}
-            <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 space-y-2">
+            <div className="px-4 py-2.5 border-b border-[#F1F5F9] dark:border-slate-800 space-y-2">
               <div className="flex items-center gap-2">
                 <label
                   htmlFor="pos-client-select"
@@ -3463,7 +3453,7 @@ export function PageCaissePOS() {
 
               {clientSel && clientSel.code !== 'CPT-POS' && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  <span className="font-semibold text-[#1D4ED8] dark:text-blue-400">
                     {t('pos.loyaltyDisponible', undefined, { pts: clientSel.loyaltyPoints || 0 })}
                   </span>
                   {clientSel.segment && (
@@ -3543,7 +3533,7 @@ export function PageCaissePOS() {
             </div>
 
             {/* Lignes du panier */}
-            <div className="max-h-[290px] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="max-h-[300px] overflow-y-auto divide-y divide-[#F1F5F9] dark:divide-slate-800">
               {panier.length === 0 ? (
                 <div className="px-4 py-10 text-center space-y-1">
                   <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
@@ -3605,7 +3595,7 @@ export function PageCaissePOS() {
                                     setLignePrixEditionKey(null);
                                   }
                                 }}
-                                className="w-20 h-5 px-1 rounded border border-emerald-500 bg-white dark:bg-slate-950 text-right font-mono tabular-nums text-[11px] text-slate-900 dark:text-slate-100"
+                                className="w-20 h-5 px-1 rounded border border-[#1D4ED8] bg-white dark:bg-slate-950 text-right font-mono tabular-nums text-[11px] text-[#0F172A] dark:text-slate-100"
                               />
                             ) : (
                               <span className="inline-flex items-center gap-1 font-mono tabular-nums">
@@ -3619,7 +3609,7 @@ export function PageCaissePOS() {
                                       setLignePrixEditionKey(ligne.key);
                                       setPrixEditionSaisi((ligne.unitPriceCents / 100).toFixed(2));
                                     }}
-                                    className="text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400 cursor-pointer"
+                                    className="text-slate-400 hover:text-[#1D4ED8] dark:hover:text-blue-400 cursor-pointer"
                                   >
                                     <Pencil className="w-3 h-3" />
                                   </button>
@@ -3840,7 +3830,7 @@ export function PageCaissePOS() {
             </div>
 
             {/* Remise globale, code promo & totaux */}
-            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 space-y-2 text-xs">
+            <div className="px-4 py-3 border-t border-[#E5E9F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/40 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="pos-cart-discount" className="text-slate-500 dark:text-slate-400">
                   {p.remiseGlobaleLabel}
@@ -3930,7 +3920,7 @@ export function PageCaissePOS() {
                     <button
                       type="button"
                       onClick={() => setLoyaltyPointsSaisi(String(calculsPanier.maxLoyaltyPoints))}
-                      className="h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                      className="h-7 px-2 rounded-md border border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 hover:bg-[#EFF6FF] dark:hover:bg-slate-800 cursor-pointer"
                     >
                       {p.loyaltyMaxBtn}
                     </button>
@@ -3938,7 +3928,7 @@ export function PageCaissePOS() {
                 </div>
               )}
 
-              <div className="flex justify-between text-slate-600 dark:text-slate-300">
+              <div className="flex justify-between text-[#475569] dark:text-slate-300">
                 <span>{p.sousTotal}</span>
                 <span className="font-mono tabular-nums">
                   {formaterMontant(calculsPanier.subtotalCents, deviseTicket)}
@@ -3953,7 +3943,7 @@ export function PageCaissePOS() {
                 </div>
               )}
               {calculsPanier.promoCode && calculsPanier.promoDiscountCents > 0 && (
-                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <div className="flex justify-between text-[#047857] dark:text-emerald-400">
                   <span>
                     {p.ticketPromoLabel} ({calculsPanier.promoCode})
                   </span>
@@ -3963,7 +3953,7 @@ export function PageCaissePOS() {
                 </div>
               )}
               {calculsPanier.loyaltyDiscountCents > 0 && (
-                <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <div className="flex justify-between text-[#047857] dark:text-emerald-400">
                   <span>
                     {t('pos.loyaltyRemiseLabel', undefined, { pts: calculsPanier.loyaltyPointsUsed })}
                   </span>
@@ -3973,24 +3963,45 @@ export function PageCaissePOS() {
                 </div>
               )}
               {calculsPanier.taxTotalCents > 0 && (
-                <div className="flex justify-between text-slate-600 dark:text-slate-300">
+                <div className="flex justify-between text-[#475569] dark:text-slate-300">
                   <span>{p.taxes}</span>
                   <span className="font-mono tabular-nums">
                     {formaterMontant(calculsPanier.taxTotalCents, deviseTicket)}
                   </span>
                 </div>
               )}
-              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-0.5">
-                <div className="flex items-baseline justify-between">
-                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+              <div className="pt-2 border-t border-[#E5E9F0] dark:border-slate-800 space-y-0.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-bold text-[#0F172A] dark:text-slate-100">
                     {p.totalAPayer}
                   </span>
-                  <span className="text-2xl font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                  <span className="text-2xl font-mono tabular-nums font-bold text-[#1D4ED8] dark:text-blue-400 whitespace-nowrap">
                     {formaterMontant(calculsPanier.totalCents, deviseTicket)}
                   </span>
                 </div>
+                {deviseTicket !== 'HTG' && (() => {
+                  const tauxHtg = obtenirTauxDeviseVersBase('HTG');
+                  const effTaux = deviseTicket === 'USD' && tauxHtg > 1 ? tauxHtg : devise === 'HTG' && fxTxToBase > 1 ? fxTxToBase : null;
+                  if (!effTaux) return null;
+                  return (
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-[#64748B] dark:text-slate-400">
+                      <span>Équivalent HTG</span>
+                      <span>{formaterMontant(Math.round(calculsPanier.totalCents * effTaux), 'HTG')}</span>
+                    </div>
+                  );
+                })()}
+                {deviseTicket === 'HTG' && (() => {
+                  const tauxUsd = obtenirTauxDeviseVersBase('USD');
+                  if (tauxUsd <= 1) return null;
+                  return (
+                    <div className="flex justify-between text-[11px] font-mono tabular-nums text-[#64748B] dark:text-slate-400">
+                      <span>Équivalent USD</span>
+                      <span>{formaterMontant(Math.round(calculsPanier.totalCents / tauxUsd), 'USD')}</span>
+                    </div>
+                  );
+                })()}
                 {calculsPanier.loyaltyPointsEarned > 0 && (
-                  <div className="text-right text-[11px] font-mono text-emerald-700 dark:text-emerald-400">
+                  <div className="text-right text-[11px] font-mono text-[#047857] dark:text-emerald-400">
                     {t('pos.loyaltyGagnesLabel', undefined, { pts: calculsPanier.loyaltyPointsEarned })}
                   </div>
                 )}
@@ -3998,15 +4009,15 @@ export function PageCaissePOS() {
             </div>
 
             {/* Paiement simple ou fractionné / multi-devises & rendu monnaie */}
-            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="px-4 py-3 border-t border-[#E5E9F0] dark:border-slate-800 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
                   {p.modePaiementLabel}
                 </span>
                 <button
                   type="button"
                   onClick={basculerModeSplit}
-                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
+                  className="text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
                 >
                   {splitModeActif ? p.splitModeDesactiver : p.splitModeActiver}
                 </button>
@@ -4020,10 +4031,10 @@ export function PageCaissePOS() {
                         key={opt.cle}
                         type="button"
                         onClick={() => setOptionPaiement(opt.cle)}
-                        className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer truncate ${
+                        className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all cursor-pointer truncate ${
                           optionPaiement === opt.cle
-                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-600 text-emerald-700 dark:text-emerald-300 font-semibold'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                            ? 'bg-[#EFF6FF]/70 dark:bg-blue-950/50 border-[#1D4ED8] ring-1 ring-[#1D4ED8] text-[#1D4ED8] dark:text-blue-300 font-semibold'
+                            : 'bg-white dark:bg-slate-900 border-[#E5E9F0] dark:border-slate-700 text-[#475569] dark:text-slate-300 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
                         }`}
                       >
                         {opt.label}
@@ -4209,7 +4220,7 @@ export function PageCaissePOS() {
                           },
                         ])
                       }
-                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                      className="text-xs font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline cursor-pointer"
                     >
                       {p.splitAjouterLigne}
                     </button>
@@ -4217,34 +4228,40 @@ export function PageCaissePOS() {
 
                   {calculsPanier.totalCents > 0 && (
                     <div
-                      className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${
+                      className={`px-3 py-2.5 rounded-xl border text-xs space-y-1 ${
                         splitTotals.totalBaseCents < calculsPanier.totalCents
-                          ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-                          : 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                          ? 'border-[#B91C1C]/20 dark:border-rose-900 bg-[#FEF2F2] dark:bg-rose-950/30 text-[#B91C1C] dark:text-rose-300'
+                          : 'border-[#047857]/20 dark:border-emerald-900/70 bg-[#ECFDF5] dark:bg-emerald-950/30 text-[#047857] dark:text-emerald-300'
                       }`}
                     >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums opacity-90">
+                        <span>Montant reçu</span>
+                        <span className="font-semibold">
+                          {formaterMontant(splitTotals.totalBaseCents, deviseTicket)}
+                        </span>
+                      </div>
                       {splitTotals.totalBaseCents < calculsPanier.totalCents ? (
-                        <span className="font-medium">
-                          {t('pos.manqueACollecter', undefined, {
-                            montant: formaterMontant(
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>Montant manquant</span>
+                          <span className="font-mono tabular-nums text-sm">
+                            {formaterMontant(
                               calculsPanier.totalCents - splitTotals.totalBaseCents,
                               deviseTicket
-                            ),
-                          })}
-                        </span>
+                            )}
+                          </span>
+                        </div>
                       ) : splitTotals.changeDueCents > 0 ? (
-                        <>
-                          <span className="font-medium">{p.renduMonnaieLabel}</span>
-                          <span className="text-base font-mono tabular-nums font-bold">
+                        <div className="flex items-center justify-between gap-2 font-bold">
+                          <span>Monnaie à rendre</span>
+                          <span className="text-base font-mono tabular-nums">
                             {formaterMontant(splitTotals.changeDueCents, deviseTicket)}
                           </span>
-                        </>
+                        </div>
                       ) : (
-                        <span className="font-medium">
-                          {t('pos.splitTotalCouvert', undefined, {
-                            montant: formaterMontant(splitTotals.totalBaseCents, deviseTicket),
-                          })}
-                        </span>
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>{p.splitTotalCouvert.replace(/\{\{montant\}\}/g, '').trim() || 'Compte exact'}</span>
+                          <span className="font-mono tabular-nums">0.00</span>
+                        </div>
                       )}
                     </div>
                   )}
@@ -4327,28 +4344,35 @@ export function PageCaissePOS() {
 
                   {calculsPanier.totalCents > 0 && (
                     <div
-                      className={`flex items-center justify-between px-3 py-2 rounded-lg border text-xs ${
+                      className={`px-3 py-2.5 rounded-xl border text-xs space-y-1 ${
                         especesInsuffisantes
-                          ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-                          : 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                          ? 'border-[#B91C1C]/20 dark:border-rose-900 bg-[#FEF2F2] dark:bg-rose-950/30 text-[#B91C1C] dark:text-rose-300'
+                          : 'border-[#047857]/20 dark:border-emerald-900/70 bg-[#ECFDF5] dark:bg-emerald-950/30 text-[#047857] dark:text-emerald-300'
                       }`}
                     >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums opacity-90">
+                        <span>Montant reçu</span>
+                        <span className="font-semibold">
+                          {formaterMontant(montantRemisCents, deviseTicket)}
+                        </span>
+                      </div>
                       {especesInsuffisantes ? (
-                        <span className="font-medium">
-                          {t('pos.manqueACollecter', undefined, {
-                            montant: formaterMontant(
+                        <div className="flex items-center justify-between gap-2 font-semibold">
+                          <span>Montant manquant</span>
+                          <span className="font-mono tabular-nums text-sm">
+                            {formaterMontant(
                               calculsPanier.totalCents - montantRemisCents,
                               deviseTicket
-                            ),
-                          })}
-                        </span>
+                            )}
+                          </span>
+                        </div>
                       ) : (
-                        <>
-                          <span className="font-medium">{p.renduMonnaieLabel}</span>
-                          <span className="text-base font-mono tabular-nums font-bold">
+                        <div className="flex items-center justify-between gap-2 font-bold">
+                          <span>Monnaie à rendre</span>
+                          <span className="text-base font-mono tabular-nums">
                             {formaterMontant(renduMonnaieCents, deviseTicket)}
                           </span>
-                        </>
+                        </div>
                       )}
                     </div>
                   )}
@@ -4389,11 +4413,11 @@ export function PageCaissePOS() {
                 </div>
               )}
 
-              <BoutonPrincipal
+              <button
                 type="button"
                 disabled={encaissementEnCours || panier.length === 0 || paiementInvalide}
                 onClick={() => void encaisser()}
-                className="w-full h-11 justify-center text-sm font-semibold"
+                className="w-full h-11 inline-flex items-center justify-center gap-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <CreditCard className="w-4 h-4" />
                 {encaissementEnCours
@@ -4401,7 +4425,7 @@ export function PageCaissePOS() {
                   : enLigne
                     ? p.boutonEncaisser
                     : p.boutonEncaisserHorsLigne}
-              </BoutonPrincipal>
+              </button>
 
               {enLigne && !splitModeActif && panier.length > 0 && optionPaiement !== 'credit_client' && (
                 <div className="pt-1 space-y-1.5">
@@ -4416,10 +4440,10 @@ export function PageCaissePOS() {
                       void chargerPasserellesEnLignePos(deviseTicket);
                       setModalePaiementEnLignePosOuverte(true);
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-500 text-xs font-semibold text-slate-800 dark:text-slate-100 flex flex-col items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E5E9F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-900 hover:border-[#1D4ED8] text-xs font-semibold text-[#0F172A] dark:text-slate-100 flex flex-col items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <span className="inline-flex items-center gap-1.5">
-                      <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <Globe className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400" />
                       Encaisser en ligne (Stripe / PayPal)
                     </span>
                     <BadgesReseauxPaiement
@@ -4433,7 +4457,7 @@ export function PageCaissePOS() {
                       <button
                         type="button"
                         onClick={() => setModaleConfigPasserellePosOuverte(true)}
-                        className="w-full text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:underline text-center cursor-pointer"
+                        className="w-full text-[11px] font-medium text-[#1D4ED8] dark:text-blue-400 hover:underline text-center cursor-pointer"
                       >
                         Configurer Stripe & PayPal pour ce comptoir
                       </button>
@@ -4465,7 +4489,7 @@ export function PageCaissePOS() {
             </div>
             <div className="p-4">
               <div className="text-xs text-slate-500 dark:text-slate-400">{p.kpiEspecesJour}</div>
-              <div className="mt-1 text-xl font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+              <div className="mt-1 text-xl font-mono tabular-nums font-bold text-[#1D4ED8] dark:text-blue-400">
                 {formaterMontant(resumeZ.especesCents, devise)}
               </div>
             </div>
@@ -5233,60 +5257,123 @@ export function PageCaissePOS() {
 
               <div className="border-t border-dashed border-slate-400 my-2" />
 
-              <div className="space-y-0.5 text-[11px] tabular-nums">
-                {Array.isArray(ticketAffiche.payments) && ticketAffiche.payments.length > 0 ? (
-                  ticketAffiche.payments.map((pm, idxPm) => {
-                    const devP = String(pm.currency || ticketAffiche.currency).toUpperCase();
-                    const estDevDiff =
-                      devP !== String(ticketAffiche.currency).toUpperCase() &&
-                      pm.originalAmountCents > 0;
-                    return (
-                      <div key={idxPm} className="flex justify-between gap-2 font-bold">
-                        <span className="truncate">
-                          {pm.channelLabel || pm.method}
-                          {estDevDiff
-                            ? ` (${formaterMontant(pm.originalAmountCents, devP as CodeDevise)})`
-                            : ''}
-                          {pm.reference ? ` · ${p.ticketRefLabel}: ${pm.reference}` : ''}
-                        </span>
-                        <span className="shrink-0">
-                          {formaterMontant(pm.amountCents, ticketAffiche.currency as CodeDevise)}
-                        </span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="flex justify-between font-bold">
-                    <span>{ticketAffiche.paymentChannelLabel}</span>
-                    <span>
-                      {formaterMontant(ticketAffiche.totalCents, ticketAffiche.currency as CodeDevise)}
-                    </span>
-                  </div>
-                )}
-                {(ticketAffiche.paymentMethod === 'especes' ||
-                  Boolean(ticketAffiche.payments?.some((pm) => pm.method === 'especes')) ||
-                  ticketAffiche.changeDueCents > 0) && (
-                  <>
-                    <div className="flex justify-between">
-                      <span>{p.ticket.remis}</span>
-                      <span>
-                        {formaterMontant(
-                          ticketAffiche.amountTenderedCents,
-                          ticketAffiche.currency as CodeDevise
-                        )}
-                      </span>
-                    </div>
-                    <div className="flex justify-between font-bold">
-                      <span>{p.ticket.rendu}</span>
-                      <span>
-                        {formaterMontant(
-                          ticketAffiche.changeDueCents,
-                          ticketAffiche.currency as CodeDevise
-                        )}
-                      </span>
-                    </div>
-                  </>
-                )}
+              <div className="space-y-1 text-[11px] font-mono tabular-nums">
+                {(() => {
+                  const hasPayments =
+                    Array.isArray(ticketAffiche.payments) && ticketAffiche.payments.length > 0;
+                  let resteMonnaie = Math.max(0, ticketAffiche.changeDueCents || 0);
+                  const totalRecuEspeces = hasPayments
+                    ? ticketAffiche.payments!
+                        .filter((pm) => pm.method === 'especes')
+                        .reduce((acc, pm) => acc + Math.max(0, pm.amountCents || 0), 0)
+                    : ticketAffiche.amountTenderedCents || 0;
+                  return (
+                    <>
+                      {hasPayments ? (
+                        ticketAffiche.payments!.map((pm, idxPm) => {
+                          const devP = String(pm.currency || ticketAffiche.currency).toUpperCase();
+                          const estDevDiff =
+                            devP !== String(ticketAffiche.currency).toUpperCase() &&
+                            pm.originalAmountCents > 0;
+                          let recuLigne = 0;
+                          let monnaieLigne = 0;
+                          if (pm.method === 'especes') {
+                            recuLigne = Math.max(0, pm.amountCents || 0);
+                            monnaieLigne = Math.min(recuLigne, resteMonnaie);
+                            resteMonnaie = Math.max(0, resteMonnaie - monnaieLigne);
+                          }
+                          return (
+                            <div key={idxPm} className="space-y-0.5">
+                              <div className="flex justify-between gap-2 font-bold">
+                                <span className="truncate">
+                                  {pm.channelLabel || pm.method}
+                                  {estDevDiff
+                                    ? ` (${formaterMontant(pm.originalAmountCents, devP as CodeDevise)})`
+                                    : ''}
+                                  {pm.reference ? ` · ${p.ticketRefLabel}: ${pm.reference}` : ''}
+                                </span>
+                                <span className="shrink-0">
+                                  {formaterMontant(pm.amountCents, ticketAffiche.currency as CodeDevise)}
+                                </span>
+                              </div>
+                              {pm.method === 'especes' && (
+                                <div className="pl-2.5 text-[10px] text-slate-600 space-y-0.5">
+                                  <div className="flex justify-between">
+                                    <span>Montant reçu</span>
+                                    <span>
+                                      {formaterMontant(recuLigne, ticketAffiche.currency as CodeDevise)}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between">
+                                    <span>Monnaie rendue</span>
+                                    <span>
+                                      {formaterMontant(monnaieLigne, ticketAffiche.currency as CodeDevise)}
+                                    </span>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div className="space-y-0.5">
+                          <div className="flex justify-between font-bold">
+                            <span>{ticketAffiche.paymentChannelLabel}</span>
+                            <span>
+                              {formaterMontant(ticketAffiche.totalCents, ticketAffiche.currency as CodeDevise)}
+                            </span>
+                          </div>
+                          {ticketAffiche.paymentMethod === 'especes' && (
+                            <div className="pl-2.5 text-[10px] text-slate-600 space-y-0.5">
+                              <div className="flex justify-between">
+                                <span>Montant reçu</span>
+                                <span>
+                                  {formaterMontant(
+                                    ticketAffiche.amountTenderedCents,
+                                    ticketAffiche.currency as CodeDevise
+                                  )}
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Monnaie rendue</span>
+                                <span>
+                                  {formaterMontant(
+                                    ticketAffiche.changeDueCents,
+                                    ticketAffiche.currency as CodeDevise
+                                  )}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {(ticketAffiche.paymentMethod === 'especes' ||
+                        Boolean(ticketAffiche.payments?.some((pm) => pm.method === 'especes')) ||
+                        ticketAffiche.changeDueCents > 0) && (
+                        <div className="pt-1 mt-1 border-t border-dashed border-slate-300 space-y-0.5">
+                          <div className="flex justify-between font-bold">
+                            <span>Total montant reçu</span>
+                            <span>
+                              {formaterMontant(
+                                totalRecuEspeces,
+                                ticketAffiche.currency as CodeDevise
+                              )}
+                            </span>
+                          </div>
+                          <div className="flex justify-between font-bold">
+                            <span>Total monnaie rendue</span>
+                            <span>
+                              {formaterMontant(
+                                ticketAffiche.changeDueCents,
+                                ticketAffiche.currency as CodeDevise
+                              )}
+                            </span>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
                 {(ticketAffiche.creditBalanceCents || 0) > 0 && (
                   <div className="flex justify-between font-bold text-amber-800 pt-0.5">
                     <span>{p.ticketSoldeCredit}</span>

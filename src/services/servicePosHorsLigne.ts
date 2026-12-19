@@ -959,6 +959,12 @@ export function genererHtmlTicketThermique(
     ticket.paymentMethod === 'especes' ||
     Boolean(paiementsTicket?.some((p) => p.method === 'especes')) ||
     ticket.changeDueCents > 0;
+  let resteMonnaieARepartir = Math.max(0, ticket.changeDueCents || 0);
+  const totalEspecesRecuCents = paiementsTicket
+    ? paiementsTicket
+        .filter((p) => p.method === 'especes')
+        .reduce((acc, p) => acc + Math.max(0, p.amountCents || 0), 0)
+    : ticket.amountTenderedCents || 0;
   const paiementsHtml = paiementsTicket
     ? paiementsTicket
         .map((p) => {
@@ -969,10 +975,25 @@ export function genererHtmlTicketThermique(
               ? ` (${formaterMontant(p.originalAmountCents, devP as CodeDevise)})`
               : '';
           const refTexte = p.reference ? ` · ${libelles.refLabel || 'Réf.'}: ${p.reference}` : '';
-          return `<tr><td class="bold">${echapperHtml(`${etiquette}${detailDevise}${refTexte}`)}</td><td class="num bold">${echapperHtml(formaterMontant(p.amountCents, devise))}</td></tr>`;
+          let detailEspecesHtml = '';
+          if (p.method === 'especes') {
+            const recuLigne = Math.max(0, p.amountCents || 0);
+            const monnaieLigne = Math.min(recuLigne, resteMonnaieARepartir);
+            resteMonnaieARepartir = Math.max(0, resteMonnaieARepartir - monnaieLigne);
+            detailEspecesHtml = `
+              <tr class="item-sub"><td class="muted">&nbsp;&nbsp;Montant reçu</td><td class="num muted">${echapperHtml(formaterMontant(recuLigne, devise))}</td></tr>
+              <tr class="item-sub"><td class="muted">&nbsp;&nbsp;Monnaie rendue</td><td class="num muted">${echapperHtml(formaterMontant(monnaieLigne, devise))}</td></tr>
+            `;
+          }
+          return `<tr><td class="bold">${echapperHtml(`${etiquette}${detailDevise}${refTexte}`)}</td><td class="num bold">${echapperHtml(formaterMontant(p.amountCents, devise))}</td></tr>${detailEspecesHtml}`;
         })
         .join('')
-    : `<tr><td class="bold">${echapperHtml(ticket.paymentChannelLabel)}</td><td class="num bold">${echapperHtml(formaterMontant(ticket.totalCents, devise))}</td></tr>`;
+    : `<tr><td class="bold">${echapperHtml(ticket.paymentChannelLabel)}</td><td class="num bold">${echapperHtml(formaterMontant(ticket.totalCents, devise))}</td></tr>${
+        ticket.paymentMethod === 'especes'
+          ? `<tr class="item-sub"><td class="muted">&nbsp;&nbsp;Montant reçu</td><td class="num muted">${echapperHtml(formaterMontant(ticket.amountTenderedCents, devise))}</td></tr>
+             <tr class="item-sub"><td class="muted">&nbsp;&nbsp;Monnaie rendue</td><td class="num muted">${echapperHtml(formaterMontant(ticket.changeDueCents, devise))}</td></tr>`
+          : ''
+      }`;
 
   return `<!DOCTYPE html>
 <html>
@@ -1108,8 +1129,8 @@ export function genererHtmlTicketThermique(
     ${
       aEspeces
         ? `
-      <tr><td>${echapperHtml(libelles.remis)}</td><td class="num">${echapperHtml(formaterMontant(ticket.amountTenderedCents, devise))}</td></tr>
-      <tr class="bold"><td>${echapperHtml(libelles.rendu)}</td><td class="num">${echapperHtml(formaterMontant(ticket.changeDueCents, devise))}</td></tr>
+      <tr><td class="bold">Total montant reçu</td><td class="num bold">${echapperHtml(formaterMontant(totalEspecesRecuCents, devise))}</td></tr>
+      <tr class="bold"><td>Total monnaie rendue</td><td class="num">${echapperHtml(formaterMontant(ticket.changeDueCents, devise))}</td></tr>
     `
         : ''
     }

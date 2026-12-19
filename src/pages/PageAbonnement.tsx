@@ -904,18 +904,23 @@ export function PageAbonnement() {
             />
           </div>
 
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          <div className="rounded-2xl border border-[#E5E9F0] dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-[0_8px_30px_rgba(15,23,42,0.04)]">
             {/* Barre supérieure du checkout sécurisé */}
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
-              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-[#E5E9F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/60">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#047857] dark:text-emerald-400 min-w-0">
                 <Lock className="w-3.5 h-3.5 shrink-0" />
-                <span>
+                <span className="truncate">
                   {t('paiementsEtDons.paiementSecuriseEnTete', {
                     platform: plateforme.platformName || 'ClairLivre',
                   })}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <span className="hidden md:inline font-mono text-[11px] text-[#64748B] dark:text-slate-400 tabular-nums">
+                  {typeof window !== 'undefined'
+                    ? `${window.location.host}/abonnement/payer`
+                    : 'checkout/payer'}
+                </span>
                 {paiementEnAttente && (
                   <BoutonSecondaire
                     onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
@@ -958,7 +963,7 @@ export function PageAbonnement() {
                 <>
                   <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
                     {/* Colonne gauche : Récapitulatif + Carte / Coordonnées */}
-                    <div className="lg:col-span-5 p-5 sm:p-6 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 flex flex-col justify-between gap-5">
+                    <div className="lg:col-span-5 p-4 sm:p-6 lg:p-8 border-b lg:border-b-0 lg:border-r border-[#E5E9F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/30 flex flex-col justify-between gap-5 min-w-0">
                       <div className="space-y-5">
                         <div className="space-y-3.5">
                           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1018,7 +1023,7 @@ export function PageAbonnement() {
                                 {pd.montantAEnvoyer}
                               </dt>
                               <dd className="text-right">
-                                <div className="font-mono tabular-nums font-bold text-lg text-emerald-700 dark:text-emerald-400">
+                                <div className="font-mono tabular-nums font-bold text-lg text-[#1D4ED8] dark:text-blue-400">
                                   {formaterMontantDeviseSimple(
                                     conversionAttente.convertedAmountCents,
                                     conversionAttente.convertedCurrency,
@@ -1095,14 +1100,14 @@ export function PageAbonnement() {
                           ))}
                       </div>
 
-                      <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="pt-3 border-t border-[#E5E9F0] dark:border-slate-800 flex items-start gap-2 text-[11px] text-[#64748B] dark:text-slate-400">
+                        <ShieldCheck className="w-4 h-4 text-[#047857] dark:text-emerald-400 shrink-0 mt-0.5" />
                         <span>{pda.securitePciNote}</span>
                       </div>
                     </div>
 
                     {/* Colonne droite : 1. Informations client · 2. Mode de paiement · Action */}
-                    <div className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+                    <div className="lg:col-span-7 p-4 sm:p-6 lg:p-8 space-y-5 min-w-0">
                       <div className="space-y-2.5">
                         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                           {pd.infosClientTitre}
@@ -1135,7 +1140,7 @@ export function PageAbonnement() {
                           <button
                             type="button"
                             onClick={() => setAfficherToutesCoordonnees((v) => !v)}
-                            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                            className="text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline cursor-pointer"
                           >
                             {afficherToutesCoordonnees
                               ? pd.masquerRepertoire
@@ -1216,11 +1221,23 @@ export function PageAbonnement() {
                         estProprietaire && (
                           <form
                             onSubmit={gererSoumissionPreuve}
-                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/50 p-4 space-y-4"
+                            className="rounded-xl border border-[#E5E9F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-900/50 p-4 space-y-4"
                           >
-                            <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                              {pda.etape3Titre}
-                            </h3>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5E9F0] dark:border-slate-800">
+                              <h3 className="font-bold text-[#0F172A] dark:text-slate-100">
+                                {pda.etape3Titre}
+                              </h3>
+                              <span className="font-mono tabular-nums text-sm font-bold text-[#1D4ED8] dark:text-blue-400">
+                                {formaterMontantDeviseSimple(
+                                  conversionAttente.convertedAmountCents,
+                                  conversionAttente.convertedCurrency,
+                                  langue
+                                )}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-[#475569] dark:text-slate-300 leading-relaxed">
+                              {moyenSelectionne.instructions}
+                            </p>
 
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div>
@@ -1278,7 +1295,7 @@ export function PageAbonnement() {
                               </label>
                               <div className="flex flex-wrap items-center gap-3">
                                 <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
-                                  <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />
+                                  <ImageIcon className="w-3.5 h-3.5 text-[#1D4ED8]" />
                                   <span>
                                     {proofImageDataUrl ? 'Changer la capture' : 'Joindre une image'}
                                   </span>
@@ -1350,9 +1367,10 @@ export function PageAbonnement() {
                               >
                                 <Download className="w-3.5 h-3.5" /> {pd.apercuRecu}
                               </BoutonSecondaire>
-                              <BoutonPrincipal
+                              <button
                                 type="submit"
                                 disabled={preuveEnCours || !selectedMethodCode}
+                                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                               >
                                 <Send className="w-3.5 h-3.5" />{' '}
                                 {preuveEnCours
@@ -1360,7 +1378,7 @@ export function PageAbonnement() {
                                   : paiementEnAttente.status === 'EN_VERIFICATION'
                                     ? pda.majReference
                                     : pda.soumettreConfirmation}
-                              </BoutonPrincipal>
+                              </button>
                             </div>
                           </form>
                         )
@@ -1370,9 +1388,9 @@ export function PageAbonnement() {
 
                   {/* Validation superadmin plateforme (approbation manuelle des preuves en production) */}
                   {estAdminPlateforme && (
-                    <div className="mx-5 sm:mx-6 mb-5 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="mx-5 sm:mx-6 mb-5 p-3.5 rounded-xl border border-[#047857]/25 dark:border-emerald-800 bg-[#ECFDF5] dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-[#047857] dark:text-emerald-200 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-[#047857] shrink-0" />
                         {pda.superadminNote}
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1433,20 +1451,20 @@ export function PageAbonnement() {
                 estProprietaire && (
                   <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
                     {/* Colonne gauche : Aperçu forfait & sécurité */}
-                    <div className="lg:col-span-5 p-5 sm:p-6 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 flex flex-col justify-between gap-5">
+                    <div className="lg:col-span-5 p-4 sm:p-6 lg:p-8 border-b lg:border-b-0 lg:border-r border-[#E5E9F0] dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/30 flex flex-col justify-between gap-5 min-w-0">
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                          <div className="text-[11px] font-medium text-[#64748B] dark:text-slate-400">
                             {ab.forfaitViseLabel}
                           </div>
-                          <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                          <div className="text-base font-bold text-[#0F172A] dark:text-slate-100">
                             {libelleForfaitLocalise(
                               dict.abonnementSelecteur.plansDefaults,
                               ciblePaiementSansTransaction.planCode
                             )}{' '}
                             ({libelleCycle(ab, ciblePaiementSansTransaction.billingCycle)})
                           </div>
-                          <div className="font-mono tabular-nums font-bold text-xl text-emerald-700 dark:text-emerald-400">
+                          <div className="font-mono tabular-nums font-bold text-xl text-[#1D4ED8] dark:text-blue-400">
                             {formaterMontantAbonnement(
                               ciblePaiementSansTransaction.amountCents,
                               ciblePaiementSansTransaction.currency
@@ -1460,14 +1478,14 @@ export function PageAbonnement() {
                         />
                       </div>
 
-                      <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                      <div className="pt-3 border-t border-[#E5E9F0] dark:border-slate-800 flex items-start gap-2 text-[11px] text-[#64748B] dark:text-slate-400">
+                        <ShieldCheck className="w-4 h-4 text-[#047857] dark:text-emerald-400 shrink-0 mt-0.5" />
                         <span>{pda.securitePciNote}</span>
                       </div>
                     </div>
 
                     {/* Colonne droite : Informations client + Choix méthode + CTA */}
-                    <div className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+                    <div className="lg:col-span-7 p-4 sm:p-6 lg:p-8 space-y-5 min-w-0">
                       <div className="space-y-2.5">
                         <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
                           {pd.infosClientTitre}
@@ -1500,7 +1518,7 @@ export function PageAbonnement() {
                           <button
                             type="button"
                             onClick={() => setAfficherToutesCoordonnees((v) => !v)}
-                            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                            className="text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline cursor-pointer"
                           >
                             {afficherToutesCoordonnees
                               ? pd.masquerRepertoire
@@ -1516,6 +1534,21 @@ export function PageAbonnement() {
                         />
                       </div>
 
+                      {selectedMethodCode && !estMoyenEnLigne && (() => {
+                        const convCible = calculerConversionPaiement(
+                          ciblePaiementSansTransaction.amountCents,
+                          ciblePaiementSansTransaction.currency,
+                          moyenSelectionne
+                        );
+                        return (
+                          <CarteCoordonneesMoyen
+                            moyen={moyenSelectionne}
+                            convertedAmountCents={convCible.convertedAmountCents}
+                            convertedCurrency={convCible.convertedCurrency}
+                          />
+                        );
+                      })()}
+
                       {afficherToutesCoordonnees && (
                         <RepertoireCoordonneesComplet
                           selectedCode={selectedMethodCode}
@@ -1523,13 +1556,14 @@ export function PageAbonnement() {
                         />
                       )}
 
-                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md">
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#E5E9F0] dark:border-slate-800">
+                        <p className="text-[11px] text-[#64748B] dark:text-slate-400 max-w-md">
                           {dernierPaiementRefuse
                             ? ab.aucuneTentativeActiveRefuse
                             : ab.aucuneTentativeActive}
                         </p>
-                        <BoutonPrincipal
+                        <button
+                          type="button"
                           disabled={!selectedMethodCode}
                           onClick={() =>
                             void initierPaiementAbonnementAction({
@@ -1538,10 +1572,11 @@ export function PageAbonnement() {
                               paymentMethod: selectedMethodCode,
                             })
                           }
+                          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <CreditCard className="w-3.5 h-3.5" />{' '}
                           {dernierPaiementRefuse ? ab.reessayerPaiement : ab.initierPaiement}
-                        </BoutonPrincipal>
+                        </button>
                       </div>
                     </div>
                   </div>
