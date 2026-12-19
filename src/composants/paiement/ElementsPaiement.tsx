@@ -456,16 +456,12 @@ export function GrilleMoyensPaiement({
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex w-28 h-6 items-center justify-center bg-white rounded-md px-1.5 py-1 border border-slate-200/80 dark:border-slate-700">
-                    {moyen.code === 'carte_en_ligne' ? (
-                      <WordmarkMoyenPaiementSvg code={moyen.code} className="h-4 w-auto" />
-                    ) : (
-                      <img
-                        src={moyen.logoUrl}
-                        alt={moyen.name}
-                        className="max-w-24 max-h-4 object-contain"
-                      />
-                    )}
+                  <span className="inline-flex w-28 h-6 items-center justify-center bg-white rounded-md px-1.5 py-0.5 border border-slate-200/80 dark:border-slate-700">
+                    <img
+                      src={moyen.logoUrl}
+                      alt={moyen.name}
+                      className="max-w-24 max-h-5 object-contain"
+                    />
                   </span>
                   {actif ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
