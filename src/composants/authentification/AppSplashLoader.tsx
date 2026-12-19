@@ -81,6 +81,7 @@ export function AppSplashLoader() {
   const avatarVisible = Boolean(avatarSource) && !avatarErreur;
 
   const plateforme = workspace.platform ?? obtenirConfigPlateforme();
+  const logoPlateforme = plateforme.logoDataUrl?.trim() || '/pwa-192x192.png';
   const entrepriseActive = workspace.companies[workspace.activeCompanyId];
   const aAccesPlateforme = isSuperuser || Boolean(platformRole);
   const estSuperuserSansDossier =
@@ -440,28 +441,11 @@ export function AppSplashLoader() {
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-5 py-5 sm:px-8 sm:py-6">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white shadow-xs">
-            {plateforme.logoDataUrl ? (
-              <img
-                src={plateforme.logoDataUrl}
-                alt={plateforme.platformName}
-                className="h-5 w-5 object-contain"
-              />
-            ) : (
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-4 w-4"
-                aria-hidden="true"
-              >
-                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                <path d="M9 8h6" />
-                <path d="M9 12h4" />
-              </svg>
-            )}
+            <img
+              src={logoPlateforme}
+              alt={plateforme.platformName}
+              className="h-5 w-5 object-contain"
+            />
           </span>
           <span className="whitespace-nowrap text-base font-bold tracking-tight text-slate-900">
             {plateforme.platformName}
@@ -508,28 +492,11 @@ export function AppSplashLoader() {
         {/* Logo centré épuré + badge discret de statut */}
         <div className="flex flex-col items-center gap-3">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-200/80 bg-white shadow-sm">
-            {plateforme.logoDataUrl ? (
-              <img
-                src={plateforme.logoDataUrl}
-                alt={plateforme.platformName}
-                className="h-9 w-9 object-contain"
-              />
-            ) : (
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.1"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="h-8 w-8 text-emerald-600"
-                aria-hidden="true"
-              >
-                <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />
-                <path d="M9 8h6" />
-                <path d="M9 12h4" />
-              </svg>
-            )}
+            <img
+              src={logoPlateforme}
+              alt={plateforme.platformName}
+              className="h-9 w-9 object-contain"
+            />
           </div>
 
           <span
