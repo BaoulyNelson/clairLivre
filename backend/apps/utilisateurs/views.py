@@ -6,6 +6,7 @@ from urllib.parse import urlencode, urlsplit
 from django.conf import settings
 from django.contrib.auth import login, logout
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.sessions.backends.base import UpdateError
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core import signing
 from django.core.validators import validate_email
@@ -2561,7 +2562,13 @@ def _rediriger_frontend_google_succes(
         redirect.cookies[cookie_name] = morsel
 
     if getattr(request, "session", None) and request.session.session_key:
-        request.session.save()
+        try:
+            request.session.save()
+        except UpdateError:
+            logger.warning(
+                "Session Django absente pendant le callback Google; renouvellement de la clé."
+            )
+            request.session.cycle_key()
         redirect.set_cookie(
             settings.SESSION_COOKIE_NAME,
             request.session.session_key,
