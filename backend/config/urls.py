@@ -29,6 +29,10 @@ from apps.noyau.views_dons import (
     WebhookPayPalDonsView,
     WebhookStripeDonsView,
 )
+from apps.ventes.views_recherche_en_ligne import (
+    rechercher_produit_par_code_barres_en_ligne,
+    rechercher_produits_en_ligne,
+)
 
 
 admin.site.site_header = "ClairLivre — Administration"
@@ -165,6 +169,12 @@ urlpatterns = [
     re_path(r"^blog/?$", PageBlogView.as_view(), name="page-blog"),
     re_path(r"^guides/?$", PageGuidesView.as_view(), name="page-guides"),
     path("api/v1/sante/", sante_api, name="sante-api"),
+    path("api/products/search", rechercher_produits_en_ligne, name="recherche-produits-en-ligne"),
+    re_path(
+        r"^api/products/barcode/(?P<code>[^/]+)$",
+        rechercher_produit_par_code_barres_en_ligne,
+        name="recherche-produit-code-barres-en-ligne",
+    ),
     path("api/v1/geo-defaults/", GeoDefaultsView.as_view(), name="geo-defaults"),
     path("api/v1/contact/demandes/", DemandeContactView.as_view(), name="contact-demandes"),
     path(
