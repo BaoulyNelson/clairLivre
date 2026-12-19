@@ -49,6 +49,11 @@ import {
 import { ModaleScannerCodeBarres } from '../composants/interface/ModaleScannerCodeBarres';
 import { CheckoutPasserelleEnLigne } from '../composants/paiement/CheckoutPasserelleEnLigne';
 import {
+  ModaleEncaissementPOS,
+  type CategorieEncaissementPos,
+  type ResultatValidationEncaissementPOS,
+} from '../composants/pos/ModaleEncaissementPOS';
+import {
   BadgesReseauxPaiement,
   LogoMoyenPaiement,
   SelecteurPasserellesEnLigne,
@@ -457,6 +462,9 @@ export function PageCaissePOS() {
   );
   const [posOnlineTxId, setPosOnlineTxId] = useState('');
   const [modaleConfigPasserellePosOuverte, setModaleConfigPasserellePosOuverte] = useState(false);
+  const [modaleEncaissementOuverte, setModaleEncaissementOuverte] = useState(false);
+  const [modeMixteModal, setModeMixteModal] = useState(false);
+  const [erreurModalEncaissement, setErreurModalEncaissement] = useState('');
 
   // Focus initial sur le champ de scan dès l'arrivée sur l'onglet caisse
   useEffect(() => {
@@ -464,6 +472,7 @@ export function PageCaissePOS() {
       onglet === 'caisse' &&
       !scannerCameraOuvert &&
       !codeCreationRapide &&
+      !modaleEncaissementOuverte &&
       !modalePaniersAttenteOuverte &&
       !modaleMouvementsOuverte &&
       !modalePromosOuverte &&
@@ -2105,13 +2114,23 @@ export function PageCaissePOS() {
 
   // Encaissement d'une vente (simple ou fractionnée / multi-devises / crédit client / fidélité / paiement en ligne Stripe ou PayPal)
   const encaisser = useCallback(
-    async (overrideOnline?: {
-      posTxId: string;
-      method: MethodePaiementPos;
-      channelLabel: string;
-      reference: string;
-    }) => {
-      if (encaissementEnCours || panier.length === 0 || (!overrideOnline && paiementInvalide)) return;
+    async (
+      overrideOnline?: {
+        posTxId: string;
+        method: MethodePaiementPos;
+        channelLabel: string;
+        reference: string;
+      },
+      overridePaiement?: ResultatValidationEncaissementPOS
+    ) => {
+      if (
+        encaissementEnCours ||
+        panier.length === 0 ||
+        (!overrideOnline && !overridePaiement && paiementInvalide)
+      ) {
+        return;
+      }
+      setErreurModalEncaissement('');
 
       const now = new Date();
       const nowIso = now.toISOString();
@@ -2131,24 +2150,30 @@ export function PageCaissePOS() {
               reference: overrideOnline.reference.slice(0, 80),
             },
           ]
-        : splitModeActif
-          ? splitTotals.paymentsPayload
-          : (optionPaiement === 'credit_client' || singlePaymentRef.trim() !== '') && calculsPanier.totalCents > 0
-            ? [
-                {
-                  method: optionPaiementCourante.methode,
-                  channelLabel: optionPaiementCourante.label,
-                  currency: deviseTicket,
-                  exchangeRate: fxTxToBase,
-                  originalAmountCents: calculsPanier.totalCents,
-                  amountCents: calculsPanier.totalCents,
-                  ...(singlePaymentRef.trim() ? { reference: singlePaymentRef.trim().slice(0, 80) } : {}),
-                },
-              ]
-            : undefined;
+        : overridePaiement
+          ? overridePaiement.payments
+          : splitModeActif
+            ? splitTotals.paymentsPayload
+            : (optionPaiement === 'credit_client' || singlePaymentRef.trim() !== '') &&
+                calculsPanier.totalCents > 0
+              ? [
+                  {
+                    method: optionPaiementCourante.methode,
+                    channelLabel: optionPaiementCourante.label,
+                    currency: deviseTicket,
+                    exchangeRate: fxTxToBase,
+                    originalAmountCents: calculsPanier.totalCents,
+                    amountCents: calculsPanier.totalCents,
+                    ...(singlePaymentRef.trim()
+                      ? { reference: singlePaymentRef.trim().slice(0, 80) }
+                      : {}),
+                  },
+                ]
+              : undefined;
 
       const methodePrincipale: MethodePaiementPos =
         overrideOnline?.method ||
+        overridePaiement?.paymentMethod ||
         (paiementsActifs && paiementsActifs.length > 0
           ? paiementsActifs.find((pm) => pm.method !== 'credit_client')?.method ||
             paiementsActifs[0].method
@@ -2156,6 +2181,7 @@ export function PageCaissePOS() {
 
       const canalPrincipal =
         overrideOnline?.channelLabel ||
+        overridePaiement?.paymentChannelLabel ||
         (paiementsActifs && paiementsActifs.length > 1
           ? paiementsActifs.map((pm) => pm.channelLabel || pm.method).join(' + ').slice(0, 60)
           : paiementsActifs && paiementsActifs.length === 1
@@ -2164,25 +2190,33 @@ export function PageCaissePOS() {
 
       const totalRemisEff = overrideOnline
         ? calculsPanier.totalCents
-        : splitModeActif
-          ? splitTotals.totalBaseCents
-          : optionPaiement === 'credit_client'
-            ? calculsPanier.totalCents
-            : montantRemisCents;
+        : overridePaiement
+          ? overridePaiement.amountTenderedCents
+          : splitModeActif
+            ? splitTotals.totalBaseCents
+            : optionPaiement === 'credit_client'
+              ? calculsPanier.totalCents
+              : montantRemisCents;
       const renduEff = overrideOnline
         ? 0
-        : splitModeActif
-          ? splitTotals.changeDueCents
-          : optionPaiement === 'credit_client'
-            ? 0
-            : renduMonnaieCents;
+        : overridePaiement
+          ? overridePaiement.changeDueCents
+          : splitModeActif
+            ? splitTotals.changeDueCents
+            : optionPaiement === 'credit_client'
+              ? 0
+              : renduMonnaieCents;
       const creditBalanceEff = overrideOnline
         ? 0
-        : splitModeActif
-          ? splitTotals.creditBalanceCents
-          : optionPaiement === 'credit_client'
-            ? calculsPanier.totalCents
-            : 0;
+        : overridePaiement
+          ? overridePaiement.creditBalanceCents
+          : splitModeActif
+            ? splitTotals.creditBalanceCents
+            : optionPaiement === 'credit_client'
+              ? calculsPanier.totalCents
+              : 0;
+      const bankAccountEff = overridePaiement?.bankAccountId || compteBancaireId || undefined;
+      const noteEff = overridePaiement?.notes ?? (noteTicket.trim() || undefined);
 
     const payload: VentePosPayload = {
       posTxId,
@@ -2198,14 +2232,14 @@ export function PageCaissePOS() {
         : {}),
       paymentMethod: methodePrincipale,
       paymentChannelLabel: canalPrincipal,
-      bankAccountId: compteBancaireId || undefined,
+      bankAccountId: bankAccountEff,
       sessionId: sessionCourante?.id,
       cartDiscountPercent: Math.max(0, Math.min(100, Number(remiseGlobalePct) || 0)),
       promoCode: calculsPanier.promoCode,
       promoDiscountCents: calculsPanier.promoDiscountCents || undefined,
       amountTenderedCents: totalRemisEff,
       ...(paiementsActifs ? { payments: paiementsActifs } : {}),
-      notes: noteTicket.trim() || undefined,
+      notes: noteEff,
       lines: calculsPanier.lignesPayload,
     };
 
@@ -2287,6 +2321,9 @@ export function PageCaissePOS() {
       setSplitModeActif(false);
       setLignesSplit([]);
       setLignePrixEditionKey(null);
+      setModaleEncaissementOuverte(false);
+      setModeMixteModal(false);
+      setErreurModalEncaissement('');
       if (optionPaiement === 'credit_client') {
         setOptionPaiement('especes');
       }
@@ -2365,8 +2402,10 @@ export function PageCaissePOS() {
       ) {
         void rafraichirMonAbonnement();
       }
+      const msgErreur = res.error || "Impossible d'enregistrer la vente.";
+      setErreurModalEncaissement(msgErreur);
       afficherNotification({
-        title: res.error || "Impossible d'enregistrer la vente.",
+        title: msgErreur,
         variant: 'erreur',
       });
     } finally {
@@ -2416,13 +2455,24 @@ export function PageCaissePOS() {
     t,
   ]);
 
-  // Raccourci clavier F9 pour encaisser rapidement
+  const ouvrirModaleEncaissement = useCallback(
+    (modeMixte = false) => {
+      if (encaissementEnCours || panier.length === 0 || serialsErreur) return;
+      setErreurModalEncaissement('');
+      setModeMixteModal(modeMixte);
+      setModaleEncaissementOuverte(true);
+    },
+    [encaissementEnCours, panier.length, serialsErreur]
+  );
+
+  // Raccourci clavier F9 : ouvre la modale d'encaissement sans valider immédiatement
   useEffect(() => {
     const onF9 = (e: KeyboardEvent) => {
       if (
         e.key === 'F9' &&
         onglet === 'caisse' &&
         !ticketAffiche &&
+        !modaleEncaissementOuverte &&
         !modalePaniersAttenteOuverte &&
         !modaleMouvementsOuverte &&
         !modalePromosOuverte &&
@@ -2432,14 +2482,14 @@ export function PageCaissePOS() {
         !modaleCloturerSessionOuverte
       ) {
         e.preventDefault();
-        void encaisser();
+        ouvrirModaleEncaissement(false);
       }
     };
     window.addEventListener('keydown', onF9);
     return () => window.removeEventListener('keydown', onF9);
   }, [
-    encaisser,
     modaleCloturerSessionOuverte,
+    modaleEncaissementOuverte,
     modaleGrillesOuverte,
     modaleMouvementsOuverte,
     modaleOuvrirSessionOuverte,
@@ -2447,6 +2497,7 @@ export function PageCaissePOS() {
     modalePostesOuverte,
     modalePromosOuverte,
     onglet,
+    ouvrirModaleEncaissement,
     ticketAffiche,
   ]);
 
@@ -2785,10 +2836,10 @@ export function PageCaissePOS() {
 
   // Focus initial sur la barre code-barres
   useEffect(() => {
-    if (onglet === 'caisse' && !ticketAffiche && !scannerCameraOuvert) {
+    if (onglet === 'caisse' && !ticketAffiche && !modaleEncaissementOuverte && !scannerCameraOuvert) {
       champRechercheRef.current?.focus();
     }
-  }, [onglet, ticketAffiche, scannerCameraOuvert, workspace.activeCompanyId]);
+  }, [onglet, ticketAffiche, modaleEncaissementOuverte, scannerCameraOuvert, workspace.activeCompanyId]);
 
   return (
     <div className="space-y-4">
@@ -4008,405 +4059,8 @@ export function PageCaissePOS() {
               </div>
             </div>
 
-            {/* Paiement simple ou fractionné / multi-devises & rendu monnaie */}
-            <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-800 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {p.modePaiementLabel}
-                </span>
-                <button
-                  type="button"
-                  onClick={basculerModeSplit}
-                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap cursor-pointer"
-                >
-                  {splitModeActif ? p.splitModeDesactiver : p.splitModeActiver}
-                </button>
-              </div>
-
-              {!splitModeActif ? (
-                <>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {optionsPaiement.map((opt) => (
-                      <button
-                        key={opt.cle}
-                        type="button"
-                        onClick={() => setOptionPaiement(opt.cle)}
-                        className={`py-1.5 px-2 rounded-lg border text-xs font-medium transition-all cursor-pointer truncate ${
-                          optionPaiement === opt.cle
-                            ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-600 ring-1 ring-emerald-600 text-emerald-700 dark:text-emerald-300 font-semibold'
-                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                  {creditClientAutorise && (
-                    <button
-                      type="button"
-                      disabled={!clientId}
-                      onClick={() => setOptionPaiement('credit_client')}
-                      className={`w-full py-1.5 px-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                        optionPaiement === 'credit_client'
-                          ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-600 text-amber-800 dark:text-amber-300 font-semibold'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {p.methodeCreditClient}
-                      {!clientId ? ` — ${p.clientLabel}` : ''}
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="space-y-2">
-                  {lignesSplit.map((ls) => {
-                    const fxLigne = obtenirTauxDeviseVersBase(ls.currency);
-                    const fxToTxLigne =
-                      ls.currency === deviseTicket ? 1 : fxLigne / (fxTxToBase || 1);
-                    const montantNum = Number(ls.amountInput.replace(',', '.').trim() || '0');
-                    const origCents =
-                      Number.isFinite(montantNum) && montantNum > 0
-                        ? Math.round(montantNum * 100)
-                        : 0;
-                    const baseCents =
-                      ls.currency === deviseTicket ? origCents : Math.round(origCents * fxToTxLigne);
-                    const resteCourantBase = Math.max(
-                      0,
-                      calculsPanier.totalCents - (splitTotals.totalBaseCents - baseCents)
-                    );
-                    return (
-                      <div
-                        key={ls.id}
-                        className="p-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 space-y-1.5 text-xs"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={ls.method}
-                            onChange={(e) => {
-                              const m = e.target.value as MethodePaiementPos;
-                              const labelM =
-                                m === 'credit_client'
-                                  ? p.methodeCreditClient
-                                  : optionsPaiement.find((o) => o.methode === m)?.label || m;
-                              setLignesSplit((prev) =>
-                                prev.map((x) =>
-                                  x.id === ls.id ? { ...x, method: m, channelLabel: labelM } : x
-                                )
-                              );
-                            }}
-                            className="flex-1 min-w-0 h-7 px-1.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          >
-                            {optionsPaiement.map((o) => (
-                              <option key={o.cle} value={o.methode}>
-                                {o.label}
-                              </option>
-                            ))}
-                            {clientId && creditClientAutorise && (
-                              <option value="credit_client">{p.methodeCreditClient}</option>
-                            )}
-                          </select>
-                          {devisesDisponibles.length > 1 && (
-                            <select
-                              value={ls.currency}
-                              onChange={(e) =>
-                                setLignesSplit((prev) =>
-                                  prev.map((x) =>
-                                    x.id === ls.id ? { ...x, currency: e.target.value } : x
-                                  )
-                                )
-                              }
-                              aria-label={p.splitDeviseLabel}
-                              className="w-18 h-7 px-1 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono"
-                            >
-                              {devisesDisponibles.map((c) => (
-                                <option key={c} value={c}>
-                                  {c}
-                                </option>
-                              ))}
-                            </select>
-                          )}
-                          {lignesSplit.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLignesSplit((prev) => prev.filter((x) => x.id !== ls.id))
-                              }
-                              aria-label={p.splitSupprimerLigne}
-                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={ls.amountInput}
-                            onChange={(e) =>
-                              setLignesSplit((prev) =>
-                                prev.map((x) =>
-                                  x.id === ls.id ? { ...x, amountInput: e.target.value } : x
-                                )
-                              )
-                            }
-                            placeholder={p.splitMontantLabel}
-                            className="w-24 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right font-mono tabular-nums text-xs"
-                          />
-                          {resteCourantBase > 0 && fxLigne > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const valDev =
-                                  ls.currency === deviseTicket
-                                    ? resteCourantBase / 100
-                                    : (resteCourantBase * (fxTxToBase || 1)) / 100 / (fxLigne || 1);
-                                setLignesSplit((prev) =>
-                                  prev.map((x) =>
-                                    x.id === ls.id
-                                      ? { ...x, amountInput: valDev.toFixed(2) }
-                                      : x
-                                  )
-                                );
-                              }}
-                              className="px-1.5 h-7 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 whitespace-nowrap cursor-pointer"
-                            >
-                              {p.montantExact}
-                            </button>
-                          )}
-                          <input
-                            type="text"
-                            value={ls.reference}
-                            onChange={(e) =>
-                              setLignesSplit((prev) =>
-                                prev.map((x) =>
-                                  x.id === ls.id ? { ...x, reference: e.target.value } : x
-                                )
-                              )
-                            }
-                            placeholder={p.splitReferencePlaceholder}
-                            className="flex-1 min-w-0 h-7 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px]"
-                          />
-                        </div>
-                        {ls.currency !== deviseTicket && (
-                          <div className="text-[10px] font-mono tabular-nums text-slate-500 flex justify-between">
-                            <span>
-                              1 {ls.currency} = {Number(fxToTxLigne.toFixed(4))} {deviseTicket}
-                            </span>
-                            <span>≈ {formaterMontant(baseCents, deviseTicket)}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {lignesSplit.length < 20 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setLignesSplit((prev) => [
-                          ...prev,
-                          {
-                            id: `sp_${Date.now().toString(36)}_${prev.length}`,
-                            method: 'carte',
-                            channelLabel: p.methodeCarte,
-                            currency: deviseTicket,
-                            amountInput:
-                              calculsPanier.totalCents > splitTotals.totalBaseCents
-                                ? ((calculsPanier.totalCents - splitTotals.totalBaseCents) / 100).toFixed(2)
-                                : '0.00',
-                            reference: '',
-                          },
-                        ])
-                      }
-                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                    >
-                      {p.splitAjouterLigne}
-                    </button>
-                  )}
-
-                  {calculsPanier.totalCents > 0 && (
-                    <div
-                      className={`px-3 py-2.5 rounded-xl border text-xs space-y-1 ${
-                        splitTotals.totalBaseCents < calculsPanier.totalCents
-                          ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-                          : 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums opacity-90">
-                        <span>Montant reçu</span>
-                        <span className="font-semibold">
-                          {formaterMontant(splitTotals.totalBaseCents, deviseTicket)}
-                        </span>
-                      </div>
-                      {splitTotals.totalBaseCents < calculsPanier.totalCents ? (
-                        <div className="flex items-center justify-between gap-2 font-semibold">
-                          <span>Montant manquant</span>
-                          <span className="font-mono tabular-nums text-sm">
-                            {formaterMontant(
-                              calculsPanier.totalCents - splitTotals.totalBaseCents,
-                              deviseTicket
-                            )}
-                          </span>
-                        </div>
-                      ) : splitTotals.changeDueCents > 0 ? (
-                        <div className="flex items-center justify-between gap-2 font-bold">
-                          <span>Monnaie à rendre</span>
-                          <span className="text-base font-mono tabular-nums">
-                            {formaterMontant(splitTotals.changeDueCents, deviseTicket)}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2 font-semibold">
-                          <span>{p.splitTotalCouvert.replace(/\{\{montant\}\}/g, '').trim() || 'Compte exact'}</span>
-                          <span className="font-mono tabular-nums">0.00</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {erreurCreditClient && (
-                <div className="px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-xs font-medium text-rose-700 dark:text-rose-300">
-                  {erreurCreditClient}
-                </div>
-              )}
-
-              {(entreprise.bankAccounts || []).length > 0 && (
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor="pos-bank-select"
-                    className="text-xs text-slate-500 dark:text-slate-400 shrink-0"
-                  >
-                    {p.compteCaisseLabel}
-                  </label>
-                  <select
-                    id="pos-bank-select"
-                    value={compteBancaireId}
-                    onChange={(e) => setCompteBancaireId(e.target.value)}
-                    className="flex-1 min-w-0 h-8 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100"
-                  >
-                    {entreprise.bankAccounts.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} ({b.currency})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              {!splitModeActif && optionPaiementCourante.methode === 'especes' && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor="pos-tendered"
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300"
-                    >
-                      {t('pos.montantRemisLabel', undefined, { devise: deviseTicket })}
-                    </label>
-                    <input
-                      id="pos-tendered"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={montantRemisSaisi}
-                      onChange={(e) => setMontantRemisSaisi(e.target.value)}
-                      placeholder={(calculsPanier.totalCents / 100).toFixed(2)}
-                      className="w-32 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-right font-mono tabular-nums text-sm font-semibold text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-
-                  {calculsPanier.totalCents > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setMontantRemisSaisi((calculsPanier.totalCents / 100).toFixed(2))
-                        }
-                        className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        {p.montantExact}
-                      </button>
-                      {coupuresRapides.map((cents) => (
-                        <button
-                          key={cents}
-                          type="button"
-                          onClick={() => setMontantRemisSaisi((cents / 100).toFixed(2))}
-                          className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 font-mono tabular-nums text-[11px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                        >
-                          {formaterMontant(cents, deviseTicket)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {calculsPanier.totalCents > 0 && (
-                    <div
-                      className={`px-3 py-2.5 rounded-xl border text-xs space-y-1 ${
-                        especesInsuffisantes
-                          ? 'border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300'
-                          : 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums opacity-90">
-                        <span>Montant reçu</span>
-                        <span className="font-semibold">
-                          {formaterMontant(montantRemisCents, deviseTicket)}
-                        </span>
-                      </div>
-                      {especesInsuffisantes ? (
-                        <div className="flex items-center justify-between gap-2 font-semibold">
-                          <span>Montant manquant</span>
-                          <span className="font-mono tabular-nums text-sm">
-                            {formaterMontant(
-                              calculsPanier.totalCents - montantRemisCents,
-                              deviseTicket
-                            )}
-                          </span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center justify-between gap-2 font-bold">
-                          <span>Monnaie à rendre</span>
-                          <span className="text-base font-mono tabular-nums">
-                            {formaterMontant(renduMonnaieCents, deviseTicket)}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {!splitModeActif && (optionPaiementCourante?.methode !== 'especes' || optionPaiementCourante?.requiresReference) && (
-                <input
-                  type="text"
-                  value={singlePaymentRef}
-                  onChange={(e) => setSinglePaymentRef(e.target.value)}
-                  placeholder={
-                    optionPaiementCourante?.requiresReference
-                      ? p.referencePaiementObligatoirePlaceholder
-                      : p.referencePaiementOptionnellePlaceholder
-                  }
-                  className="w-full h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
-                />
-              )}
-
-              <input
-                type="text"
-                value={noteTicket}
-                onChange={(e) => setNoteTicket(e.target.value)}
-                placeholder={p.noteTicketPlaceholder}
-                className="w-full h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
-              />
-
-              {erreurReferencePaiement && (
-                <div className="px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/30 text-xs font-medium text-amber-800 dark:text-amber-300">
-                  {erreurReferencePaiement}
-                </div>
-              )}
-
+            {/* Action principale : ouvre la grande modale « Encaissement caisse POS » */}
+            <div className="px-4 py-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
               {serialsErreur && (
                 <div className="px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-xs font-medium text-rose-700 dark:text-rose-300">
                   {serialsErreur}
@@ -4415,8 +4069,8 @@ export function PageCaissePOS() {
 
               <BoutonPrincipal
                 type="button"
-                disabled={encaissementEnCours || panier.length === 0 || paiementInvalide}
-                onClick={() => void encaisser()}
+                disabled={encaissementEnCours || panier.length === 0 || Boolean(serialsErreur)}
+                onClick={() => ouvrirModaleEncaissement(false)}
                 className="w-full h-11 justify-center text-sm font-semibold"
               >
                 <CreditCard className="w-4 h-4" />
@@ -4427,8 +4081,17 @@ export function PageCaissePOS() {
                     : p.boutonEncaisserHorsLigne}
               </BoutonPrincipal>
 
-              {enLigne && !splitModeActif && panier.length > 0 && optionPaiement !== 'credit_client' && (
-                <div className="pt-1 space-y-1.5">
+              <button
+                type="button"
+                disabled={encaissementEnCours || panier.length === 0 || Boolean(serialsErreur)}
+                onClick={() => ouvrirModaleEncaissement(true)}
+                className="w-full py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline text-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                {p.splitModeActiver}
+              </button>
+
+              {enLigne && panier.length > 0 && (
+                <div className="pt-0.5 space-y-1.5">
                   <button
                     type="button"
                     disabled={encaissementEnCours || calculsPanier.totalCents <= 0}
@@ -5034,6 +4697,56 @@ export function PageCaissePOS() {
       )}
 
       {/* ================================================================= */}
+      {/* MODALE D'ENCAISSEMENT CAISSE POS (SIMPLE & MIXTE MULTI-DEVISES)   */}
+      {/* ================================================================= */}
+      <ModaleEncaissementPOS
+        open={modaleEncaissementOuverte}
+        onClose={() => {
+          setModaleEncaissementOuverte(false);
+          setErreurModalEncaissement('');
+        }}
+        totalTicketCents={calculsPanier.totalCents}
+        deviseTicket={deviseTicket}
+        devisesDisponibles={devisesDisponibles}
+        obtenirTauxDeviseVersBase={obtenirTauxDeviseVersBase}
+        fxTxToBase={fxTxToBase}
+        categorieInitiale={
+          (optionPaiement === 'moncash' || optionPaiement === 'natcash'
+            ? 'mobile_money'
+            : optionPaiement === 'carte' ||
+                optionPaiement === 'virement' ||
+                optionPaiement === 'cheque' ||
+                optionPaiement === 'credit_client'
+              ? optionPaiement
+              : 'especes') as CategorieEncaissementPos
+        }
+        fournisseurMobileInitial={optionPaiement === 'natcash' ? 'natcash_agent' : 'moncash'}
+        modeMixteInitial={modeMixteModal}
+        clientSel={clientSel}
+        clientNomAffiche={clientSel?.name || p.clientComptoir}
+        creditClientAutorise={creditClientAutorise}
+        clientCreditInfo={clientCreditInfo}
+        bankAccounts={entreprise.bankAccounts || []}
+        compteBancaireId={compteBancaireId}
+        onChangeCompteBancaire={setCompteBancaireId}
+        noteTicket={noteTicket}
+        onChangeNoteTicket={setNoteTicket}
+        enLigne={enLigne}
+        encaissementEnCours={encaissementEnCours}
+        erreurExterne={erreurModalEncaissement}
+        peutPayerEnLigne={enLigne && panier.length > 0 && calculsPanier.totalCents > 0}
+        onOuvrirPaiementEnLigne={() => {
+          const stripeOn = Boolean(posOnlineGateways?.stripe?.enabled);
+          const paypalOn = Boolean(posOnlineGateways?.paypal?.enabled);
+          setPosOnlineMethod(stripeOn || !paypalOn ? 'carte_en_ligne' : 'paypal');
+          setPosOnlineTxId(genererIdTransactionPos());
+          void chargerPasserellesEnLignePos(deviseTicket);
+          setModalePaiementEnLignePosOuverte(true);
+        }}
+        onValiderEncaissement={(res) => encaisser(undefined, res)}
+      />
+
+      {/* ================================================================= */}
       {/* MODALE APERÇU & IMPRESSION TICKET THERMIQUE (58 mm / 80 mm)       */}
       {/* ================================================================= */}
       <Modale
@@ -5290,12 +5003,16 @@ export function PageCaissePOS() {
                                   {estDevDiff
                                     ? ` (${formaterMontant(pm.originalAmountCents, devP as CodeDevise)})`
                                     : ''}
-                                  {pm.reference ? ` · ${p.ticketRefLabel}: ${pm.reference}` : ''}
                                 </span>
                                 <span className="shrink-0">
                                   {formaterMontant(pm.amountCents, ticketAffiche.currency as CodeDevise)}
                                 </span>
                               </div>
+                              {pm.reference && (
+                                <div className="pl-2.5 text-[10px] text-slate-600 break-all">
+                                  {p.ticketRefLabel}: {pm.reference}
+                                </div>
+                              )}
                               {pm.method === 'especes' && (
                                 <div className="pl-2.5 text-[10px] text-slate-600 space-y-0.5">
                                   <div className="flex justify-between">

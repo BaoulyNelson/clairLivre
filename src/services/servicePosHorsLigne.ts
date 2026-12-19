@@ -974,7 +974,7 @@ export function genererHtmlTicketThermique(
             devP !== String(devise).toUpperCase() && p.originalAmountCents > 0
               ? ` (${formaterMontant(p.originalAmountCents, devP as CodeDevise)})`
               : '';
-          const refTexte = p.reference ? ` · ${libelles.refLabel || 'Réf.'}: ${p.reference}` : '';
+          const refTexte = p.reference ? `${libelles.refLabel || 'Réf.'}: ${p.reference}` : '';
           let detailEspecesHtml = '';
           if (p.method === 'especes') {
             const recuLigne = Math.max(0, p.amountCents || 0);
@@ -985,7 +985,10 @@ export function genererHtmlTicketThermique(
               <tr class="item-sub"><td class="muted">&nbsp;&nbsp;Monnaie rendue</td><td class="num muted">${echapperHtml(formaterMontant(monnaieLigne, devise))}</td></tr>
             `;
           }
-          return `<tr><td class="bold">${echapperHtml(`${etiquette}${detailDevise}${refTexte}`)}</td><td class="num bold">${echapperHtml(formaterMontant(p.amountCents, devise))}</td></tr>${detailEspecesHtml}`;
+          const refHtml = refTexte
+            ? `<tr class="item-sub"><td colspan="2" class="muted">&nbsp;&nbsp;${echapperHtml(refTexte)}</td></tr>`
+            : '';
+          return `<tr><td class="bold">${echapperHtml(`${etiquette}${detailDevise}`)}</td><td class="num bold">${echapperHtml(formaterMontant(p.amountCents, devise))}</td></tr>${refHtml}${detailEspecesHtml}`;
         })
         .join('')
     : `<tr><td class="bold">${echapperHtml(ticket.paymentChannelLabel)}</td><td class="num bold">${echapperHtml(formaterMontant(ticket.totalCents, devise))}</td></tr>${

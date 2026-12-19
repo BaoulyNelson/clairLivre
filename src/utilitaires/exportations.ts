@@ -646,6 +646,12 @@ export function genererPdfTicketThermique(
   tracerLigne(0.25, true);
 
   // Règlement & monnaie rendue
+  let resteMonnaiePdf = Math.max(0, ticket.changeDueCents || 0);
+  const totalEspecesRecuPdf = paiementsTicket
+    ? paiementsTicket
+        .filter((pm) => pm.method === 'especes')
+        .reduce((acc, pm) => acc + Math.max(0, pm.amountCents || 0), 0)
+    : ticket.amountTenderedCents || 0;
   if (paiementsTicket) {
     for (const p of paiementsTicket) {
       const etiquette = p.channelLabel || p.method;
@@ -654,13 +660,41 @@ export function genererPdfTicketThermique(
         devP !== String(devise).toUpperCase() && p.originalAmountCents > 0
           ? ` (${formaterMontant(p.originalAmountCents, devP as CodeDevise)})`
           : '';
-      const refTexte = p.reference ? ` · ${libelles.refLabel || 'Réf.'}: ${p.reference}` : '';
       ligneTotal(
-        `${etiquette}${detailDevise}${refTexte}`.slice(0, largeurMm === 58 ? 24 : 34),
+        `${etiquette}${detailDevise}`.slice(0, largeurMm === 58 ? 24 : 34),
         formaterMontant(p.amountCents, devise),
         true,
         fontSmall + 0.2
       );
+      if (p.reference) {
+        pdf.setFont('courier', 'normal');
+        pdf.setFontSize(Math.max(5.5, fontSmall - 0.5));
+        const refLignes = pdf.splitTextToSize(
+          normaliserTextePdf(`  ${libelles.refLabel || 'Réf.'}: ${p.reference}`),
+          largeurUtile
+        ) as string[];
+        for (const rl of refLignes) {
+          pdf.text(rl, marge, y);
+          y += pasLigne - 0.7;
+        }
+      }
+      if (p.method === 'especes') {
+        const recuLigne = Math.max(0, p.amountCents || 0);
+        const monnaieLigne = Math.min(recuLigne, resteMonnaiePdf);
+        resteMonnaiePdf = Math.max(0, resteMonnaiePdf - monnaieLigne);
+        ligneTotal(
+          '  Montant reçu',
+          formaterMontant(recuLigne, devise),
+          false,
+          Math.max(5.5, fontSmall - 0.3)
+        );
+        ligneTotal(
+          '  Monnaie rendue',
+          formaterMontant(monnaieLigne, devise),
+          false,
+          Math.max(5.5, fontSmall - 0.3)
+        );
+      }
     }
   } else {
     ligneTotal(
@@ -669,10 +703,24 @@ export function genererPdfTicketThermique(
       true,
       fontSmall + 0.3
     );
+    if (ticket.paymentMethod === 'especes') {
+      ligneTotal(
+        '  Montant reçu',
+        formaterMontant(ticket.amountTenderedCents, devise),
+        false,
+        Math.max(5.5, fontSmall - 0.3)
+      );
+      ligneTotal(
+        '  Monnaie rendue',
+        formaterMontant(ticket.changeDueCents, devise),
+        false,
+        Math.max(5.5, fontSmall - 0.3)
+      );
+    }
   }
   if (afficherRendu) {
-    ligneTotal(libelles.remis, formaterMontant(ticket.amountTenderedCents, devise), false, fontSmall + 0.3);
-    ligneTotal(libelles.rendu, formaterMontant(ticket.changeDueCents, devise), true, fontBase + 0.2);
+    ligneTotal('Total montant reçu', formaterMontant(totalEspecesRecuPdf, devise), true, fontSmall + 0.3);
+    ligneTotal('Total monnaie rendue', formaterMontant(ticket.changeDueCents, devise), true, fontBase + 0.1);
   }
   if ((ticket.creditBalanceCents || 0) > 0) {
     ligneTotal(
