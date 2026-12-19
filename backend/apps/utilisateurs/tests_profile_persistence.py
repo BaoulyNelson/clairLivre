@@ -45,3 +45,39 @@ class ProfileAvatarPersistenceTests(APITestCase):
         company = (workspace or {}).get("companies", {}).get(str(self.entreprise.id), {})
         found = next((u for u in company.get("users", []) if u.get("id") == str(self.user.id)), {})
         self.assertEqual(found.get("avatarDataUrl"), avatar)
+
+
+class SuperuserProfileAccessTests(APITestCase):
+    def setUp(self):
+        self.user = Utilisateur.objects.create_superuser(
+            email="platform.owner@audit.test",
+            username="platformowner",
+            password="PlatformOwner!2026",
+            full_name="Platform Owner",
+        )
+
+    def test_superuser_without_company_can_update_username_and_two_factor(self):
+        self.client.force_authenticate(user=self.user)
+        response = self.client.patch(
+            "/api/v1/auth/profil/",
+            {"username": "platformadmin", "twoFactorEnabled": True},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "platformadmin")
+        self.assertTrue(self.user.two_factor_enabled)
+        superusers = response.data["workspace"]["platformSuperusers"]
+        self.assertEqual(superusers[0]["username"], "platformadmin")
+        self.assertTrue(superusers[0]["twoFactorEnabled"])
+
+    def test_superuser_without_company_can_login_by_username(self):
+        response = self.client.post(
+            "/api/v1/auth/connexion/",
+            {"identifier": "platformowner", "password": "PlatformOwner!2026"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["currentUserId"], str(self.user.id))

@@ -1282,6 +1282,7 @@ def construire_superuser_snapshot(utilisateur: Any) -> dict[str, Any]:
         "isActive": bool(getattr(utilisateur, "is_active", True)),
         "authProvider": getattr(utilisateur, "auth_provider", "local") or "local",
         "hasUsablePassword": bool(utilisateur.has_usable_password()),
+        "twoFactorEnabled": bool(getattr(utilisateur, "two_factor_enabled", False)),
         "mustChangePassword": bool(getattr(utilisateur, "must_change_password", False)),
         "lastLoginAt": (
             utilisateur.last_login.isoformat() if getattr(utilisateur, "last_login", None) else now_iso
@@ -1290,6 +1291,13 @@ def construire_superuser_snapshot(utilisateur: Any) -> dict[str, Any]:
     username = (getattr(utilisateur, "username", "") or "").strip()
     if username:
         entry["username"] = username
+    phone = (getattr(utilisateur, "phone_e164", "") or getattr(utilisateur, "phone", "") or "").strip()
+    if phone:
+        entry["phone"] = phone
+        entry["phoneE164"] = getattr(utilisateur, "phone_e164", None) or phone
+    entry["phoneVerified"] = bool(getattr(utilisateur, "phone_verified", False))
+    if getattr(utilisateur, "phone_verified_at", None):
+        entry["phoneVerifiedAt"] = utilisateur.phone_verified_at.isoformat()
     avatar = (getattr(utilisateur, "avatar_data_url", "") or "").strip()
     if avatar:
         entry["avatarDataUrl"] = avatar

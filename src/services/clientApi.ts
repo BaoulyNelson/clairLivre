@@ -3424,6 +3424,7 @@ export const clientApi = {
       phone?: string;
       phoneE164?: string;
       phoneVerified?: boolean;
+      phoneVerifiedAt?: string;
       preferredLanguage?: CodeLangue;
       twoFactorEnabled?: boolean;
       authProvider?: 'local' | 'google' | 'phone';
@@ -3468,6 +3469,8 @@ export const clientApi = {
         phone: typeof d.phone === 'string' ? d.phone : undefined,
         phoneE164: typeof d.phone_e164 === 'string' ? d.phone_e164 : undefined,
         phoneVerified: Boolean(d.phone_verified),
+        phoneVerifiedAt:
+          typeof d.phone_verified_at === 'string' ? d.phone_verified_at : undefined,
         preferredLanguage: (typeof d.preferred_language === 'string'
           ? d.preferred_language
           : undefined) as CodeLangue | undefined,

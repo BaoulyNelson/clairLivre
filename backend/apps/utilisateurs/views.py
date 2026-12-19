@@ -3062,6 +3062,7 @@ class ProfilUtilisateurView(APIView):
             "avatarDataUrl": "avatar_data_url",
             "phoneE164": "phone_e164",
             "preferredLanguage": "preferred_language",
+            "twoFactorEnabled": "two_factor_enabled",
             "authProvider": "auth_provider",
             "googleEmail": "google_email",
         }
@@ -3090,6 +3091,12 @@ class ProfilUtilisateurView(APIView):
                     maj["name"] = (utilisateur.full_name or utilisateur.email or "").strip()
                     if utilisateur.username:
                         maj["username"] = utilisateur.username
+                    maj["twoFactorEnabled"] = bool(utilisateur.two_factor_enabled)
+                    if utilisateur.phone_e164:
+                        maj["phoneE164"] = utilisateur.phone_e164
+                    else:
+                        maj.pop("phoneE164", None)
+                    maj["phoneVerified"] = bool(utilisateur.phone_verified)
                     if utilisateur.avatar_data_url:
                         maj["avatarDataUrl"] = utilisateur.avatar_data_url
                     else:

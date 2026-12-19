@@ -34,6 +34,7 @@ import {
 } from '../composants/interface/ComposantsCommuns';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
 import { clientApi } from '../services/clientApi';
+import type { SuperutilisateurPlateforme } from '../services/serviceDonnees';
 import { LANGUES_SUPPORTEES, utiliserTraduction } from '../traductions';
 import type { CodeLangue } from '../types/comptabilite';
 import {
@@ -99,7 +100,7 @@ export function PageProfil() {
   const superuserTrouve = isSuperuser
     ? (workspace.platformSuperusers || []).find((u) => u.id === currentUserId)
     : undefined;
-  const superuserBase =
+  const superuserBase: SuperutilisateurPlateforme | undefined =
     superuserTrouve ||
     (estSuperuserSansDossier && currentUserId
       ? {
@@ -110,6 +111,9 @@ export function PageProfil() {
           isSuperuser: true,
           isStaff,
           isActive: true,
+          phoneE164: '',
+          phoneVerified: false,
+          twoFactorEnabled: false,
           authProvider: 'local' as const,
           hasUsablePassword: true,
         }
@@ -125,6 +129,9 @@ export function PageProfil() {
               jobTitle: profilSql.jobTitle ?? superuserBase.jobTitle,
               bio: profilSql.bio ?? superuserBase.bio,
               avatarDataUrl: profilSql.avatarDataUrl ?? superuserBase.avatarDataUrl,
+              phoneE164: profilSql.phoneE164 ?? superuserBase.phoneE164,
+              phoneVerified: profilSql.phoneVerified ?? superuserBase.phoneVerified,
+              twoFactorEnabled: profilSql.twoFactorEnabled ?? superuserBase.twoFactorEnabled,
               hasUsablePassword: profilSql.hasUsablePassword ?? superuserBase.hasUsablePassword,
               authProvider: profilSql.authProvider ?? superuserBase.authProvider,
               googleEmail: profilSql.googleEmail ?? superuserBase.googleEmail,
@@ -137,6 +144,7 @@ export function PageProfil() {
     : undefined;
   const entreprise = obtenirEntrepriseActive();
   const utilisateurBase = obtenirUtilisateurConnecte();
+  const profilSqlActif = profilSql?.id === currentUserId ? profilSql : null;
   const utilisateur =
     utilisateurBase && profilSql && profilSql.id === utilisateurBase.id
       ? {
@@ -153,6 +161,7 @@ export function PageProfil() {
           phone: profilSql.phone ?? utilisateurBase.phone,
           phoneE164: profilSql.phoneE164 ?? utilisateurBase.phoneE164,
           phoneVerified: profilSql.phoneVerified ?? utilisateurBase.phoneVerified,
+          phoneVerifiedAt: profilSql.phoneVerifiedAt ?? utilisateurBase.phoneVerifiedAt,
           preferredLanguage: profilSql.preferredLanguage ?? utilisateurBase.preferredLanguage,
           twoFactorEnabled: profilSql.twoFactorEnabled ?? utilisateurBase.twoFactorEnabled,
           authProvider: profilSql.authProvider ?? utilisateurBase.authProvider,
@@ -166,7 +175,9 @@ export function PageProfil() {
   const inputFichierRef = useRef<HTMLInputElement | null>(null);
   const paysRepliProfil = detecterPaysParDefautNavigateur();
   const telInitial = decomposerTelephoneInitial(
-    utilisateur?.phoneE164 || utilisateur?.phone,
+    profilSqlActif?.phoneE164 ||
+      profilSqlActif?.phone ||
+      (estSuperuserSansDossier ? superuserConnecte?.phoneE164 : utilisateur?.phoneE164 || utilisateur?.phone),
     paysRepliProfil
   );
 
@@ -190,7 +201,9 @@ export function PageProfil() {
   const [biographie, setBiographie] = useState(
     (estSuperuserSansDossier ? superuserConnecte?.bio : utilisateur?.bio) || ''
   );
-  const [deuxFacteurs, setDeuxFacteurs] = useState(Boolean(utilisateur?.twoFactorEnabled));
+  const [deuxFacteurs, setDeuxFacteurs] = useState(
+    Boolean(estSuperuserSansDossier ? superuserConnecte?.twoFactorEnabled : utilisateur?.twoFactorEnabled)
+  );
   const [defiVerifTel, setDefiVerifTel] = useState<{
     challengeId: string;
     maskedPhone: string;
@@ -227,6 +240,13 @@ export function PageProfil() {
       setNomUtilisateur(superuserConnecte.username || '');
       setFonction(superuserConnecte.jobTitle || '');
       setBiographie(superuserConnecte.bio || '');
+      const tel = decomposerTelephoneInitial(
+        profilSqlActif?.phoneE164 || profilSqlActif?.phone || superuserConnecte.phoneE164,
+        detecterPaysParDefautNavigateur()
+      );
+      setPaysTelephone(tel.country);
+      setNumeroTelephone(tel.digits);
+      setDeuxFacteurs(Boolean(superuserConnecte.twoFactorEnabled));
       return;
     }
     if (!utilisateur) return;
@@ -252,7 +272,22 @@ export function PageProfil() {
     setConfirmationMotDePasse('');
     setErreurMotDePasse(null);
     setRevoquerAutresSessions(false);
-  }, [estSuperuserSansDossier, profilSql?.id, profilSql?.email, superuserConnecte?.id, superuserConnecte?.email, utilisateur?.id, entreprise?.settings?.id, entreprise?.settings?.countryCode, entreprise?.settings?.language]);
+  }, [
+    estSuperuserSansDossier,
+    profilSql?.id,
+    profilSql?.email,
+    profilSql?.phone,
+    profilSql?.phoneE164,
+    profilSql?.twoFactorEnabled,
+    superuserConnecte?.id,
+    superuserConnecte?.email,
+    superuserConnecte?.phoneE164,
+    superuserConnecte?.twoFactorEnabled,
+    utilisateur?.id,
+    entreprise?.settings?.id,
+    entreprise?.settings?.countryCode,
+    entreprise?.settings?.language,
+  ]);
 
   const activiteUtilisateur = useMemo(() => {
     if (!utilisateur) return [];
@@ -430,6 +465,235 @@ export function PageProfil() {
     </Carte>
   ) : null;
 
+  const lancerVerificationTelephoneSms = async () => {
+    setErreurVerifTel(null);
+    const normTel = normaliserTelephoneE164(numeroTelephone, paysTelephone);
+    if (!normTel.ok) {
+      setErreurVerifTel(normTel.error);
+      return;
+    }
+    setVerifTelEnCours(true);
+    try {
+      const res = await demanderVerificationTelephoneProfil({
+        phone: normTel.e164,
+        countryCode: paysTelephone,
+      });
+      if (!res.ok || !res.challengeId) {
+        setErreurVerifTel(res.error || pr.errEnvoiSms);
+        return;
+      }
+      const maintenant = Date.now();
+      const expSec = res.expiresInSeconds || 300;
+      const resendSec = res.resendCooldownSeconds || 60;
+      setDefiVerifTel({
+        challengeId: res.challengeId,
+        maskedPhone: res.maskedPhone || normTel.e164,
+        phoneE164: res.phoneE164 || normTel.e164,
+        expiresAtMs: maintenant + expSec * 1000,
+        resendAvailableAtMs: maintenant + resendSec * 1000,
+      });
+      setCodeOtpProfil('');
+      setProfilSql((prev) =>
+        prev
+          ? {
+              ...prev,
+              phone: normTel.e164,
+              phoneE164: normTel.e164,
+              phoneVerified: false,
+              phoneVerifiedAt: undefined,
+            }
+          : prev
+      );
+    } finally {
+      setVerifTelEnCours(false);
+    }
+  };
+
+  const confirmerCodeSmsProfil = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!defiVerifTel) return;
+    setErreurVerifTel(null);
+    setVerifTelEnCours(true);
+    try {
+      const res = await confirmerVerificationTelephoneProfil({
+        challengeId: defiVerifTel.challengeId,
+        code: codeOtpProfil,
+      });
+      if (!res.ok) {
+        setErreurVerifTel(res.error || pr.errCodeSmsInvalide);
+        return;
+      }
+      const phoneVerifiedAt = res.phoneVerifiedAt || new Date().toISOString();
+      setProfilSql((prev) =>
+        prev
+          ? {
+              ...prev,
+              phone: defiVerifTel.phoneE164,
+              phoneE164: defiVerifTel.phoneE164,
+              phoneVerified: true,
+              phoneVerifiedAt,
+            }
+          : prev
+      );
+      setDefiVerifTel(null);
+      setCodeOtpProfil('');
+    } finally {
+      setVerifTelEnCours(false);
+    }
+  };
+
+  const telephoneE164Enregistre =
+    profilSqlActif?.phoneE164 ||
+    (estSuperuserSansDossier ? superuserConnecte?.phoneE164 : utilisateur?.phoneE164);
+  const telephoneBrutEnregistre = profilSqlActif?.phone || utilisateur?.phone;
+  const telephoneVerifie =
+    profilSqlActif?.phoneVerified ??
+    (estSuperuserSansDossier ? superuserConnecte?.phoneVerified : utilisateur?.phoneVerified);
+  const telephoneVerifieLe = profilSqlActif?.phoneVerifiedAt || utilisateur?.phoneVerifiedAt;
+  const carteVerificationTelephone = (
+    <Carte title={pr.telVerifTitre} subtitle={pr.telVerifSousTitre}>
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
+          <div className="flex items-center gap-2">
+            {telephoneVerifie ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  {pr.numeroVerifiePrefix}{' '}
+                  <span className="font-mono">{telephoneE164Enregistre}</span>
+                </span>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  {telephoneE164Enregistre || telephoneBrutEnregistre
+                    ? t(pr.numeroEnregistreNonVerifie, {
+                        tel: telephoneE164Enregistre || telephoneBrutEnregistre || '',
+                      })
+                    : pr.aucunNumeroVerifie}
+                </span>
+              </>
+            )}
+          </div>
+          {telephoneVerifieLe && telephoneVerifie && (
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              {t(pr.verifieLe, { date: formaterDateFr(telephoneVerifieLe) })}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+          <div className="flex-1">
+            <ChampTelephoneInternational
+              id="profil-tel"
+              label={pr.telMobileLabel}
+              countryCode={paysTelephone}
+              value={numeroTelephone}
+              onChangeCountry={setPaysTelephone}
+              onChangeValue={setNumeroTelephone}
+              hint={pr.telHint}
+            />
+          </div>
+          <div className="sm:pb-5">
+            <BoutonSecondaire
+              type="button"
+              disabled={verifTelEnCours || !numeroTelephone.trim()}
+              onClick={() => void lancerVerificationTelephoneSms()}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              {verifTelEnCours ? pr.envoiEnCours : pr.verifierParSms}
+            </BoutonSecondaire>
+          </div>
+        </div>
+
+        {defiVerifTel && (
+          <form
+            onSubmit={confirmerCodeSmsProfil}
+            className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-3"
+          >
+            <div className="text-xs text-slate-700 dark:text-slate-200">
+              {pr.saisirCodeSmsPrefix}{' '}
+              <strong className="font-mono">{defiVerifTel.maskedPhone}</strong>.{' '}
+              <span className="font-mono text-slate-500 dark:text-slate-400">
+                (
+                {Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) > 0
+                  ? t(pr.valideDuree, {
+                      duree: `${Math.floor(
+                        Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) /
+                          60
+                      )}:${String(
+                        Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) %
+                          60
+                      ).padStart(2, '0')}`,
+                    })
+                  : pr.expire}
+                )
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                id="profil-tel-otp"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                required
+                value={codeOtpProfil}
+                onChange={(e) => setCodeOtpProfil(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="000000"
+                className="w-40 px-3 py-2 text-sm font-mono tracking-[0.3em] text-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <BoutonPrincipal
+                type="submit"
+                disabled={verifTelEnCours || codeOtpProfil.length !== 6}
+              >
+                <Check className="w-4 h-4" /> {pr.confirmerCodeBtn}
+              </BoutonPrincipal>
+              <button
+                type="button"
+                disabled={
+                  verifTelEnCours ||
+                  Math.max(0, Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)) >
+                    0
+                }
+                onClick={() => void lancerVerificationTelephoneSms()}
+                className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 px-2 py-1 cursor-pointer"
+              >
+                {Math.max(0, Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)) >
+                0
+                  ? t(pr.renvoyerDans, {
+                      sec: Math.max(
+                        0,
+                        Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)
+                      ),
+                    })
+                  : pr.renvoyerCode}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDefiVerifTel(null);
+                  setCodeOtpProfil('');
+                  setErreurVerifTel(null);
+                }}
+                className="text-xs text-slate-500 hover:underline px-2 py-1 cursor-pointer"
+              >
+                {pr.annuler}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {erreurVerifTel && (
+          <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
+            {erreurVerifTel}
+          </div>
+        )}
+      </div>
+    </Carte>
+  );
+
   if (estSuperuserSansDossier && superuserConnecte) {
     const taillePhotoSuKo = estimerTailleDataUrlKo(superuserConnecte.avatarDataUrl);
 
@@ -472,11 +736,41 @@ export function PageProfil() {
         });
         return;
       }
-      await majProfilSuperuserPlateforme({
+      const usernameCourant = (superuserConnecte.username || '').trim();
+      let usernameModifie: string | undefined;
+      if (nomUtilisateur.trim() !== usernameCourant || !usernameCourant) {
+        const usernameValide = validerNomUtilisateur(nomUtilisateur);
+        if (!usernameValide.ok) {
+          afficherNotification({
+            title: pr.errUsernameInvalide,
+            description: usernameValide.error,
+            variant: 'erreur',
+          });
+          return;
+        }
+        usernameModifie = usernameValide.username;
+      }
+      const enregistre = await mettreAJourProfilUtilisateur(superuserConnecte.id, {
         name: nom.trim(),
-        jobTitle: fonction.trim(),
-        bio: biographie.trim(),
+        ...(usernameModifie !== undefined ? { username: usernameModifie } : {}),
+        jobTitle: fonction.trim() || undefined,
+        bio: biographie.trim() || undefined,
+        twoFactorEnabled: deuxFacteurs,
       });
+      if (enregistre) {
+        setProfilSql((prev) =>
+          prev
+            ? {
+                ...prev,
+                name: nom.trim(),
+              ...(usernameModifie !== undefined ? { username: usernameModifie } : {}),
+                jobTitle: fonction.trim(),
+                bio: biographie.trim(),
+                twoFactorEnabled: deuxFacteurs,
+              }
+            : prev
+        );
+      }
     };
 
     return (
@@ -685,6 +979,24 @@ export function PageProfil() {
                 </div>
 
                 <div>
+                  <label
+                    htmlFor="profil-su-username"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    {pr.usernameLabel}
+                  </label>
+                  <input
+                    id="profil-su-username"
+                    type="text"
+                    required
+                    value={nomUtilisateur}
+                    onChange={(e) => setNomUtilisateur(e.target.value)}
+                    placeholder={pr.usernamePlaceholder}
+                    className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                     {pr.bioSuLabel}
                   </label>
@@ -697,6 +1009,24 @@ export function PageProfil() {
                   />
                 </div>
 
+                <label className="flex items-center gap-2.5 text-xs cursor-pointer select-none pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={deuxFacteurs}
+                    onChange={(e) => setDeuxFacteurs(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <KeyRound className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      {pr.twoFaTitre}
+                    </strong>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      {pr.twoFaDesc}
+                    </span>
+                  </span>
+                </label>
+
                 <div className="flex justify-end pt-2">
                   <BoutonPrincipal type="submit">
                     <Check className="w-4 h-4" /> {pr.enregistrerModifications}
@@ -705,6 +1035,7 @@ export function PageProfil() {
               </form>
             </Carte>
 
+            {carteVerificationTelephone}
             {blocCarteMotDePasse}
           </div>
         </div>
@@ -833,60 +1164,6 @@ export function PageProfil() {
       preferredLanguage: languePreferee,
     });
     definirLangueInterface(languePreferee);
-  };
-
-  const lancerVerificationTelephoneSms = async () => {
-    setErreurVerifTel(null);
-    const normTel = normaliserTelephoneE164(numeroTelephone, paysTelephone);
-    if (!normTel.ok) {
-      setErreurVerifTel(normTel.error);
-      return;
-    }
-    setVerifTelEnCours(true);
-    try {
-      const res = await demanderVerificationTelephoneProfil({
-        phone: normTel.e164,
-        countryCode: paysTelephone,
-      });
-      if (!res.ok || !res.challengeId) {
-        setErreurVerifTel(res.error || pr.errEnvoiSms);
-        return;
-      }
-      const maintenant = Date.now();
-      const expSec = res.expiresInSeconds || 300;
-      const resendSec = res.resendCooldownSeconds || 60;
-      setDefiVerifTel({
-        challengeId: res.challengeId,
-        maskedPhone: res.maskedPhone || normTel.e164,
-        phoneE164: res.phoneE164 || normTel.e164,
-        expiresAtMs: maintenant + expSec * 1000,
-        resendAvailableAtMs: maintenant + resendSec * 1000,
-      });
-      setCodeOtpProfil('');
-    } finally {
-      setVerifTelEnCours(false);
-    }
-  };
-
-  const confirmerCodeSmsProfil = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!defiVerifTel) return;
-    setErreurVerifTel(null);
-    setVerifTelEnCours(true);
-    try {
-      const res = await confirmerVerificationTelephoneProfil({
-        challengeId: defiVerifTel.challengeId,
-        code: codeOtpProfil,
-      });
-      if (!res.ok) {
-        setErreurVerifTel(res.error || pr.errCodeSmsInvalide);
-        return;
-      }
-      setDefiVerifTel(null);
-      setCodeOtpProfil('');
-    } finally {
-      setVerifTelEnCours(false);
-    }
   };
 
   const abonnement = entreprise?.subscription;
@@ -1257,140 +1534,7 @@ export function PageProfil() {
             </form>
           </Carte>
 
-          <Carte
-            title={pr.telVerifTitre}
-            subtitle={pr.telVerifSousTitre}
-          >
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs">
-                <div className="flex items-center gap-2">
-                  {utilisateur.phoneVerified ? (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                        {pr.numeroVerifiePrefix} <span className="font-mono">{utilisateur.phoneE164}</span>
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
-                      <span className="font-semibold text-slate-700 dark:text-slate-300">
-                        {utilisateur.phoneE164 || utilisateur.phone
-                          ? t(pr.numeroEnregistreNonVerifie, { tel: utilisateur.phoneE164 || utilisateur.phone || '' })
-                          : pr.aucunNumeroVerifie}
-                      </span>
-                    </>
-                  )}
-                </div>
-                {utilisateur.phoneVerifiedAt && utilisateur.phoneVerified && (
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {t(pr.verifieLe, { date: formaterDateFr(utilisateur.phoneVerifiedAt) })}
-                  </span>
-                )}
-              </div>
-
-              <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-                <div className="flex-1">
-                  <ChampTelephoneInternational
-                    id="profil-tel"
-                    label={pr.telMobileLabel}
-                    countryCode={paysTelephone}
-                    value={numeroTelephone}
-                    onChangeCountry={setPaysTelephone}
-                    onChangeValue={setNumeroTelephone}
-                    hint={pr.telHint}
-                  />
-                </div>
-                <div className="sm:pb-5">
-                  <BoutonSecondaire
-                    type="button"
-                    disabled={verifTelEnCours || !numeroTelephone.trim()}
-                    onClick={() => void lancerVerificationTelephoneSms()}
-                  >
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    {verifTelEnCours ? pr.envoiEnCours : pr.verifierParSms}
-                  </BoutonSecondaire>
-                </div>
-              </div>
-
-              {defiVerifTel && (
-                <form
-                  onSubmit={confirmerCodeSmsProfil}
-                  className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 space-y-3"
-                >
-                  <div className="text-xs text-slate-700 dark:text-slate-200">
-                    {pr.saisirCodeSmsPrefix}{' '}
-                    <strong className="font-mono">{defiVerifTel.maskedPhone}</strong>.{' '}
-                    <span className="font-mono text-slate-500 dark:text-slate-400">
-                      (
-                      {Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) > 0
-                        ? t(pr.valideDuree, {
-                            duree: `${Math.floor(
-                              Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) / 60
-                            )}:${String(
-                              Math.max(0, Math.ceil((defiVerifTel.expiresAtMs - maintenantMs) / 1000)) % 60
-                            ).padStart(2, '0')}`,
-                          })
-                        : pr.expire}
-                      )
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <input
-                      id="profil-tel-otp"
-                      type="text"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      required
-                      value={codeOtpProfil}
-                      onChange={(e) => setCodeOtpProfil(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="000000"
-                      className="w-40 px-3 py-2 text-sm font-mono tracking-[0.3em] text-center rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    />
-                    <BoutonPrincipal type="submit" disabled={verifTelEnCours || codeOtpProfil.length !== 6}>
-                      <Check className="w-4 h-4" /> {pr.confirmerCodeBtn}
-                    </BoutonPrincipal>
-                    <button
-                      type="button"
-                      disabled={
-                        verifTelEnCours ||
-                        Math.max(0, Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)) > 0
-                      }
-                      onClick={() => void lancerVerificationTelephoneSms()}
-                      className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 px-2 py-1 cursor-pointer"
-                    >
-                      {Math.max(0, Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)) > 0
-                        ? t(pr.renvoyerDans, {
-                            sec: Math.max(
-                              0,
-                              Math.ceil((defiVerifTel.resendAvailableAtMs - maintenantMs) / 1000)
-                            ),
-                          })
-                        : pr.renvoyerCode}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDefiVerifTel(null);
-                        setCodeOtpProfil('');
-                        setErreurVerifTel(null);
-                      }}
-                      className="text-xs text-slate-500 hover:underline px-2 py-1 cursor-pointer"
-                    >
-                      {pr.annuler}
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              {erreurVerifTel && (
-                <div className="p-2.5 rounded-lg border border-red-200 dark:border-red-900/70 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-                  {erreurVerifTel}
-                </div>
-              )}
-            </div>
-          </Carte>
+          {carteVerificationTelephone}
 
           {blocCarteMotDePasse}
 

@@ -951,7 +951,7 @@ export interface EtatMagasinApplication {
         | 'preferredLanguage'
       >
     >
-  ) => void;
+  ) => Promise<boolean>;
   creerInvitationUtilisateur: (parametres: {
     recipientName?: string;
     email: string;

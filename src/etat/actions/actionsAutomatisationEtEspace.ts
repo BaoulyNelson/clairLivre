@@ -271,7 +271,7 @@ export function creerActionsAutomatisationEtEspace(
       });
     },
 
-    mettreAJourProfilUtilisateur: (utilisateurId, modifs) => {
+    mettreAJourProfilUtilisateur: async (utilisateurId, modifs) => {
       const etatInitial = ctx.lireEtat();
       const estSoi = utilisateurId === etatInitial.currentUserId;
       const wsPrecedent = etatInitial.workspace;
@@ -310,9 +310,15 @@ export function creerActionsAutomatisationEtEspace(
             ? {
                 ...su,
                 ...(modifs.name ? { name: modifs.name } : {}),
+                ...(modifs.username !== undefined ? { username: modifs.username } : {}),
                 ...('jobTitle' in modifs ? { jobTitle: modifs.jobTitle } : {}),
                 ...('bio' in modifs ? { bio: modifs.bio } : {}),
                 ...('avatarDataUrl' in modifs ? { avatarDataUrl: modifs.avatarDataUrl } : {}),
+                ...('phoneE164' in modifs ? { phoneE164: modifs.phoneE164 } : {}),
+                ...('phoneVerified' in modifs ? { phoneVerified: modifs.phoneVerified } : {}),
+                ...('twoFactorEnabled' in modifs
+                  ? { twoFactorEnabled: modifs.twoFactorEnabled }
+                  : {}),
               }
             : su
         );
@@ -355,47 +361,46 @@ export function creerActionsAutomatisationEtEspace(
           ...(modifs.googleEmail !== undefined ? { googleEmail: modifs.googleEmail } : {}),
         };
 
-        void clientApi.majProfilUtilisateur(payloadApi).then((res) => {
-          if (!res.ok) {
-            if (ctx.lireEtat().workspace === wsOptimiste) {
-              ctx.ecrireEtat({ workspace: wsPrecedent });
-            }
-            ctx.lireEtat().afficherNotification({
-              title: 'Profil non enregistré',
-              description: res.error,
-              variant: 'erreur',
-            });
-            return;
+        const res = await clientApi.majProfilUtilisateur(payloadApi);
+        if (!res.ok) {
+          if (ctx.lireEtat().workspace === wsOptimiste) {
+            ctx.ecrireEtat({ workspace: wsPrecedent });
           }
-          const avatarServeur =
-            typeof res.user?.avatarDataUrl === 'string'
-              ? res.user.avatarDataUrl
-              : typeof res.user?.avatar_data_url === 'string'
-                ? res.user.avatar_data_url
-                : undefined;
-          const nomServeur =
-            typeof res.user?.full_name === 'string'
-              ? res.user.full_name
-              : typeof res.user?.name === 'string'
-                ? res.user.name
-                : undefined;
-          ctx.ecrireEtat({
-            ...(res.workspace ? { workspace: res.workspace } : {}),
-            ...(avatarServeur !== undefined ? { currentUserAvatarDataUrl: avatarServeur } : {}),
-            ...(nomServeur ? { currentUserName: nomServeur } : {}),
+          ctx.lireEtat().afficherNotification({
+            title: 'Profil non enregistré',
+            description: res.error,
+            variant: 'erreur',
           });
-          if (ctx.lireEtat().platformAdminOverview) {
-            void ctx.lireEtat().chargerApercuPlateformeAdmin();
-          }
-          if (nomMisAJour) {
-            ctx.lireEtat().afficherNotification({
-              title: obtenirDictionnaire().notifications.profilMisAJour,
-              description: traduire('notifications.modifsPourNom', { nom: nomMisAJour }),
-              variant: 'succes',
-            });
-          }
+          return false;
+        }
+        const avatarServeur =
+          typeof res.user?.avatarDataUrl === 'string'
+            ? res.user.avatarDataUrl
+            : typeof res.user?.avatar_data_url === 'string'
+              ? res.user.avatar_data_url
+              : undefined;
+        const nomServeur =
+          typeof res.user?.full_name === 'string'
+            ? res.user.full_name
+            : typeof res.user?.name === 'string'
+              ? res.user.name
+              : undefined;
+        ctx.ecrireEtat({
+          ...(res.workspace ? { workspace: res.workspace } : {}),
+          ...(avatarServeur !== undefined ? { currentUserAvatarDataUrl: avatarServeur } : {}),
+          ...(nomServeur ? { currentUserName: nomServeur } : {}),
         });
-        return;
+        if (ctx.lireEtat().platformAdminOverview) {
+          void ctx.lireEtat().chargerApercuPlateformeAdmin();
+        }
+        if (nomMisAJour) {
+          ctx.lireEtat().afficherNotification({
+            title: obtenirDictionnaire().notifications.profilMisAJour,
+            description: traduire('notifications.modifsPourNom', { nom: nomMisAJour }),
+            variant: 'succes',
+          });
+        }
+        return true;
       }
 
       let nomMisAJour = '';
@@ -446,6 +451,7 @@ export function creerActionsAutomatisationEtEspace(
           variant: 'succes',
         });
       }
+      return true;
     },
 
     creerInvitationUtilisateur: async ({ recipientName, email, role, customPermissions }) => {

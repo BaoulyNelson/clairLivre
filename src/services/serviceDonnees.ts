@@ -63,6 +63,11 @@ export interface SuperutilisateurPlateforme {
   jobTitle?: string;
   bio?: string;
   avatarDataUrl?: string;
+  phone?: string;
+  phoneE164?: string;
+  phoneVerified?: boolean;
+  phoneVerifiedAt?: string;
+  twoFactorEnabled?: boolean;
   isSuperuser: boolean;
   isStaff?: boolean;
   isActive: boolean;
