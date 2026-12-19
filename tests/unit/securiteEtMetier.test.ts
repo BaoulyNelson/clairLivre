@@ -24,6 +24,7 @@ import {
   normaliserEmailCanonique,
   normaliserNifComparaison,
   obtenirAlertePreExpiration,
+  resoudreChoixDepuisLegacy,
   verifierAccesFonctionnalite,
 } from '../../src/services/serviceAbonnement';
 import {
@@ -185,31 +186,55 @@ describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
     assert.equal(normaliserNifComparaison('007-921-114-5'), '0079211145');
   });
 
-  it('marque hasUsedTrial et trialUsedAt de façon permanente au démarrage et à l’expiration', () => {
+  it('configure Gratuit limité comme essai unique de 30 jours et verrouille définitivement après expiration', () => {
     const plans = construirePlansAbonnementParDefaut('2026-01-01T00:00:00.000Z', 'USD');
+    const planGratuit = plans.find((p) => p.code === 'gratuit_limite')!;
     const planPro = plans.find((p) => p.code === 'pro')!;
-    const devisRes = calculerDevisSouscription({
+
+    // Formule Pro PME : aucun essai gratuit autorisé
+    assert.equal(planPro.trialEligible, false);
+    assert.equal(planPro.trialDurationDays, 0);
+    const devisProEssai = calculerDevisSouscription({
       plan: planPro,
       modality: 'essai',
       billingCycle: 'mensuel',
       nowIso: '2026-01-01T00:00:00.000Z',
     });
+    assert.equal(devisProEssai.ok, false);
+
+    // Gratuit limité : essai unique de 30 jours avec date d'expiration explicite
+    assert.equal(planGratuit.trialEligible, true);
+    assert.equal(planGratuit.trialDurationDays, 30);
+    const devisRes = calculerDevisSouscription({
+      plan: planGratuit,
+      modality: 'gratuit',
+      billingCycle: 'aucun',
+      nowIso: '2026-01-01T00:00:00.000Z',
+    });
     assert.equal(devisRes.ok, true);
     if (!devisRes.ok) return;
+    assert.equal(devisRes.devis.trialDays, 30);
+    assert.equal(devisRes.devis.trialEndDate, '2026-01-31T00:00:00.000Z');
+    assert.equal(devisRes.devis.endOrRenewalDate, '2026-01-31T00:00:00.000Z');
 
-    const { subscription: subEssai } = creerAbonnementInitial({
+    const { subscription: subGratuit } = creerAbonnementInitial({
       companyId: 'comp_trial',
-      plan: planPro,
+      plan: planGratuit,
       devis: devisRes.devis,
       actorName: 'Owner',
       nowIso: '2026-01-01T00:00:00.000Z',
     });
-    assert.equal(subEssai.hasUsedTrial, true);
-    assert.equal(subEssai.trialUsedAt, '2026-01-01T00:00:00.000Z');
+    assert.equal(subGratuit.status, 'essai');
+    assert.equal(subGratuit.planCode, 'gratuit_limite');
+    assert.equal(subGratuit.hasUsedTrial, true);
+    assert.equal(subGratuit.trialUsedAt, '2026-01-01T00:00:00.000Z');
+    assert.equal(subGratuit.trialEndAt, '2026-01-31T00:00:00.000Z');
+    assert.equal(estAbonnementVerrouille(subGratuit, '2026-01-15T00:00:00.000Z'), false);
+    assert.equal(estAbonnementVerrouille(subGratuit, '2026-01-31T00:00:01.000Z'), true);
 
     const exp = evaluerExpirationAbonnement({
-      subscription: subEssai,
-      nowIso: '2026-03-01T00:00:00.000Z',
+      subscription: subGratuit,
+      nowIso: '2026-02-01T00:00:00.000Z',
     });
     assert.equal(exp.changed, true);
     assert.equal(exp.subscription.status, 'expire');
@@ -221,38 +246,43 @@ describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
     assert.equal(eligExp.alreadyUsed, true);
   });
 
-  it('refuse la relance après passage sur Gratuit limité si l’historique ou le serveur indique un essai consommé', () => {
-    const plans = construirePlansAbonnementParDefaut('2026-01-01T00:00:00.000Z', 'USD');
-    const planGratuit = plans.find((p) => p.code === 'gratuit_limite')!;
-    const devisRes = calculerDevisSouscription({
-      plan: planGratuit,
-      modality: 'gratuit',
-      billingCycle: 'aucun',
-      nowIso: '2026-02-01T00:00:00.000Z',
-    });
-    assert.equal(devisRes.ok, true);
-    if (!devisRes.ok) return;
-
-    const { subscription: subGratuit } = creerAbonnementInitial({
+  it('refuse la relance si l’historique ou le serveur indique un essai consommé', () => {
+    const subSansEssai = {
+      id: 'sub_comp_free',
       companyId: 'comp_free',
-      plan: planGratuit,
-      devis: devisRes.devis,
-      actorName: 'Owner',
-      nowIso: '2026-02-01T00:00:00.000Z',
-    });
-    assert.equal(evaluerEssaiDejaUtiliseLocal({ subscription: subGratuit }).eligible, true);
+      planCode: 'gratuit_limite',
+      planNameSnapshot: 'Gratuit limité',
+      status: 'gratuit' as const,
+      modality: 'gratuit' as const,
+      billingCycle: 'aucun' as const,
+      unitPriceCentsSnapshot: 0,
+      currencySnapshot: 'USD',
+      trialDaysSnapshot: 0,
+      startedAt: '2026-02-01T00:00:00.000Z',
+      trialStartAt: null,
+      trialEndAt: null,
+      currentPeriodStart: '2026-02-01T00:00:00.000Z',
+      currentPeriodEnd: null,
+      nextBillingAt: null,
+      autoRenew: false,
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+      expirationNotifiedAt: null,
+      updatedAt: '2026-02-01T00:00:00.000Z',
+    };
+    assert.equal(evaluerEssaiDejaUtiliseLocal({ subscription: subSansEssai }).eligible, true);
 
     const viaHist = evaluerEssaiDejaUtiliseLocal({
-      subscription: subGratuit,
+      subscription: subSansEssai,
       history: [
         {
           id: 'h1',
           companyId: 'comp_free',
-          subscriptionId: subGratuit.id,
+          subscriptionId: subSansEssai.id,
           action: 'essai_demarre',
-          newPlanCode: 'pro',
+          newPlanCode: 'gratuit_limite',
           newStatus: 'essai',
-          newCycle: 'mensuel',
+          newCycle: 'aucun',
           amountCents: 0,
           currency: 'USD',
           actorName: 'Owner',
@@ -265,7 +295,7 @@ describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
     assert.equal(viaHist.reason, 'history_used');
 
     const viaServeur = evaluerEssaiDejaUtiliseLocal({
-      subscription: subGratuit,
+      subscription: subSansEssai,
       serverEligibility: {
         eligible: false,
         alreadyUsed: true,
@@ -277,6 +307,29 @@ describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
     });
     assert.equal(viaServeur.eligible, false);
     assert.equal(viaServeur.scope, 'account');
+  });
+
+  it('résout Gratuit limité par défaut et force achat direct sur Formule Pro PME (sans essai)', () => {
+    assert.deepEqual(resoudreChoixDepuisLegacy({}), {
+      planCode: 'gratuit_limite',
+      modality: 'gratuit',
+      billingCycle: 'aucun',
+    });
+    assert.deepEqual(resoudreChoixDepuisLegacy({ planCode: 'pro', modality: 'essai' }), {
+      planCode: 'pro',
+      modality: 'achat',
+      billingCycle: 'mensuel',
+    });
+    assert.deepEqual(resoudreChoixDepuisLegacy({ planCode: 'pro', billingCycle: 'annuel' }), {
+      planCode: 'pro',
+      modality: 'achat',
+      billingCycle: 'annuel',
+    });
+    assert.deepEqual(resoudreChoixDepuisLegacy({ planTier: 'essai_30j' }), {
+      planCode: 'gratuit_limite',
+      modality: 'gratuit',
+      billingCycle: 'aucun',
+    });
   });
 });
 
@@ -538,7 +591,7 @@ describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email
     }).subscription;
   };
 
-  it('évalue correctement les alertes pour les forfaits payants actifs et ignore le forfait gratuit', () => {
+  it('évalue correctement les alertes pour Gratuit limité (30 jours) et les forfaits payants actifs', () => {
     const subGratuit = creerSubTest(
       'c-free',
       'gratuit_limite',
@@ -546,10 +599,13 @@ describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email
       'aucun',
       '2026-06-01T00:00:00.000Z'
     );
-    const alerteGratuit = obtenirAlertePreExpiration(subGratuit, '2026-07-01T00:00:00.000Z');
-    assert.equal(alerteGratuit.isWarning, false);
-    assert.equal(alerteGratuit.isUnder24Hours, false);
-    assert.equal(alerteGratuit.dueDate, null);
+    const alerteGratuit12h = obtenirAlertePreExpiration(subGratuit, '2026-06-30T12:00:00.000Z');
+    assert.equal(alerteGratuit12h.isWarning, true);
+    assert.equal(alerteGratuit12h.isUnder24Hours, true);
+    assert.equal(alerteGratuit12h.dueDate, '2026-07-01T00:00:00.000Z');
+
+    const alerteGratuitExpiree = obtenirAlertePreExpiration(subGratuit, '2026-07-01T00:00:01.000Z');
+    assert.equal(alerteGratuitExpiree.isExpired, true);
 
     const subPayant = {
       ...creerSubTest('c-pro', 'pro', 'achat', 'mensuel', '2026-06-01T12:00:00.000Z'),
@@ -582,7 +638,7 @@ describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email
     assert.equal(formaterCompteAReboursMs(86_399_000), '23:59:59');
   });
 
-  it('déclenche le courriel Jour-J une seule fois par date d’échéance quel que soit le forfait', () => {
+  it('déclenche le courriel Jour-J une seule fois par date d’échéance pour Gratuit limité et Pro PME', () => {
     const subGratuit = creerSubTest(
       'c-free',
       'gratuit_limite',
@@ -590,20 +646,14 @@ describe('Alertes d’échéance multi-forfaits, compte à rebours 24 h et email
       'aucun',
       '2026-06-01T00:00:00.000Z'
     );
-    assert.equal(doitEnvoyerEmailJourJ(subGratuit, '2026-07-01T10:00:00.000Z').shouldSend, false);
-
-    const subEssai = {
-      ...creerSubTest('c-trial', 'pro', 'essai', 'aucun', '2026-06-01T00:00:00.000Z'),
-      trialEndAt: '2026-06-15T18:00:00.000Z',
-    };
-    assert.equal(doitEnvoyerEmailJourJ(subEssai, '2026-06-14T23:59:59.000Z').shouldSend, false);
-    const evalEssaiJourJ = doitEnvoyerEmailJourJ(subEssai, '2026-06-15T08:00:00.000Z');
-    assert.equal(evalEssaiJourJ.shouldSend, true);
-    assert.equal(evalEssaiJourJ.dueDateKey, '2026-06-15');
+    assert.equal(doitEnvoyerEmailJourJ(subGratuit, '2026-06-30T23:59:59.000Z').shouldSend, false);
+    const evalGratuitJourJ = doitEnvoyerEmailJourJ(subGratuit, '2026-07-01T08:00:00.000Z');
+    assert.equal(evalGratuitJourJ.shouldSend, true);
+    assert.equal(evalGratuitJourJ.dueDateKey, '2026-07-01');
     assert.equal(
       doitEnvoyerEmailJourJ(
-        { ...subEssai, expirationEmailSentForDate: '2026-06-15' },
-        '2026-06-15T19:00:00.000Z'
+        { ...subGratuit, expirationEmailSentForDate: '2026-07-01' },
+        '2026-07-01T19:00:00.000Z'
       ).shouldSend,
       false
     );

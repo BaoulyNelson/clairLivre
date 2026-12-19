@@ -37,7 +37,12 @@
       .fine-print { font-size: .92rem; }
       .callout { background: #ecfdf5; border-left: 4px solid #059669; border-radius: 8px; padding: 16px 18px; margin: 24px 0; }
       .site-footer { background: #fff; border-top: 1px solid #e2e8f0; }
-      .site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; padding: 22px 0; color: #64748b; font-size: .9rem; }
+      .site-footer-payments { width: min(1080px, calc(100% - 32px)); margin: 0 auto; padding: 18px 0 14px; border-bottom: 1px solid #f1f5f9; }
+      .site-footer-payments-label { display: block; font-size: .78rem; font-weight: 600; color: #475569; margin-bottom: 10px; }
+      .site-footer-payments-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .payment-badge { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 40px; padding: 0 7px; border-radius: 6px; border: 1px solid #e2e8f0; background: #fff; }
+      .payment-badge img { height: 15px; width: auto; max-width: 52px; object-fit: contain; display: block; }
+      .site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; padding: 18px 0 22px; color: #64748b; font-size: .9rem; }
       .site-footer a { margin-right: 14px; }
       @media (max-width: 640px) {
         .site-header-inner { align-items: flex-start; flex-direction: column; padding: 16px 0; }
@@ -63,6 +68,22 @@
       {% block content %}{% endblock %}
     </main>
     <footer class="site-footer">
+      <div class="site-footer-payments">
+        <span class="site-footer-payments-label">Moyens de paiement acceptés</span>
+        <div class="site-footer-payments-list">
+          <span class="payment-badge" title="Visa"><img src="/visa.svg" alt="Visa"></span>
+          <span class="payment-badge" title="Mastercard"><img src="/mastercard.svg" alt="Mastercard"></span>
+          <span class="payment-badge" title="American Express"><img src="/amex.svg" alt="American Express"></span>
+          <span class="payment-badge" title="PayPal"><img src="/paypal.svg" alt="PayPal"></span>
+          <span class="payment-badge" title="Apple Pay"><img src="/apple-pay.svg" alt="Apple Pay"></span>
+          <span class="payment-badge" title="Google Pay"><img src="/google-pay.svg" alt="Google Pay"></span>
+          <span class="payment-badge" title="MonCash"><img src="/moncash.svg" alt="MonCash"></span>
+          <span class="payment-badge" title="NatCash"><img src="/natcash.svg" alt="NatCash"></span>
+          <span class="payment-badge" title="Sogebank"><img src="/sogebank-gds.svg" alt="Sogebank"></span>
+          <span class="payment-badge" title="Unibank"><img src="/unibank-usd.svg" alt="Unibank"></span>
+          <span class="payment-badge" title="Zelle"><img src="/zelle-usd.svg" alt="Zelle"></span>
+        </div>
+      </div>
       <div class="site-footer-inner">
         <span>ClairLivre — Comptabilité &amp; gestion d'entreprise</span>
         <span>

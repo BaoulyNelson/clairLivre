@@ -33,14 +33,9 @@ import {
   Modale,
 } from '../interface/ComposantsCommuns';
 import {
-  LogoAmexSvg,
-  LogoApplePaySvg,
-  LogoGooglePaySvg,
   LogoMarqueEnLigneSvg,
-  LogoMastercardSvg,
   LogoPayPalSvg,
   LogoVisaSvg,
-  WordmarkMoyenPaiementSvg,
 } from './LogosPaiementSvg';
 
 export function LogoMoyenPaiement({
@@ -170,6 +165,138 @@ export function BadgesReseauxPaiement({
   );
 }
 
+const LOGOS_METHODES_ACCEPTEES: Array<{ id: string; label: string; src: string }> = [
+  { id: 'visa', label: 'Visa', src: '/visa.svg' },
+  { id: 'mastercard', label: 'Mastercard', src: '/mastercard.svg' },
+  { id: 'amex', label: 'American Express', src: '/amex.svg' },
+  { id: 'paypal', label: 'PayPal', src: '/paypal.svg' },
+  { id: 'apple_pay', label: 'Apple Pay', src: '/apple-pay.svg' },
+  { id: 'google_pay', label: 'Google Pay', src: '/google-pay.svg' },
+  { id: 'moncash', label: 'MonCash', src: '/moncash.svg' },
+  { id: 'natcash', label: 'NatCash', src: '/natcash.svg' },
+  { id: 'sogebank', label: 'Sogebank', src: '/sogebank-gds.svg' },
+  { id: 'unibank', label: 'Unibank', src: '/unibank-usd.svg' },
+  { id: 'zelle', label: 'Zelle', src: '/zelle-usd.svg' },
+];
+
+export function BandeauMethodesAcceptees({
+  label,
+  size = 'sm',
+  align = 'start',
+  className = '',
+}: {
+  label?: string;
+  size?: 'xs' | 'sm';
+  align?: 'start' | 'end' | 'center';
+  className?: string;
+}) {
+  const tileClass = size === 'xs' ? 'h-6 px-1.5 min-w-[36px]' : 'h-7 px-2 min-w-[44px]';
+  const imgClass = size === 'xs' ? 'h-3.5 max-w-[44px]' : 'h-4 max-w-[54px]';
+  const alignClass =
+    align === 'end' ? 'justify-end' : align === 'center' ? 'justify-center' : 'justify-start';
+
+  return (
+    <div className={`space-y-2 ${className}`}>
+      {label && (
+        <div
+          className={`text-[11px] font-semibold text-slate-600 dark:text-slate-400 ${
+            align === 'end' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left'
+          }`}
+        >
+          {label}
+        </div>
+      )}
+      <div className={`flex flex-wrap items-center gap-1.5 ${alignClass}`}>
+        {LOGOS_METHODES_ACCEPTEES.map((item) => (
+          <span
+            key={item.id}
+            title={item.label}
+            className={`inline-flex items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 bg-white shrink-0 ${tileClass}`}
+          >
+            <img
+              src={item.src}
+              alt={item.label}
+              referrerPolicy="no-referrer"
+              className={`${imgClass} w-auto object-contain`}
+            />
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ApercuCartePaiement({
+  holderName,
+  mode = 'card',
+}: {
+  holderName?: string;
+  mode?: 'card' | 'paypal';
+}) {
+  const { dict } = utiliserTraduction();
+  const pd = dict.paiementsEtDons;
+  const titulaire = (holderName || 'CLAIRLIVRE').trim().toUpperCase();
+
+  return (
+    <div className="space-y-2.5">
+      <div
+        className={`relative overflow-hidden rounded-2xl p-5 text-white shadow-md aspect-[1.586/1] flex flex-col justify-between ${
+          mode === 'paypal'
+            ? 'bg-gradient-to-br from-[#001F5B] via-[#003087] to-[#005EA6]'
+            : 'bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950'
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-emerald-400/15 blur-2xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-14 -left-10 w-40 h-40 rounded-full bg-sky-400/10 blur-2xl"
+        />
+
+        <div className="relative flex items-center justify-between gap-2">
+          <div className="w-10 h-7 rounded-md bg-gradient-to-br from-amber-200 via-amber-400 to-amber-500 border border-amber-100/60 shadow-inner" />
+          <span className="inline-flex items-center justify-center rounded-md bg-white px-2 py-1 shadow-sm">
+            {mode === 'paypal' ? (
+              <LogoPayPalSvg className="h-3.5 w-auto" />
+            ) : (
+              <LogoVisaSvg className="h-3.5 w-auto" />
+            )}
+          </span>
+        </div>
+
+        <div className="relative font-mono tabular-nums text-base sm:text-lg tracking-[0.18em] text-slate-100/95">
+          {mode === 'paypal' ? 'PAYPAL CHECKOUT' : '••••  ••••  ••••  ••••'}
+        </div>
+
+        <div className="relative flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <div className="text-[10px] tracking-wide text-slate-300/80">
+              {pd.titulaireCarteLabel}
+            </div>
+            <div className="text-xs font-semibold tracking-wider text-white truncate max-w-[190px]">
+              {titulaire}
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-[10px] tracking-wide text-slate-300/80">
+              {pd.expireLabel}
+            </div>
+            <div className="font-mono tabular-nums text-xs font-semibold text-white">
+              {mode === 'paypal' ? 'USD' : 'MM/AA'}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+        {pd.apercuCarteNote}
+      </p>
+    </div>
+  );
+}
+
 type TuileEnLigne = 'card' | 'paypal' | 'apple_pay' | 'google_pay';
 
 export function SelecteurPasserellesEnLigne({
@@ -217,12 +344,19 @@ export function SelecteurPasserellesEnLigne({
         ? 'grid-cols-2 sm:grid-cols-3'
         : 'grid-cols-1 sm:grid-cols-2';
 
+  const classeTuile = (actif: boolean) =>
+    `p-3 rounded-xl text-left transition-colors cursor-pointer flex flex-col justify-between gap-2 min-h-[72px] ${
+      actif
+        ? 'border-2 border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30'
+        : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
+    }`;
+
   return (
     <div className="space-y-2">
       {showSectionHeader && (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-            {pd.groupeEnLigneTitre}
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            {pd.groupeEnLigneTitre} (USD)
           </span>
           {amountLabel && (
             <span className="text-xs font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
@@ -241,24 +375,35 @@ export function SelecteurPasserellesEnLigne({
               onSelect('carte_en_ligne');
             }}
             aria-pressed={estCarteSelectionnee('card')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[76px] ${
-              estCarteSelectionnee('card')
-                ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/40'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
-            }`}
+            className={classeTuile(estCarteSelectionnee('card'))}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <div className="inline-flex items-center gap-1 bg-white rounded px-1 py-0.5 border border-slate-200/80 dark:border-slate-700">
-                <LogoVisaSvg className="h-3 w-auto" />
-                <LogoMastercardSvg className="h-3 w-auto" />
-                <LogoAmexSvg className="h-3 w-auto" />
+              <div className="inline-flex items-center gap-1.5">
+                <img
+                  src="/visa.svg"
+                  alt="Visa"
+                  referrerPolicy="no-referrer"
+                  className="h-4 w-auto object-contain"
+                />
+                <img
+                  src="/mastercard.svg"
+                  alt="Mastercard"
+                  referrerPolicy="no-referrer"
+                  className="h-4 w-auto object-contain"
+                />
+                <img
+                  src="/amex.svg"
+                  alt="Amex"
+                  referrerPolicy="no-referrer"
+                  className="h-4 w-auto object-contain hidden sm:inline-block"
+                />
               </div>
               {estCarteSelectionnee('card') && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
                 {pd.tuileCarteBancaire}
               </div>
               {stripeNote && (
@@ -278,22 +423,21 @@ export function SelecteurPasserellesEnLigne({
               onSelect('paypal');
             }}
             aria-pressed={estPaypalSelectionne}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[76px] ${
-              estPaypalSelectionne
-                ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/40'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
-            }`}
+            className={classeTuile(estPaypalSelectionne)}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <span className="inline-flex items-center bg-white rounded px-1.5 py-0.5 border border-slate-200/80 dark:border-slate-700">
-                <LogoPayPalSvg className="h-3.5 w-auto" />
-              </span>
+              <img
+                src="/paypal.svg"
+                alt="PayPal"
+                referrerPolicy="no-referrer"
+                className="h-4 w-auto object-contain dark:bg-white dark:rounded dark:px-1"
+              />
               {estPaypalSelectionne && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
                 {pd.tuilePaypal}
               </div>
               {paypalNote && (
@@ -313,20 +457,21 @@ export function SelecteurPasserellesEnLigne({
               onSelect('carte_en_ligne');
             }}
             aria-pressed={estCarteSelectionnee('apple_pay')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[76px] ${
-              estCarteSelectionnee('apple_pay')
-                ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/40'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
-            }`}
+            className={classeTuile(estCarteSelectionnee('apple_pay'))}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <LogoApplePaySvg className="h-5 w-auto" />
+              <img
+                src="/apple-pay.svg"
+                alt="Apple Pay"
+                referrerPolicy="no-referrer"
+                className="h-4 w-auto object-contain"
+              />
               {estCarteSelectionnee('apple_pay') && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
                 {pd.tuileApplePay}
               </div>
               {stripeNote && (
@@ -346,20 +491,21 @@ export function SelecteurPasserellesEnLigne({
               onSelect('carte_en_ligne');
             }}
             aria-pressed={estCarteSelectionnee('google_pay')}
-            className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2.5 min-h-[76px] ${
-              estCarteSelectionnee('google_pay')
-                ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/40'
-                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
-            }`}
+            className={classeTuile(estCarteSelectionnee('google_pay'))}
           >
             <div className="flex items-center justify-between gap-1.5">
-              <LogoGooglePaySvg className="h-5 w-auto" />
+              <img
+                src="/google-pay.svg"
+                alt="Google Pay"
+                referrerPolicy="no-referrer"
+                className="h-4 w-auto object-contain"
+              />
               {estCarteSelectionnee('google_pay') && (
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               )}
             </div>
             <div>
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 leading-tight whitespace-nowrap truncate">
                 {pd.tuileGooglePay}
               </div>
               {stripeNote && (
@@ -428,20 +574,18 @@ export function GrilleMoyensPaiement({
 
       <div className="space-y-2">
         {inclureEnLigne && (
-          <div className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {pd.groupeLocalTitre}
           </div>
         )}
         <div
           className={`grid grid-cols-1 ${
-            compact ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-3'
+            compact ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-3'
           } gap-2.5`}
         >
           {moyensLocaux.map((moyen) => {
             const actif = moyen.code === selectedCode;
             const conv = calculerConversionPaiement(baseAmountCents, baseCurrency, moyen);
-            const estConversion =
-              conv.convertedCurrency.toUpperCase() !== baseCurrency.toUpperCase();
 
             return (
               <button
@@ -449,53 +593,44 @@ export function GrilleMoyensPaiement({
                 type="button"
                 onClick={() => onSelect(moyen.code)}
                 aria-pressed={actif}
-                className={`text-left p-3 rounded-xl border transition-all flex flex-col justify-between gap-2.5 cursor-pointer ${
+                className={`text-left p-3 rounded-xl transition-colors flex flex-col justify-between gap-2 cursor-pointer min-h-[88px] ${
                   actif
-                    ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/40'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
+                    ? 'border-2 border-emerald-600 bg-emerald-50/40 dark:bg-emerald-950/30'
+                    : 'border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex w-28 h-6 items-center justify-center bg-white rounded-md px-1.5 py-0.5 border border-slate-200/80 dark:border-slate-700">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="inline-flex h-6 items-center justify-start dark:bg-white dark:rounded dark:px-1 dark:py-0.5">
                     <img
                       src={moyen.logoUrl}
                       alt={moyen.name}
-                      className="max-w-24 max-h-5 object-contain"
+                      referrerPolicy="no-referrer"
+                      className="h-5 max-w-[76px] w-auto object-contain"
                     />
                   </span>
-                  {actif ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  ) : (
-                    <span className="text-[10px] font-mono font-semibold text-slate-400 dark:text-slate-500">
-                      {moyen.currency}
-                    </span>
+                  {actif && (
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   )}
                 </div>
 
-                <div>
-                  <div className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-tight">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-xs text-slate-900 dark:text-slate-100 leading-tight truncate">
                     {moyen.name}
                   </div>
-                  {moyen.requiresAgentApproval && (
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">
-                      {moyen.actionLabel}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    {estConversion ? moyen.rateDisplay : conv.convertedCurrency.toUpperCase()}
-                  </span>
-                  {baseAmountCents > 0 && (
-                    <span className="text-xs font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
-                      {formaterMontantDeviseSimple(
-                        conv.convertedAmountCents,
-                        conv.convertedCurrency,
-                        langue
-                      )}
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-1.5 gap-y-0.5">
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      {moyen.rateDisplay}
                     </span>
-                  )}
+                    {baseAmountCents > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                        {formaterMontantDeviseSimple(
+                          conv.convertedAmountCents,
+                          conv.convertedCurrency,
+                          langue
+                        )}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </button>
             );

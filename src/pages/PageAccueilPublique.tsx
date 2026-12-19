@@ -45,6 +45,7 @@ import {
 } from '../composants/interface/ComposantsCommuns';
 import { IndicateurRobustesseMotDePasse } from '../composants/interface/IndicateurRobustesseMotDePasse';
 import { BoutonInstallerPwa } from '../composants/pwa/ComposantsPwa';
+import { BandeauMethodesAcceptees } from '../composants/paiement/ElementsPaiement';
 import { ModaleDonPlateforme } from '../composants/paiement/ModaleDonPlateforme';
 import { listerDevises, libelleDeviseSelonLangue } from '../configuration/devises';
 import {
@@ -281,9 +282,9 @@ export function PageAccueilPublique({
   const [insMoisExercice, setInsMoisExercice] = useState<number>(packNavigateurInitial.fiscalYearStartMonth);
   const [insNif, setInsNif] = useState('');
   const [insRegionalTouched, setInsRegionalTouched] = useState(false);
-  const [insPlanCode, setInsPlanCode] = useState<string>('pro');
-  const [insModalite, setInsModalite] = useState<ModaliteSouscription>('essai');
-  const [insFrequence, setInsFrequence] = useState<FrequenceFacturation>('mensuel');
+  const [insPlanCode, setInsPlanCode] = useState<string>('gratuit_limite');
+  const [insModalite, setInsModalite] = useState<ModaliteSouscription>('gratuit');
+  const [insFrequence, setInsFrequence] = useState<FrequenceFacturation>('aucun');
   const [insDevis, setInsDevis] = useState<DevisSouscription | null>(null);
   const [inscriptionEnCours, setInscriptionEnCours] = useState(false);
   const [ins2FA, setIns2FA] = useState(false);
@@ -1157,11 +1158,13 @@ export function PageAccueilPublique({
     const estGratuit = insPlanCode === 'gratuit_limite';
     const planTierCompat: 'essai_30j' | 'gratuit_limite' | 'pro' = estGratuit
       ? 'gratuit_limite'
-      : insModalite === 'essai'
-        ? 'essai_30j'
-        : 'pro';
-    const modaliteEnvoi: ModaliteSouscription = estGratuit ? 'gratuit' : insModalite;
-    const frequenceEnvoi: FrequenceFacturation = estGratuit ? 'aucun' : insFrequence;
+      : 'pro';
+    const modaliteEnvoi: ModaliteSouscription = estGratuit ? 'gratuit' : 'achat';
+    const frequenceEnvoi: FrequenceFacturation = estGratuit
+      ? 'aucun'
+      : insFrequence === 'annuel'
+        ? 'annuel'
+        : 'mensuel';
 
     if (!estGratuit && modaliteEnvoi === 'achat' && insDevis && !insDevis.pricingConfigured) {
       setErreurInscription(tr.acces.insErrTarif);
@@ -2924,7 +2927,6 @@ export function PageAccueilPublique({
                                       disabled={
                                         inscriptionEnCours ||
                                         (insPlanCode !== 'gratuit_limite' &&
-                                          insModalite === 'achat' &&
                                           Boolean(insDevis && !insDevis.pricingConfigured))
                                       }
                                     >
@@ -2932,9 +2934,7 @@ export function PageAccueilPublique({
                                         ? tr.acces.insCreationEnCours
                                         : insPlanCode === 'gratuit_limite'
                                           ? tr.acces.insCreerGratuit
-                                          : insModalite === 'essai'
-                                            ? tr.acces.insDemarrerEssai
-                                            : tr.acces.insCreerEtPayer}{' '}
+                                          : tr.acces.insCreerEtPayer}{' '}
                                       <ArrowRight className="w-4 h-4" />
                                     </BoutonPrincipal>
                                   )}
@@ -3436,7 +3436,14 @@ export function PageAccueilPublique({
             </div>
           </div>
 
-          <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-10 pt-6 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <BandeauMethodesAcceptees
+              label={dict.paiementsEtDons.moyensPaiementAcceptes}
+              size="xs"
+            />
+          </div>
+
+          <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
             <div>{plateformeCopyright}</div>
             <div className="flex flex-wrap items-center gap-4">
               <a href="/mentions-legales/" className="hover:text-slate-800 dark:hover:text-slate-200">

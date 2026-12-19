@@ -30,8 +30,10 @@ import {
   EntetePage,
 } from '../composants/interface/ComposantsCommuns';
 import {
+  ApercuCartePaiement,
   ApercuRecuPaiementModal,
   BadgesReseauxPaiement,
+  BandeauMethodesAcceptees,
   BoutonCopier,
   CarteCoordonneesMoyen,
   GrilleMoyensPaiement,
@@ -547,12 +549,12 @@ export function PageAbonnement() {
 
   const gererChangementForfait = async () => {
     const estGratuit = selectedPlanCode === 'gratuit_limite';
-    const mod: ModaliteSouscription = estGratuit
-      ? 'gratuit'
-      : selectedModality === 'essai' && !eligibiliteEssaiDossier.eligible
-        ? 'achat'
-        : selectedModality;
-    const cycle: FrequenceFacturation = estGratuit ? 'aucun' : selectedCycle;
+    const mod: ModaliteSouscription = estGratuit ? 'gratuit' : 'achat';
+    const cycle: FrequenceFacturation = estGratuit
+      ? 'aucun'
+      : selectedCycle === 'annuel'
+        ? 'annuel'
+        : 'mensuel';
 
     if (!estGratuit && mod === 'achat' && devisSelection && !devisSelection.pricingConfigured) {
       afficherNotification({
@@ -882,13 +884,37 @@ export function PageAbonnement() {
         />
       </div>
 
-      {/* Paiement en attente / Finalisation avec les moyens de paiement en ligne + locaux */}
+      {/* Paiement en attente / Finalisation avec mise en page 2 colonnes façon checkout sécurisé */}
       {blocPaiementVisible && (
-        <div ref={blocPaiementRef}>
-          <Carte
-            title={ab.cartePaiementTitre}
-            subtitle={pda.cartePaiementSousTitre}
-            action={
+        <div ref={blocPaiementRef} className="space-y-4">
+          {/* En-tête de section + bande des moyens de paiement acceptés */}
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                {ab.cartePaiementTitre}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                {pda.cartePaiementSousTitre}
+              </p>
+            </div>
+            <BandeauMethodesAcceptees
+              size="xs"
+              align="end"
+              className="shrink-0 lg:max-w-[380px]"
+            />
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+            {/* Barre supérieure du checkout sécurisé */}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60">
+              <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {t('paiementsEtDons.paiementSecuriseEnTete', {
+                    platform: plateforme.platformName || 'ClairLivre',
+                  })}
+                </span>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 {paiementEnAttente && (
                   <BoutonSecondaire
@@ -925,168 +951,186 @@ export function PageAbonnement() {
                   )
                 )}
               </div>
-            }
-          >
-            <div className="space-y-5 text-xs">
+            </div>
+
+            <div className="text-xs">
               {paiementEnAttente && conversionAttente ? (
                 <>
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                    {/* Colonne gauche : Récapitulatif + Coordonnées copiables / Sécurité */}
-                    <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-4">
-                      <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 space-y-3.5">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div className="space-y-1 min-w-0">
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                              {ab.referenceTransaction}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">
-                                {paiementEnAttente.transactionReference}
-                              </span>
-                              <BoutonCopier valeur={paiementEnAttente.transactionReference} compact />
-                            </div>
-                          </div>
-                          <BadgeStatut status={paiementEnAttente.status} />
-                        </div>
-
-                        <dl className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-slate-500 dark:text-slate-400">
-                              {ab.forfaitViseLabel}
-                            </dt>
-                            <dd className="font-semibold text-slate-900 dark:text-slate-100 text-right">
-                              {libelleForfaitLocalise(
-                                dict.abonnementSelecteur.plansDefaults,
-                                paiementEnAttente.planCode,
-                                paiementEnAttente.planNameSnapshot || paiementEnAttente.planName
-                              )}{' '}
-                              ({libelleCycle(ab, paiementEnAttente.billingCycle)})
-                            </dd>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-slate-500 dark:text-slate-400">
-                              {pda.moyenSelectionne}
-                            </dt>
-                            <dd className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                              <LogoMoyenPaiement moyen={moyenSelectionne} taille="xs" />
-                              <span className="truncate">{moyenSelectionne.name}</span>
-                            </dd>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2">
-                            <dt className="text-slate-500 dark:text-slate-400">
-                              {pd.tauxChangeApplique}
-                            </dt>
-                            <dd className="font-mono font-medium text-slate-700 dark:text-slate-200">
-                              {conversionAttente.convertedCurrency.toUpperCase() ===
-                              paiementEnAttente.currency.toUpperCase()
-                                ? ab.memeDeviseLabel
-                                : moyenSelectionne.rateDisplay}
-                            </dd>
-                          </div>
-
-                          <div className="flex items-baseline justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                            <dt className="font-bold text-slate-900 dark:text-slate-100">
-                              {pd.montantAEnvoyer}
-                            </dt>
-                            <dd className="text-right">
-                              <div className="font-mono tabular-nums font-bold text-base text-emerald-700 dark:text-emerald-400">
-                                {formaterMontantDeviseSimple(
-                                  conversionAttente.convertedAmountCents,
-                                  conversionAttente.convertedCurrency,
-                                  langue
-                                )}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                    {/* Colonne gauche : Récapitulatif + Carte / Coordonnées */}
+                    <div className="lg:col-span-5 p-5 sm:p-6 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 flex flex-col justify-between gap-5">
+                      <div className="space-y-5">
+                        <div className="space-y-3.5">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="space-y-1 min-w-0">
+                              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                {ab.referenceTransaction}
                               </div>
-                              {conversionAttente.convertedCurrency.toUpperCase() !==
-                                paiementEnAttente.currency.toUpperCase() && (
-                                <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                                  {pd.baseLabel} :{' '}
-                                  {formaterMontantAbonnement(
-                                    paiementEnAttente.amountCents,
-                                    paiementEnAttente.currency
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">
+                                  {paiementEnAttente.transactionReference}
+                                </span>
+                                <BoutonCopier valeur={paiementEnAttente.transactionReference} compact />
+                              </div>
+                            </div>
+                            <BadgeStatut status={paiementEnAttente.status} />
+                          </div>
+
+                          <dl className="space-y-2.5 pt-3.5 border-t border-slate-200 dark:border-slate-800 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <dt className="text-slate-500 dark:text-slate-400">
+                                {ab.forfaitViseLabel}
+                              </dt>
+                              <dd className="font-semibold text-slate-900 dark:text-slate-100 text-right">
+                                {libelleForfaitLocalise(
+                                  dict.abonnementSelecteur.plansDefaults,
+                                  paiementEnAttente.planCode,
+                                  paiementEnAttente.planNameSnapshot || paiementEnAttente.planName
+                                )}{' '}
+                                ({libelleCycle(ab, paiementEnAttente.billingCycle)})
+                              </dd>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <dt className="text-slate-500 dark:text-slate-400">
+                                {pda.moyenSelectionne}
+                              </dt>
+                              <dd className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                                <LogoMoyenPaiement moyen={moyenSelectionne} taille="xs" />
+                                <span className="truncate">{moyenSelectionne.name}</span>
+                              </dd>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <dt className="text-slate-500 dark:text-slate-400">
+                                {pd.tauxChangeApplique}
+                              </dt>
+                              <dd className="font-mono tabular-nums font-medium text-slate-700 dark:text-slate-200">
+                                {conversionAttente.convertedCurrency.toUpperCase() ===
+                                paiementEnAttente.currency.toUpperCase()
+                                  ? ab.memeDeviseLabel
+                                  : moyenSelectionne.rateDisplay}
+                              </dd>
+                            </div>
+
+                            <div className="flex items-baseline justify-between gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                              <dt className="font-bold text-sm text-slate-900 dark:text-slate-100">
+                                {pd.montantAEnvoyer}
+                              </dt>
+                              <dd className="text-right">
+                                <div className="font-mono tabular-nums font-bold text-lg text-emerald-700 dark:text-emerald-400">
+                                  {formaterMontantDeviseSimple(
+                                    conversionAttente.convertedAmountCents,
+                                    conversionAttente.convertedCurrency,
+                                    langue
                                   )}
                                 </div>
-                              )}
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-
-                      {paiementEnAttente.status === 'EN_VERIFICATION' && (
-                        <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/35 text-sky-900 dark:text-sky-100 space-y-2.5">
-                          <div className="flex items-start gap-2.5 min-w-0">
-                            <CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
-                            <div className="min-w-0">
-                              <div className="font-bold">{pda.preuveTransmiseTitre}</div>
-                              <div className="text-[11px] mt-0.5 text-sky-800 dark:text-sky-200">
-                                {pda.moyenCol} :{' '}
-                                <strong>
-                                  {trouverMoyenPaiement(paiementEnAttente.paymentMethod, langue)
-                                    ?.name ||
-                                    paiementEnAttente.provider ||
-                                    moyenSelectionne.name}
-                                </strong>{' '}
-                                · {pd.refCourte}{' '}
-                                <code className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900 font-mono font-bold">
-                                  {paiementEnAttente.proofReference ||
-                                    paiementEnAttente.providerTransactionId}
-                                </code>
-                                {paiementEnAttente.proofSubmittedAt && (
-                                  <span>
-                                    {' '}
-                                    ·{' '}
-                                    {t('paiementsEtDons.abonnement.envoyeeLe', {
-                                      date: formaterDateTimeFr(paiementEnAttente.proofSubmittedAt),
-                                    })}
-                                  </span>
+                                {conversionAttente.convertedCurrency.toUpperCase() !==
+                                  paiementEnAttente.currency.toUpperCase() && (
+                                  <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                    {pd.baseLabel} :{' '}
+                                    {formaterMontantAbonnement(
+                                      paiementEnAttente.amountCents,
+                                      paiementEnAttente.currency
+                                    )}
+                                  </div>
                                 )}
+                              </dd>
+                            </div>
+                          </dl>
+                        </div>
+
+                        {paiementEnAttente.status === 'EN_VERIFICATION' && (
+                          <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-950/35 text-sky-900 dark:text-sky-100 space-y-2.5">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <CheckCircle2 className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+                              <div className="min-w-0">
+                                <div className="font-bold">{pda.preuveTransmiseTitre}</div>
+                                <div className="text-[11px] mt-0.5 text-sky-800 dark:text-sky-200">
+                                  {pda.moyenCol} :{' '}
+                                  <strong>
+                                    {trouverMoyenPaiement(paiementEnAttente.paymentMethod, langue)
+                                      ?.name ||
+                                      paiementEnAttente.provider ||
+                                      moyenSelectionne.name}
+                                  </strong>{' '}
+                                  · {pd.refCourte}{' '}
+                                  <code className="px-1.5 py-0.5 rounded bg-sky-100 dark:bg-sky-900 font-mono font-bold">
+                                    {paiementEnAttente.proofReference ||
+                                      paiementEnAttente.providerTransactionId}
+                                  </code>
+                                  {paiementEnAttente.proofSubmittedAt && (
+                                    <span>
+                                      {' '}
+                                      ·{' '}
+                                      {t('paiementsEtDons.abonnement.envoyeeLe', {
+                                        date: formaterDateTimeFr(paiementEnAttente.proofSubmittedAt),
+                                      })}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
+                            <BoutonSecondaire
+                              onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
+                            >
+                              <Receipt className="w-3.5 h-3.5" /> {pd.voirRecu}
+                            </BoutonSecondaire>
                           </div>
-                          <BoutonSecondaire
-                            onClick={() => setRecuActif(construireDonneesRecu(paiementEnAttente))}
-                          >
-                            <Receipt className="w-3.5 h-3.5" /> {pd.voirRecu}
-                          </BoutonSecondaire>
-                        </div>
-                      )}
+                        )}
 
-                      {selectedMethodCode &&
-                        (estMoyenEnLigne ? (
-                          <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 p-4 space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-900 dark:text-slate-100">
-                                {moyenSelectionne.name}
-                              </span>
-                              {moyenSelectionne.acceptedBrands && (
-                                <BadgesReseauxPaiement
-                                  brands={moyenSelectionne.acceptedBrands}
-                                  size="xs"
-                                />
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed flex items-start gap-2">
-                              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                              <span>{pda.securitePciNote}</span>
-                            </p>
-                          </div>
-                        ) : (
-                          <CarteCoordonneesMoyen
-                            moyen={moyenSelectionne}
-                            referenceMemo={paiementEnAttente.transactionReference}
-                            convertedAmountCents={conversionAttente.convertedAmountCents}
-                            convertedCurrency={conversionAttente.convertedCurrency}
-                          />
-                        ))}
+                        {selectedMethodCode &&
+                          (estMoyenEnLigne ? (
+                            <ApercuCartePaiement
+                              holderName={currentUserName || entreprise.settings.name}
+                              mode={selectedMethodCode === 'paypal' ? 'paypal' : 'card'}
+                            />
+                          ) : (
+                            <CarteCoordonneesMoyen
+                              moyen={moyenSelectionne}
+                              referenceMemo={paiementEnAttente.transactionReference}
+                              convertedAmountCents={conversionAttente.convertedAmountCents}
+                              convertedCurrency={conversionAttente.convertedCurrency}
+                            />
+                          ))}
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{pda.securitePciNote}</span>
+                      </div>
                     </div>
 
-                    {/* Colonne droite : Sélection 2 groupes + Règlement / Preuve */}
-                    <div className="lg:col-span-7 space-y-5">
+                    {/* Colonne droite : 1. Informations client · 2. Mode de paiement · Action */}
+                    <div className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+                      <div className="space-y-2.5">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {pd.infosClientTitre}
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {pd.nomCompletLabel}
+                            </span>
+                            <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {currentUserName || entreprise.settings.name}
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {pd.courrielLabel}
+                            </span>
+                            <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {entreprise.settings.email || '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                            {pda.etape1TitreAvecEnLigne}
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            {pd.modePaiementTitre}
                           </h3>
                           <button
                             type="button"
@@ -1326,7 +1370,7 @@ export function PageAbonnement() {
 
                   {/* Validation superadmin plateforme (approbation manuelle des preuves en production) */}
                   {estAdminPlateforme && (
-                    <div className="p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
+                    <div className="mx-5 sm:mx-6 mb-5 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] font-medium text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
                         <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                         {pda.superadminNote}
@@ -1361,7 +1405,7 @@ export function PageAbonnement() {
 
                   {/* Simulation dev / test (strictement désactivée en production côté serveur) */}
                   {estProprietaire && gateway.devSimulationAllowed && (
-                    <div className="pt-3 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                    <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2">
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         {ab.envDevActif}{' '}
                         {t('paiementsEtDons.abonnement.devSimDetail', {
@@ -1387,61 +1431,124 @@ export function PageAbonnement() {
                 </>
               ) : (
                 estProprietaire && (
-                  <div className="space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="text-slate-600 dark:text-slate-300">
-                        {dernierPaiementRefuse
-                          ? ab.aucuneTentativeActiveRefuse
-                          : ab.aucuneTentativeActive}
-                      </p>
-                      <BoutonPrincipal
-                        disabled={!selectedMethodCode}
-                        onClick={() =>
-                          void initierPaiementAbonnementAction({
-                            planCode: ciblePaiementSansTransaction.planCode,
-                            billingCycle: ciblePaiementSansTransaction.billingCycle,
-                            paymentMethod: selectedMethodCode,
-                          })
-                        }
-                      >
-                        <CreditCard className="w-3.5 h-3.5" />{' '}
-                        {dernierPaiementRefuse ? ab.reessayerPaiement : ab.initierPaiement}
-                      </BoutonPrincipal>
-                    </div>
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <h3 className="font-bold text-slate-900 dark:text-slate-100">
-                          {pda.etape1TitreAvecEnLigne}
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => setAfficherToutesCoordonnees((v) => !v)}
-                          className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                        >
-                          {afficherToutesCoordonnees
-                            ? pd.masquerRepertoire
-                            : pd.afficherToutesCoordonnees}
-                        </button>
+                  <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
+                    {/* Colonne gauche : Aperçu forfait & sécurité */}
+                    <div className="lg:col-span-5 p-5 sm:p-6 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/30 flex flex-col justify-between gap-5">
+                      <div className="space-y-4">
+                        <div className="space-y-2">
+                          <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            {ab.forfaitViseLabel}
+                          </div>
+                          <div className="text-base font-bold text-slate-900 dark:text-slate-100">
+                            {libelleForfaitLocalise(
+                              dict.abonnementSelecteur.plansDefaults,
+                              ciblePaiementSansTransaction.planCode
+                            )}{' '}
+                            ({libelleCycle(ab, ciblePaiementSansTransaction.billingCycle)})
+                          </div>
+                          <div className="font-mono tabular-nums font-bold text-xl text-emerald-700 dark:text-emerald-400">
+                            {formaterMontantAbonnement(
+                              ciblePaiementSansTransaction.amountCents,
+                              ciblePaiementSansTransaction.currency
+                            )}
+                          </div>
+                        </div>
+
+                        <ApercuCartePaiement
+                          holderName={currentUserName || entreprise.settings.name}
+                          mode={selectedMethodCode === 'paypal' ? 'paypal' : 'card'}
+                        />
                       </div>
-                      <GrilleMoyensPaiement
-                        selectedCode={selectedMethodCode}
-                        onSelect={setSelectedMethodCode}
-                        baseAmountCents={ciblePaiementSansTransaction.amountCents}
-                        baseCurrency={ciblePaiementSansTransaction.currency}
-                        inclureEnLigne
-                      />
+
+                      <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{pda.securitePciNote}</span>
+                      </div>
                     </div>
-                    {afficherToutesCoordonnees && (
-                      <RepertoireCoordonneesComplet
-                        selectedCode={selectedMethodCode}
-                        onSelectMethod={setSelectedMethodCode}
-                      />
-                    )}
+
+                    {/* Colonne droite : Informations client + Choix méthode + CTA */}
+                    <div className="lg:col-span-7 p-5 sm:p-6 space-y-5">
+                      <div className="space-y-2.5">
+                        <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {pd.infosClientTitre}
+                        </h3>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {pd.nomCompletLabel}
+                            </span>
+                            <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {currentUserName || entreprise.settings.name}
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              {pd.courrielLabel}
+                            </span>
+                            <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/70 text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                              {entreprise.settings.email || '—'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                            {pd.modePaiementTitre}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setAfficherToutesCoordonnees((v) => !v)}
+                            className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                          >
+                            {afficherToutesCoordonnees
+                              ? pd.masquerRepertoire
+                              : pd.afficherToutesCoordonnees}
+                          </button>
+                        </div>
+                        <GrilleMoyensPaiement
+                          selectedCode={selectedMethodCode}
+                          onSelect={setSelectedMethodCode}
+                          baseAmountCents={ciblePaiementSansTransaction.amountCents}
+                          baseCurrency={ciblePaiementSansTransaction.currency}
+                          inclureEnLigne
+                        />
+                      </div>
+
+                      {afficherToutesCoordonnees && (
+                        <RepertoireCoordonneesComplet
+                          selectedCode={selectedMethodCode}
+                          onSelectMethod={setSelectedMethodCode}
+                        />
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md">
+                          {dernierPaiementRefuse
+                            ? ab.aucuneTentativeActiveRefuse
+                            : ab.aucuneTentativeActive}
+                        </p>
+                        <BoutonPrincipal
+                          disabled={!selectedMethodCode}
+                          onClick={() =>
+                            void initierPaiementAbonnementAction({
+                              planCode: ciblePaiementSansTransaction.planCode,
+                              billingCycle: ciblePaiementSansTransaction.billingCycle,
+                              paymentMethod: selectedMethodCode,
+                            })
+                          }
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />{' '}
+                          {dernierPaiementRefuse ? ab.reessayerPaiement : ab.initierPaiement}
+                        </BoutonPrincipal>
+                      </div>
+                    </div>
                   </div>
                 )
               )}
             </div>
-          </Carte>
+          </div>
         </div>
       )}
 
@@ -1665,8 +1772,8 @@ export function PageAbonnement() {
                 <BoutonPrincipal
                   disabled={
                     actionEnCours ||
+                    (selectedPlanCode === 'gratuit_limite' && !eligibiliteEssaiDossier.eligible) ||
                     (selectedPlanCode !== 'gratuit_limite' &&
-                      selectedModality === 'achat' &&
                       (Boolean(devisSelection && !devisSelection.pricingConfigured) ||
                         !selectedMethodCode))
                   }
@@ -1676,9 +1783,7 @@ export function PageAbonnement() {
                     ? ab.traitementEnCours
                     : selectedPlanCode === 'gratuit_limite'
                       ? ab.passerGratuitLimite
-                      : selectedModality === 'essai'
-                        ? ab.demarrerEssaiGratuit
-                        : ab.validerPasserPaiement}
+                      : ab.validerPasserPaiement}
                 </BoutonPrincipal>
               </div>
             </div>

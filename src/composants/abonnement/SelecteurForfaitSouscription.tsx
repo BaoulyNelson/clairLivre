@@ -118,17 +118,22 @@ export function SelecteurForfaitSouscription({
   const essaiDejaUtilise = !eligibiliteEssai.eligible && eligibiliteEssai.reason !== 'plan_ineligible';
 
   useEffect(() => {
-    if (planChoisi && !planChoisi.isFree && selectedModality === 'essai' && (essaiDejaUtilise || !planChoisi.trialEligible)) {
+    if (
+      planChoisi &&
+      !planChoisi.isFree &&
+      (selectedModality === 'gratuit' ||
+        (selectedModality === 'essai' && (essaiDejaUtilise || !planChoisi.trialEligible)))
+    ) {
       onChangeModality('achat');
     }
   }, [planChoisi, selectedModality, essaiDejaUtilise, onChangeModality]);
 
   const modaliteEffective: ModaliteSouscription = useMemo(() => {
     if (!planChoisi || planChoisi.isFree) return 'gratuit';
-    if (selectedModality === 'essai' && (!planChoisi.trialEligible || essaiDejaUtilise)) {
-      return 'achat';
+    if (selectedModality === 'essai' && planChoisi.trialEligible && !essaiDejaUtilise) {
+      return 'essai';
     }
-    return selectedModality === 'essai' || selectedModality === 'achat' ? selectedModality : 'essai';
+    return 'achat';
   }, [planChoisi, selectedModality, essaiDejaUtilise]);
 
   const cycleEffectif: FrequenceFacturation = useMemo(() => {
@@ -197,7 +202,8 @@ export function SelecteurForfaitSouscription({
             ? s.plansDefaults.gratuitName
             : plan.name,
         tagline:
-          plan.tagline === 'Démarrage simplifié sans facturation'
+          plan.tagline === 'Démarrage simplifié sans facturation' ||
+          plan.tagline === 'Essai gratuit 30 jours aux fonctionnalités réduites'
             ? s.plansDefaults.gratuitTagline
             : plan.tagline,
         description:
@@ -246,16 +252,19 @@ export function SelecteurForfaitSouscription({
   };
 
   const selectionnerForfait = (plan: PlanAbonnement) => {
-    onChangePlan(plan.code);
     if (plan.isFree) {
+      const estActuel = mode === 'gestion' && currentSubscription?.planCode === plan.code;
+      if (essaiDejaUtilise && !estActuel) {
+        return;
+      }
+      onChangePlan(plan.code);
       onChangeModality('gratuit');
       onChangeCycle('aucun');
       return;
     }
+    onChangePlan(plan.code);
     const peutEssai = plan.trialEligible && !essaiDejaUtilise;
-    const prochaineMod: ModaliteSouscription =
-      selectedModality === 'achat' ? 'achat' : peutEssai ? 'essai' : 'achat';
-    onChangeModality(prochaineMod);
+    onChangeModality(peutEssai ? selectedModality === 'essai' ? 'essai' : 'achat' : 'achat');
     if (selectedCycle === 'aucun') {
       onChangeCycle(plan.allowsMonthly ? 'mensuel' : 'annuel');
     }
@@ -283,38 +292,55 @@ export function SelecteurForfaitSouscription({
           {catalogue.map((plan) => {
             const choisi = plan.code === planChoisi.code;
             const estActuel = mode === 'gestion' && currentSubscription?.planCode === plan.code;
+            const gratuitVerrouille = plan.isFree && essaiDejaUtilise && !estActuel;
             const aTarifConfigure = plan.monthlyPriceCents > 0 || plan.annualPriceCents > 0;
             const planTr = traduirePlan(plan);
+            const dureeEssaiGratuit = Math.max(1, plan.trialDurationDays || 30);
 
             return (
               <button
                 key={plan.code}
                 type="button"
+                disabled={gratuitVerrouille}
+                aria-disabled={gratuitVerrouille}
                 onClick={() => selectionnerForfait(plan)}
-                className={`p-4 rounded-lg border text-left transition-colors flex flex-col justify-between cursor-pointer ${
-                  choisi
-                    ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/30'
-                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-slate-300 dark:hover:border-slate-600'
+                className={`p-4 rounded-lg border text-left transition-colors flex flex-col justify-between ${
+                  gratuitVerrouille
+                    ? 'border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900/50 opacity-75 cursor-not-allowed'
+                    : choisi
+                      ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 ring-1 ring-emerald-600/30 cursor-pointer'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 hover:border-slate-300 dark:hover:border-slate-600 cursor-pointer'
                 }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100">{planTr.name}</div>
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                        {gratuitVerrouille && <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
+                        <span>{planTr.name}</span>
+                      </div>
                       {planTr.tagline && (
                         <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{planTr.tagline}</div>
                       )}
                     </div>
                     <span
                       className={`px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 ${
-                        estActuel
-                          ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800'
-                          : choisi
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                        gratuitVerrouille
+                          ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800'
+                          : estActuel
+                            ? 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800'
+                            : choisi
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
                       }`}
                     >
-                      {estActuel ? s.forfaitActuel : choisi ? s.selectionne : s.choisir}
+                      {gratuitVerrouille
+                        ? s.essaiVerrouilleBadge
+                        : estActuel
+                          ? s.forfaitActuel
+                          : choisi
+                            ? s.selectionne
+                            : s.choisir}
                     </span>
                   </div>
 
@@ -322,9 +348,27 @@ export function SelecteurForfaitSouscription({
 
                   <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 text-xs">
                     {plan.isFree ? (
-                      <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
-                        0 {plan.currency}{' '}
-                        <span className="font-sans font-normal text-slate-500">{s.sansFacturation}</span>
+                      <div className="space-y-1">
+                        <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
+                          0 {plan.currency}{' '}
+                          <span className="font-sans font-normal text-slate-500">
+                            {s.sansFacturation} ({dureeEssaiGratuit} j)
+                          </span>
+                        </div>
+                        {gratuitVerrouille && (
+                          <div className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
+                            {eligibiliteEssai.scope === 'account'
+                              ? s.essaiVerrouilleCompte
+                              : s.essaiDejaUtilise}
+                            {eligibiliteEssai.usedAt && (
+                              <span className="block font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                {t('abonnementSelecteur.essaiVerrouilleDate', undefined, {
+                                  date: formaterDateCourte(eligibiliteEssai.usedAt, langue, '—'),
+                                })}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ) : aTarifConfigure ? (
                       <div className="space-y-0.5 font-mono tabular-nums">
@@ -394,7 +438,7 @@ export function SelecteurForfaitSouscription({
             {mode === 'inscription' ? s.modaliteInscription : s.modaliteGestion}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className={`grid grid-cols-1 ${planChoisi.trialEligible ? 'sm:grid-cols-2' : ''} gap-2.5`}>
             {planChoisi.trialEligible && (
               <button
                 type="button"
@@ -579,7 +623,9 @@ export function SelecteurForfaitSouscription({
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-500 dark:text-slate-400">
-                {devisAffiche.modality === 'essai' ? s.finEssai : s.prochaineEcheance}
+                {devisAffiche.modality === 'essai' || devisAffiche.modality === 'gratuit'
+                  ? s.finEssai
+                  : s.prochaineEcheance}
               </dt>
               <dd className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {formaterDateCourte(devisAffiche.endOrRenewalDate, langue, s.sansEcheance)}

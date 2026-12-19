@@ -47,6 +47,16 @@ const paiementsEtDonsFr = {
     tuileGooglePay: 'Google Pay',
     noteWalletsStripe:
       'Apple Pay et Google Pay s’affichent automatiquement dans le module sécurisé ci-dessous si votre navigateur ou appareil les prend en charge.',
+    moyensPaiementAcceptes: 'Moyens de paiement acceptés',
+    paiementSecuriseEnTete: '{{platform}} · Paiement sécurisé',
+    infosClientTitre: '1. Informations client',
+    modePaiementTitre: '2. Mode de paiement',
+    nomCompletLabel: 'Nom / Entreprise',
+    courrielLabel: 'E-mail',
+    titulaireCarteLabel: 'Titulaire',
+    expireLabel: 'Expire',
+    apercuCarteNote:
+      'Saisie chiffrée directement via la passerelle certifiée PCI-DSS ci-contre. Aucun numéro de carte ni code CVV n’est stocké sur ClairLivre.',
     don: {
       titre: 'Soutenir {{platform}}',
       sousTitre:
@@ -288,6 +298,16 @@ const paiementsEtDonsEn: typeof paiementsEtDonsFr = {
     tuileGooglePay: 'Google Pay',
     noteWalletsStripe:
       'Apple Pay and Google Pay appear automatically inside the secure checkout below when supported by your browser or device.',
+    moyensPaiementAcceptes: 'Accepted payment methods',
+    paiementSecuriseEnTete: '{{platform}} · Secure checkout',
+    infosClientTitre: '1. Customer information',
+    modePaiementTitre: '2. Payment method',
+    nomCompletLabel: 'Name / Company',
+    courrielLabel: 'Email',
+    titulaireCarteLabel: 'Cardholder',
+    expireLabel: 'Expires',
+    apercuCarteNote:
+      'Card details are entered directly in the PCI-DSS encrypted gateway on the right. No card number or CVV is ever stored by ClairLivre.',
     don: {
       titre: 'Support {{platform}}',
       sousTitre:
@@ -526,6 +546,16 @@ const paiementsEtDonsHt: typeof paiementsEtDonsFr = {
     tuileGooglePay: 'Google Pay',
     noteWalletsStripe:
       'Apple Pay ak Google Pay parèt otomatikman nan modil sekirize ki anba a si navigatè oswa aparèy ou sipòte yo.',
+    moyensPaiementAcceptes: 'Mwayen peman nou aksepte',
+    paiementSecuriseEnTete: '{{platform}} · Peman sekirize',
+    infosClientTitre: '1. Enfòmasyon kliyan',
+    modePaiementTitre: '2. Mwayen peman',
+    nomCompletLabel: 'Non / Antrepriz',
+    courrielLabel: 'Imèl',
+    titulaireCarteLabel: 'Titilè',
+    expireLabel: 'Ekspire',
+    apercuCarteNote:
+      'Done kat la rantre dirèkteman nan paserèl kripte PCI-DSS la. ClairLivre pa janm estoke nimewo kat oswa kòd CVV.',
     don: {
       titre: 'Sipòte {{platform}}',
       sousTitre:
@@ -764,6 +794,16 @@ const paiementsEtDonsEs: typeof paiementsEtDonsFr = {
     tuileGooglePay: 'Google Pay',
     noteWalletsStripe:
       'Apple Pay y Google Pay aparecen automáticamente en el checkout seguro debajo si tu navegador o dispositivo es compatible.',
+    moyensPaiementAcceptes: 'Métodos de pago aceptados',
+    paiementSecuriseEnTete: '{{platform}} · Pago seguro',
+    infosClientTitre: '1. Información del cliente',
+    modePaiementTitre: '2. Método de pago',
+    nomCompletLabel: 'Nombre / Empresa',
+    courrielLabel: 'Correo electrónico',
+    titulaireCarteLabel: 'Titular',
+    expireLabel: 'Expira',
+    apercuCarteNote:
+      'Los datos de la tarjeta se introducen directamente en la pasarela cifrada PCI-DSS. ClairLivre nunca almacena números de tarjeta ni CVV.',
     don: {
       titre: 'Apoyar a {{platform}}',
       sousTitre:

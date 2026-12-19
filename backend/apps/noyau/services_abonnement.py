@@ -49,19 +49,20 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
     pro_annuel = max(0, int(getattr(settings, "CLAIRLIVRE_PRO_ANNUAL_PRICE_CENTS", 0) or 0))
     devise_defaut = (getattr(settings, "DEFAULT_PLATFORM_CURRENCY", "USD") or "USD").strip().upper()
 
-    if not PlanAbonnement.objects.filter(code="gratuit_limite").exists():
+    gratuit = PlanAbonnement.objects.filter(code="gratuit_limite").first()
+    if not gratuit:
         PlanAbonnement.objects.create(
             code="gratuit_limite",
             name="Gratuit limité",
-            tagline="Démarrage simplifié sans facturation",
-            description="Démarrage comptable essentiel en partie double pour un utilisateur unique.",
+            tagline="Essai gratuit 30 jours aux fonctionnalités réduites",
+            description="Accès limité aux fonctions comptables essentielles pendant 30 jours (un seul utilisateur, une seule fois).",
             currency=devise_defaut,
             monthly_price_cents=0,
             annual_price_cents=0,
             allows_monthly=False,
             allows_annual=False,
-            trial_eligible=False,
-            trial_duration_days=0,
+            trial_eligible=True,
+            trial_duration_days=30,
             is_free=True,
             is_active=True,
             display_order=1,
@@ -83,8 +84,15 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
                 "inventoryAdvanced": False,
             },
         )
+    elif not gratuit.trial_eligible or (gratuit.trial_duration_days or 0) <= 0:
+        gratuit.trial_eligible = True
+        gratuit.trial_duration_days = max(1, int(gratuit.trial_duration_days or 30))
+        if gratuit.tagline == "Démarrage simplifié sans facturation":
+            gratuit.tagline = "Essai gratuit 30 jours aux fonctionnalités réduites"
+        gratuit.save(update_fields=["trial_eligible", "trial_duration_days", "tagline"])
 
-    if not PlanAbonnement.objects.filter(code="pro").exists():
+    pro = PlanAbonnement.objects.filter(code="pro").first()
+    if not pro:
         PlanAbonnement.objects.create(
             code="pro",
             name="Formule Pro PME",
@@ -98,8 +106,8 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
             annual_price_cents=pro_annuel,
             allows_monthly=True,
             allows_annual=True,
-            trial_eligible=True,
-            trial_duration_days=30,
+            trial_eligible=False,
+            trial_duration_days=0,
             is_free=False,
             is_active=True,
             display_order=2,
@@ -124,6 +132,10 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
                 "inventoryAdvanced": True,
             },
         )
+    elif pro.trial_eligible or (pro.trial_duration_days or 0) != 0:
+        pro.trial_eligible = False
+        pro.trial_duration_days = 0
+        pro.save(update_fields=["trial_eligible", "trial_duration_days"])
 
     return list(PlanAbonnement.objects.all().order_by("display_order", "code"))
 
@@ -142,15 +154,17 @@ def resoudre_choix_depuis_legacy(
         return "gratuit_limite", "gratuit", "aucun"
 
     if brut_code == "pro":
-        mod = modality if modality in {"essai", "achat"} else "essai"
         cycle = billing_cycle if billing_cycle in {"mensuel", "annuel"} else "mensuel"
-        return "pro", mod, cycle
+        return "pro", "achat", cycle
 
     if brut_tier == "pro":
-        return "pro", (modality or "achat"), (billing_cycle or "mensuel")
+        return "pro", "achat", (billing_cycle or "mensuel")
 
-    if brut_tier == "essai_30j" or not brut_code:
-        return "pro", (modality or "essai"), (billing_cycle or "mensuel")
+    if brut_tier == "essai_30j":
+        return "gratuit_limite", "gratuit", "aucun"
+
+    if not brut_code:
+        return "gratuit_limite", "gratuit", "aucun"
 
     return brut_code, (modality or "achat"), (billing_cycle or "mensuel")
 
@@ -167,6 +181,8 @@ def calculer_devis_souscription(
         raise ValueError(f"Le forfait « {plan.name} » n'est pas disponible actuellement.")
 
     if plan.is_free:
+        jours = max(1, int(plan.trial_duration_days or 30))
+        fin_essai = now + timedelta(days=jours)
         return {
             "planCode": plan.code,
             "planName": plan.name,
@@ -178,11 +194,11 @@ def calculer_devis_souscription(
             "immediateAmountCents": 0,
             "annualSavingsCents": 0,
             "annualSavingsPercent": None,
-            "trialDays": 0,
+            "trialDays": jours,
             "startDate": now.isoformat(),
-            "trialEndDate": None,
-            "endOrRenewalDate": None,
-            "nextBillingDate": None,
+            "trialEndDate": fin_essai.isoformat(),
+            "endOrRenewalDate": fin_essai.isoformat(),
+            "nextBillingDate": fin_essai.isoformat(),
             "requiresPaymentGateway": False,
             "pricingConfigured": True,
         }
@@ -322,27 +338,26 @@ def creer_abonnement_initial_entreprise(
             "Configurez un prix ou choisissez l'essai gratuit 30 jours."
         )
 
-    if plan.is_free:
-        statut = AbonnementEntreprise.Statut.GRATUIT
-    elif devis["modality"] == "essai":
+    est_essai = bool(plan.is_free or devis["modality"] == "essai")
+    if est_essai:
         statut = AbonnementEntreprise.Statut.ESSAI
     else:
         statut = AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT
 
-    fin_essai = now + timedelta(days=devis["trialDays"]) if devis["modality"] == "essai" else None
+    fin_essai = now + timedelta(days=devis["trialDays"]) if est_essai else None
     abonnement = AbonnementEntreprise.objects.create(
         entreprise=entreprise,
         plan=plan,
         plan_code=plan.code,
         plan_name_snapshot=plan.name,
         status=statut,
-        modality=devis["modality"],
+        modality="gratuit" if plan.is_free else devis["modality"],
         billing_cycle=devis["billingCycle"],
         unit_price_cents_snapshot=devis["unitPriceCents"],
         currency_snapshot=devis["currency"],
         trial_days_snapshot=devis["trialDays"],
         started_at=now,
-        trial_start_at=now if devis["modality"] == "essai" else None,
+        trial_start_at=now if est_essai else None,
         trial_end_at=fin_essai,
         current_period_start=None if devis["modality"] == "achat" else now,
         current_period_end=fin_essai,
@@ -356,7 +371,7 @@ def creer_abonnement_initial_entreprise(
     HistoriqueAbonnement.objects.create(
         entreprise=entreprise,
         abonnement=abonnement,
-        action="essai_demarre" if devis["modality"] == "essai" else "creation",
+        action="essai_demarre" if est_essai else "creation",
         new_plan_code=plan.code,
         new_status=statut,
         new_cycle=devis["billingCycle"],
@@ -365,13 +380,9 @@ def creer_abonnement_initial_entreprise(
         actor_user_id=actor_user_id,
         actor_name=actor_name,
         reason=(
-            f"Création sur le forfait {plan.name}"
-            if statut == AbonnementEntreprise.Statut.GRATUIT
-            else (
-                f"Démarrage de l'essai gratuit {devis['trialDays']} jours ({plan.name})"
-                if statut == AbonnementEntreprise.Statut.ESSAI
-                else f"Souscription {plan.name} ({devis['billingCycle']}) en attente de confirmation de paiement"
-            )
+            f"Démarrage de l'essai gratuit limité {devis['trialDays']} jours ({plan.name})"
+            if est_essai
+            else f"Souscription {plan.name} ({devis['billingCycle']}) en attente de confirmation de paiement"
         ),
     )
 
@@ -447,6 +458,8 @@ def creer_paiement_abonnement_serveur(
 
 
 def _est_forfait_gratuit(abonnement: AbonnementEntreprise) -> bool:
+    if abonnement.trial_end_at or abonnement.current_period_end:
+        return False
     code = (abonnement.plan_code or "").strip().lower()
     if code == "gratuit_limite" or abonnement.modality == AbonnementEntreprise.Modalite.GRATUIT:
         return True

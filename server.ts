@@ -5383,15 +5383,15 @@ async function demarrerServeur(): Promise<void> {
             billingCycle: billingDemande || undefined,
           })
         : {
-            planCode: session.isSuperuser ? 'pro' : 'gratuit_limite',
-            modality: (session.isSuperuser ? 'essai' : 'gratuit') as 'gratuit' | 'essai' | 'achat',
-            billingCycle: (session.isSuperuser ? 'mensuel' : 'aucun') as 'aucun' | 'mensuel' | 'annuel',
+            planCode: 'gratuit_limite',
+            modality: 'gratuit' as 'gratuit' | 'essai' | 'achat',
+            billingCycle: 'aucun' as 'aucun' | 'mensuel' | 'annuel',
           };
       const planCible =
         seed.trouverPlanParCode(plans, choixPlan.planCode) ||
-        seed.trouverPlanParCode(plans, session.isSuperuser ? 'pro' : 'gratuit_limite');
+        seed.trouverPlanParCode(plans, 'gratuit_limite');
       const nowIsoCreate = new Date().toISOString();
-      if (choixPlan.modality === 'essai' && !session.isSuperuser) {
+      if ((planCible?.isFree || choixPlan.modality === 'essai') && !session.isSuperuser) {
         const eligCreate = verifierEligibiliteEssaiServeur(ws, seed, {
           plan: planCible,
           userId: session.userId,
@@ -5407,7 +5407,7 @@ async function demarrerServeur(): Promise<void> {
             trialEligibility: eligCreate,
             error:
               eligCreate.message ||
-              "Votre compte a déjà utilisé sa période d'essai gratuit unique. Créez l'entreprise sur le forfait Gratuit limité ou souscrivez à Pro.",
+              "Votre compte a déjà utilisé son essai gratuit limité de 30 jours. Choisissez la Formule Pro PME.",
           });
           return;
         }
@@ -5427,7 +5427,7 @@ async function demarrerServeur(): Promise<void> {
         res.status(400).json({
           ok: false,
           error:
-            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité.",
+            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur.",
         });
         return;
       }
@@ -5445,7 +5445,7 @@ async function demarrerServeur(): Promise<void> {
       });
       subscription = initSub.subscription;
       subscriptionHistory = [initSub.historyEntry];
-      if (devisCreate.modality === 'essai') {
+      if (planCible?.isFree || devisCreate.modality === 'essai') {
         enregistrerEssaiDansRegistre(ws, seed, {
           companyId: compId,
           userId: session.userId,
@@ -8271,7 +8271,7 @@ async function demarrerServeur(): Promise<void> {
       }
 
       const nowIso = new Date().toISOString();
-      if (choix.modality === 'essai') {
+      if (planChoisi.isFree || choix.modality === 'essai') {
         const eligSignup = verifierEligibiliteEssaiServeur(ws, seed, {
           plan: planChoisi,
           email,
@@ -8285,7 +8285,7 @@ async function demarrerServeur(): Promise<void> {
             trialEligibility: eligSignup,
             error:
               eligSignup.message ||
-              "Un essai gratuit a déjà été utilisé avec cette identité. Choisissez le forfait Gratuit limité ou une souscription payante.",
+              "Un essai gratuit limité de 30 jours a déjà été utilisé avec cette identité. Choisissez la Formule Pro PME.",
           });
           return;
         }
@@ -8311,7 +8311,7 @@ async function demarrerServeur(): Promise<void> {
         res.status(400).json({
           ok: false,
           error:
-            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité ou configurez les prix du forfait.",
+            "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez Gratuit limité (30 jours) ou configurez les prix du forfait.",
         });
         return;
       }
@@ -8326,7 +8326,7 @@ async function demarrerServeur(): Promise<void> {
         actorName: fullName,
         nowIso,
       });
-      if (devis.modality === 'essai') {
+      if (planChoisi.isFree || devis.modality === 'essai') {
         enregistrerEssaiDansRegistre(ws, seed, {
           companyId: compId,
           userId: ownerId,
@@ -9927,7 +9927,7 @@ async function demarrerServeur(): Promise<void> {
           trouveRegister?.unattached && trouveRegister.user?.id
             ? String(trouveRegister.user.id)
             : null;
-        if (choix.modality === 'essai') {
+        if (planChoisi.isFree || choix.modality === 'essai') {
           const eligGoogle = verifierEligibiliteEssaiServeur(ws, seed, {
             plan: planChoisi,
             userId: ownerIdCandidat,
@@ -9943,7 +9943,7 @@ async function demarrerServeur(): Promise<void> {
               trialEligibility: eligGoogle,
               error:
                 eligGoogle.message ||
-                "Un essai gratuit a déjà été utilisé avec ce compte Google ou cette identité. Choisissez le forfait Gratuit limité ou une souscription payante.",
+                "Un essai gratuit limité de 30 jours a déjà été utilisé avec ce compte Google ou cette identité. Choisissez la Formule Pro PME.",
             });
             return;
           }
@@ -9968,7 +9968,7 @@ async function demarrerServeur(): Promise<void> {
           res.status(400).json({
             ok: false,
             error:
-              "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez le forfait Gratuit limité.",
+              "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. Choisissez Gratuit limité (30 jours).",
           });
           return;
         }
@@ -9984,7 +9984,7 @@ async function demarrerServeur(): Promise<void> {
           actorName: fullName,
           nowIso,
         });
-        if (devis.modality === 'essai') {
+        if (planChoisi.isFree || devis.modality === 'essai') {
           enregistrerEssaiDansRegistre(ws, seed, {
             companyId: compId,
             userId: ownerId,
@@ -11162,7 +11162,7 @@ async function demarrerServeur(): Promise<void> {
       const passerelle = seed.obtenirPasserellePaiementServeur();
       const trialEligibility = verifierEligibiliteEssaiServeur(ws, seed, {
         comp,
-        plan: seed.trouverPlanParCode(plans, 'pro') || planActuel,
+        plan: seed.trouverPlanParCode(plans, 'gratuit_limite') || planActuel,
         userId: member.id || session.userId,
         email: member.email || session.userEmail,
       });
@@ -19052,18 +19052,18 @@ async function demarrerServeur(): Promise<void> {
       });
       const modalityDemandee: 'gratuit' | 'essai' | 'achat' = planCible.isFree
         ? 'gratuit'
-        : p.modality === 'essai'
+        : p.modality === 'essai' && planCible.trialEligible
           ? 'essai'
           : 'achat';
 
-      if (modalityDemandee === 'essai' && !essaiElig.eligible) {
+      if ((planCible.isFree || modalityDemandee === 'essai') && !essaiElig.eligible) {
         res.status(403).json({
           ok: false,
           code: 'trial_already_used',
           trialEligibility: essaiElig,
           error:
             essaiElig.message ||
-            "Cette entreprise ou ce compte a déjà utilisé sa période d'essai gratuit unique. Il est impossible de relancer un nouvel essai.",
+            "Cette entreprise ou ce compte a déjà utilisé sa période gratuite limitée de 30 jours. Choisissez la Formule Pro PME.",
         });
         return;
       }
@@ -19187,37 +19187,28 @@ async function demarrerServeur(): Promise<void> {
         return;
       }
 
-      // Changement vers forfait gratuit : effectif immédiatement, conservation intégrale des données et du verrou d'essai
+      // Démarrage unique du forfait Gratuit limité (30 jours, verrouillé à vie ensuite)
       if (planCible.isFree) {
         const prevPlan = subActuel?.planCode;
         const prevStatus = subActuel?.status;
         const prevCycle = subActuel?.billingCycle;
-        const essaiDejaConsomme = Boolean(
-          subActuel?.hasUsedTrial ||
-            subActuel?.trialUsedAt ||
-            subActuel?.trialStartAt ||
-            subActuel?.trialEndAt ||
-            subActuel?.status === 'essai' ||
-            subActuel?.status === 'expire' ||
-            !essaiElig.eligible
-        );
-        const dateEssaiConservee =
-          subActuel?.trialUsedAt || subActuel?.trialStartAt || essaiElig.usedAt || null;
         comp.subscription = {
           ...(subActuel || { id: `sub_${comp.settings.id}`, companyId: comp.settings.id, startedAt: nowIso }),
           planCode: planCible.code,
           planNameSnapshot: planCible.name,
-          status: 'gratuit',
+          status: 'essai',
           modality: 'gratuit',
           billingCycle: 'aucun',
           unitPriceCentsSnapshot: 0,
           currencySnapshot: planCible.currency,
-          trialDaysSnapshot: 0,
-          hasUsedTrial: essaiDejaConsomme,
-          trialUsedAt: essaiDejaConsomme ? dateEssaiConservee || nowIso : null,
+          trialDaysSnapshot: devis.trialDays,
+          trialStartAt: nowIso,
+          trialEndAt: devis.trialEndDate,
+          hasUsedTrial: true,
+          trialUsedAt: nowIso,
           currentPeriodStart: nowIso,
-          currentPeriodEnd: null,
-          nextBillingAt: null,
+          currentPeriodEnd: devis.trialEndDate,
+          nextBillingAt: devis.trialEndDate,
           autoRenew: false,
           cancelAtPeriodEnd: false,
           cancelledAt: null,
@@ -19225,18 +19216,16 @@ async function demarrerServeur(): Promise<void> {
           pendingUpgradeCycle: undefined,
           updatedAt: nowIso,
         };
-        if (essaiDejaConsomme) {
-          enregistrerEssaiDansRegistre(ws, seed, {
-            companyId: comp.settings.id,
-            userId: member.id || session.userId,
-            email: member.email || session.userEmail,
-            phoneE164: member.phoneE164,
-            googleSub: member.googleSub,
-            nif: comp.settings?.nif,
-            planCode: prevPlan || planCible.code,
-            usedAt: dateEssaiConservee || nowIso,
-          });
-        }
+        enregistrerEssaiDansRegistre(ws, seed, {
+          companyId: comp.settings.id,
+          userId: member.id || session.userId,
+          email: member.email || session.userEmail,
+          phoneE164: member.phoneE164,
+          googleSub: member.googleSub,
+          nif: comp.settings?.nif,
+          planCode: planCible.code,
+          usedAt: nowIso,
+        });
         comp.users = (comp.users || []).map((u: any) =>
           u.role === 'Propriétaire' ? { ...u, planTier: 'gratuit_limite' } : u
         );
@@ -19245,18 +19234,18 @@ async function demarrerServeur(): Promise<void> {
             id: `subh_${Date.now().toString(36)}`,
             companyId: comp.settings.id,
             subscriptionId: comp.subscription.id,
-            action: 'changement_forfait',
+            action: 'essai_demarre',
             previousPlanCode: prevPlan,
             newPlanCode: planCible.code,
             previousStatus: prevStatus,
-            newStatus: 'gratuit',
+            newStatus: 'essai',
             previousCycle: prevCycle,
             newCycle: 'aucun',
             amountCents: 0,
             currency: planCible.currency,
             actorUserId: member.id,
             actorName: member.name,
-            reason: 'Passage au forfait Gratuit limité (données comptables conservées)',
+            reason: `Essai Gratuit limité de ${devis.trialDays} jours activé (non renouvelable, données conservées)`,
             createdAt: nowIso,
           },
           ...(comp.subscriptionHistory || []),
@@ -19271,10 +19260,22 @@ async function demarrerServeur(): Promise<void> {
           entityType: 'Abonnement',
           entityId: comp.subscription.id,
           entityLabel: planCible.name,
-          afterSummary: 'Passage au forfait Gratuit limité',
+          afterSummary: `Essai Gratuit limité (${devis.trialDays} j, verrouillé dans le registre)`,
         });
         sauvegarderEspaceServeur(ws);
-        const body = { ok: true, requiresPayment: false, subscription: comp.subscription, workspace: assainirEspacePourReponse(ws, session) };
+        const trialEligibilityMaj = verifierEligibiliteEssaiServeur(ws, seed, {
+          comp,
+          plan: planCible,
+          userId: member.id || session.userId,
+          email: member.email || session.userEmail,
+        });
+        const body = {
+          ok: true,
+          requiresPayment: false,
+          subscription: comp.subscription,
+          trialEligibility: trialEligibilityMaj,
+          workspace: assainirEspacePourReponse(ws, session),
+        };
         if (idempotencyKey) enregistrerIdempotency(`change:${session.userId}:${idempotencyKey}`, 200, body);
         res.json(body);
         return;

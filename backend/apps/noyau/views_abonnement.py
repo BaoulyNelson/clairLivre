@@ -383,10 +383,22 @@ class ChangerAbonnementView(APIView):
             return Response({"detail": "Forfait cible introuvable ou inactif."}, status=status.HTTP_404_NOT_FOUND)
 
         if plan_cible.is_free:
+            elig_essai = _evaluer_eligibilite_essai(entreprise, sub, request.user)
+            if not elig_essai["eligible"]:
+                return Response(
+                    {
+                        "ok": False,
+                        "code": "trial_already_used",
+                        "trialEligibility": elig_essai,
+                        "detail": elig_essai["message"]
+                        or "Cette entreprise a déjà utilisé son essai Gratuit limité de 30 jours.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
             modality = "gratuit"
             billing_cycle = "aucun"
         else:
-            demande_essai = body.get("modality") == "essai"
+            demande_essai = body.get("modality") == "essai" and bool(plan_cible.trial_eligible)
             if demande_essai:
                 elig_essai = _evaluer_eligibilite_essai(entreprise, sub, request.user)
                 if not elig_essai["eligible"]:
@@ -429,18 +441,22 @@ class ChangerAbonnementView(APIView):
         now = timezone.now()
         if plan_cible.is_free:
             prev_plan, prev_status, prev_cycle = sub.plan_code, sub.status, sub.billing_cycle
+            duree_jours = max(1, int(devis["trialDays"] or 30))
+            fin_essai = now + timezone.timedelta(days=duree_jours)
             sub.plan = plan_cible
             sub.plan_code = plan_cible.code
             sub.plan_name_snapshot = plan_cible.name
-            sub.status = AbonnementEntreprise.Statut.GRATUIT
+            sub.status = AbonnementEntreprise.Statut.ESSAI
             sub.modality = AbonnementEntreprise.Modalite.GRATUIT
             sub.billing_cycle = AbonnementEntreprise.Frequence.AUCUN
             sub.unit_price_cents_snapshot = 0
             sub.currency_snapshot = plan_cible.currency
-            sub.trial_days_snapshot = 0
+            sub.trial_days_snapshot = duree_jours
+            sub.trial_start_at = now
+            sub.trial_end_at = fin_essai
             sub.current_period_start = now
-            sub.current_period_end = None
-            sub.next_billing_at = None
+            sub.current_period_end = fin_essai
+            sub.next_billing_at = fin_essai
             sub.auto_renew = False
             sub.cancel_at_period_end = False
             sub.cancelled_at = None
@@ -451,7 +467,7 @@ class ChangerAbonnementView(APIView):
             HistoriqueAbonnement.objects.create(
                 entreprise=entreprise,
                 abonnement=sub,
-                action="changement_forfait",
+                action="essai_demarre",
                 previous_plan_code=prev_plan,
                 new_plan_code=plan_cible.code,
                 previous_status=prev_status,
@@ -462,7 +478,7 @@ class ChangerAbonnementView(APIView):
                 currency=plan_cible.currency,
                 actor_user_id=str(request.user.id),
                 actor_name=request.user.full_name or request.user.email,
-                reason="Passage au forfait Gratuit limité (données comptables conservées)",
+                reason=f"Essai Gratuit limité de {duree_jours} jours activé (non renouvelable, données conservées)",
             )
             return Response(
                 {"ok": True, "requiresPayment": False, "subscription": AbonnementEntrepriseSerializer(sub).data}
