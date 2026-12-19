@@ -2793,18 +2793,18 @@ export function PageCaissePOS() {
   return (
     <div className="space-y-4">
       {/* Barre supérieure compacte de l'espace de caisse */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pb-1">
-        <div className="flex flex-wrap items-center gap-3 min-w-0">
+      <div className="space-y-3 pb-1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight truncate">
+            <h1 className="text-lg sm:text-xl font-display font-bold text-slate-900 dark:text-slate-100 tracking-tight">
               Caisse POS Comptoir
             </h1>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{p.sousTitre}</p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{p.sousTitre}</p>
           </div>
 
           <div
             role="tablist"
-            className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 text-xs font-medium shadow-sm"
+            className="inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 text-xs font-medium shadow-sm shrink-0"
           >
             {(
               [
@@ -2830,7 +2830,7 @@ export function PageCaissePOS() {
                 onClick={() => setOnglet(id)}
                 className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors cursor-pointer ${
                   onglet === id
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
+                    ? 'bg-emerald-600 text-white font-semibold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -2840,7 +2840,7 @@ export function PageCaissePOS() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           {/* Paniers mis en attente */}
           <button
             type="button"
@@ -2911,7 +2911,7 @@ export function PageCaissePOS() {
                 onClick={() => setLargeurPapier(w)}
                 className={`px-2 py-1 rounded font-mono tabular-nums cursor-pointer transition-colors ${
                   largeurPapier === w
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold'
+                    ? 'bg-emerald-600 text-white font-semibold'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                 }`}
               >
@@ -2990,7 +2990,7 @@ export function PageCaissePOS() {
                   setNotesCloture('');
                   setModaleCloturerSessionOuverte(true);
                 }}
-                className="px-2 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 font-semibold whitespace-nowrap cursor-pointer hover:opacity-90"
+                className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap cursor-pointer hover:bg-emerald-700"
               >
                 {p.cloturerCaisseBtn}
               </button>
@@ -3387,11 +3387,11 @@ export function PageCaissePOS() {
 
           {/* COLONNE DROITE : TICKET EN COURS & ENCAISSEMENT */}
           <aside className="lg:col-span-5 xl:col-span-4 min-w-0 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col lg:sticky lg:top-20 overflow-hidden shadow-sm">
-            {/* En-tête sombre du ticket */}
-            <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
+            {/* En-tête clair du ticket */}
+            <div className="bg-slate-50/70 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <Receipt className="w-4 h-4 text-slate-300 shrink-0" />
-                <h2 className="text-sm font-display font-bold truncate">
+                <Receipt className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <h2 className="text-sm font-display font-bold text-slate-900 dark:text-slate-100 truncate">
                   Ticket en cours ({calculsPanier.nbArticles})
                 </h2>
               </div>
@@ -3400,7 +3400,7 @@ export function PageCaissePOS() {
                   <button
                     type="button"
                     onClick={mettrePanierEnAttente}
-                    className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 font-medium whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-400 hover:text-amber-800 dark:hover:text-amber-300 font-medium whitespace-nowrap cursor-pointer"
                   >
                     <PauseCircle className="w-3.5 h-3.5" />
                     <span className="hidden sm:inline">{p.mettreEnAttenteBtn}</span>
@@ -3416,7 +3416,7 @@ export function PageCaissePOS() {
                       setLoyaltyPointsSaisi('');
                       setMontantRemisSaisi('');
                     }}
-                    className="text-[11px] text-slate-300 hover:text-white hover:underline font-medium whitespace-nowrap cursor-pointer"
+                    className="text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:underline font-medium whitespace-nowrap cursor-pointer"
                   >
                     {p.viderPanier}
                   </button>
@@ -6258,7 +6258,7 @@ export function PageCaissePOS() {
                     onClick={() => setMvtType(tKey)}
                     className={`py-1.5 px-2 rounded-md border font-semibold cursor-pointer truncate ${
                       mvtType === tKey
-                        ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
                         : 'bg-white dark:bg-slate-950 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
