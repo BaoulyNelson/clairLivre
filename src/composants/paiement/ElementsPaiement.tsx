@@ -100,8 +100,8 @@ export function BoutonCopier({
         compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-[11px]'
       } ${
         copie
-          ? 'bg-[#ECFDF5] dark:bg-emerald-950/60 border-[#047857]/30 dark:border-emerald-700 text-[#047857] dark:text-emerald-300'
-          : 'bg-white dark:bg-slate-900 border-[#E5E9F0] dark:border-slate-700 text-[#475569] dark:text-slate-200 hover:bg-[#F8FAFC] dark:hover:bg-slate-800'
+          ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
       }`}
     >
       {copie ? (
@@ -239,15 +239,15 @@ export function ApercuCartePaiement({
   return (
     <div className="space-y-2.5">
       <div
-        className={`relative overflow-hidden rounded-2xl p-5 text-white shadow-[0_12px_30px_rgba(15,23,42,0.22)] aspect-[1.586/1] flex flex-col justify-between ${
+        className={`relative overflow-hidden rounded-2xl p-5 text-white shadow-md aspect-[1.586/1] flex flex-col justify-between ${
           mode === 'paypal'
             ? 'bg-gradient-to-br from-[#001F5B] via-[#003087] to-[#005EA6]'
-            : 'bg-gradient-to-br from-[#0B1120] via-[#0F172A] to-[#1E3A8A]'
+            : 'bg-gradient-to-br from-slate-950 via-slate-900 to-emerald-950'
         }`}
       >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-[#1D4ED8]/25 blur-2xl"
+          className="pointer-events-none absolute -top-12 -right-10 w-44 h-44 rounded-full bg-emerald-400/15 blur-2xl"
         />
         <div
           aria-hidden="true"
@@ -346,19 +346,19 @@ export function SelecteurPasserellesEnLigne({
   const classeTuile = (actif: boolean) =>
     `p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between gap-2 min-w-0 min-h-[72px] ${
       actif
-        ? 'border-[#1D4ED8] bg-[#EFF6FF]/60 ring-1 ring-[#1D4ED8] dark:bg-blue-950/30 dark:border-blue-500 dark:ring-blue-500'
-        : 'border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#CBD5E1] dark:hover:border-slate-600'
+        ? 'border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-600 dark:bg-emerald-950/30 dark:border-emerald-500 dark:ring-emerald-500'
+        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
     }`;
 
   return (
     <div className="space-y-2">
       {showSectionHeader && (
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {pd.groupeEnLigneTitre} (USD)
           </span>
           {amountLabel && (
-            <span className="text-xs font-mono tabular-nums font-bold text-[#1D4ED8] dark:text-blue-400">
+            <span className="text-xs font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
               {amountLabel}
             </span>
           )}
@@ -391,11 +391,11 @@ export function SelecteurPasserellesEnLigne({
               />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#0F172A] dark:text-slate-100 leading-tight truncate">
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
                 {pd.tuileCarteBancaire}
               </div>
               {stripeNote && (
-                <div className="text-[10px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {stripeNote}
                 </div>
               )}
@@ -418,15 +418,15 @@ export function SelecteurPasserellesEnLigne({
                 src="/paypal.svg"
                 alt="PayPal"
                 referrerPolicy="no-referrer"
-                className="h-3.5 sm:h-4 w-auto object-contain"
+                className="h-3.5 sm:h-4 w-auto object-contain dark:bg-white dark:rounded dark:px-1"
               />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#0F172A] dark:text-slate-100 leading-tight truncate">
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
                 {pd.tuilePaypal}
               </div>
               {paypalNote && (
-                <div className="text-[10px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {paypalNote}
                 </div>
               )}
@@ -453,11 +453,11 @@ export function SelecteurPasserellesEnLigne({
               />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#0F172A] dark:text-slate-100 leading-tight truncate">
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
                 {pd.tuileApplePay}
               </div>
               {stripeNote && (
-                <div className="text-[10px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {stripeNote}
                 </div>
               )}
@@ -484,11 +484,11 @@ export function SelecteurPasserellesEnLigne({
               />
             </div>
             <div className="min-w-0">
-              <div className="text-xs font-bold text-[#0F172A] dark:text-slate-100 leading-tight truncate">
+              <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
                 {pd.tuileGooglePay}
               </div>
               {stripeNote && (
-                <div className="text-[10px] text-[#64748B] dark:text-slate-400 mt-0.5 truncate">
+                <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {stripeNote}
                 </div>
               )}
@@ -499,8 +499,8 @@ export function SelecteurPasserellesEnLigne({
 
       {selectedCode === 'carte_en_ligne' &&
         (tuileActive === 'apple_pay' || tuileActive === 'google_pay') && (
-          <p className="text-[11px] text-[#64748B] dark:text-slate-400 flex items-start gap-1.5">
-            <Info className="w-3.5 h-3.5 text-[#1D4ED8] dark:text-blue-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-1.5">
+            <Info className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             <span>{pd.noteWalletsStripe}</span>
           </p>
         )}
@@ -573,7 +573,7 @@ export function GrilleMoyensPaiement({
 
       <div className="space-y-2">
         {inclureEnLigne && (
-          <div className="text-xs font-medium text-[#64748B] dark:text-slate-400">
+          <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {pd.groupeLocalTitre}
           </div>
         )}
@@ -588,8 +588,8 @@ export function GrilleMoyensPaiement({
                 aria-pressed={actif}
                 className={`p-3 rounded-xl border text-left flex flex-col justify-between gap-1.5 min-w-0 transition-all cursor-pointer ${
                   actif
-                    ? 'border-[#1D4ED8] bg-[#EFF6FF]/60 ring-1 ring-[#1D4ED8] dark:bg-blue-950/30 dark:border-blue-500 dark:ring-blue-500'
-                    : 'border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-[#CBD5E1] dark:hover:border-slate-600'
+                    ? 'border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-600 dark:bg-emerald-950/30 dark:border-emerald-500 dark:ring-emerald-500'
+                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
                 <img
@@ -598,10 +598,10 @@ export function GrilleMoyensPaiement({
                   referrerPolicy="no-referrer"
                   className="h-7 max-w-[88px] w-auto object-contain object-left"
                 />
-                <div className="text-xs font-bold text-[#0F172A] dark:text-slate-100 leading-tight truncate">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight truncate">
                   {libelleCourtLocal(moyen)}
                 </div>
-                <div className="text-[11px] font-mono text-[#64748B] dark:text-slate-400 tabular-nums truncate">
+                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums truncate">
                   {moyen.rateDisplay.replace(',', '.')}
                 </div>
               </button>
@@ -610,7 +610,7 @@ export function GrilleMoyensPaiement({
         </div>
 
         {moyensSecondaires.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-[#64748B] dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
             <span>Autre option :</span>
             {moyensSecondaires.map((moyen) => {
               const actif = moyen.code === selectedCode;
@@ -622,8 +622,8 @@ export function GrilleMoyensPaiement({
                   aria-pressed={actif}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border transition-colors cursor-pointer ${
                     actif
-                      ? 'border-[#1D4ED8] bg-[#EFF6FF]/60 ring-1 ring-[#1D4ED8] text-[#1D4ED8] font-semibold dark:bg-blue-950/30 dark:text-blue-300'
-                      : 'border-[#E5E9F0] dark:border-slate-700 bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-300 hover:border-[#CBD5E1]'
+                      ? 'border-emerald-600 bg-emerald-50/40 ring-1 ring-emerald-600 text-emerald-700 font-semibold dark:bg-emerald-950/30 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:border-slate-300'
                   }`}
                 >
                   <span className="font-semibold">{moyen.name}</span>
@@ -706,12 +706,12 @@ export function CarteCoordonneesMoyen({
             </div>
           </div>
         ))}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#EFF6FF]/70 dark:bg-blue-950/30 text-xs">
-          <span className="font-semibold text-[#0F172A] dark:text-blue-200">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs">
+          <span className="font-semibold text-emerald-900 dark:text-emerald-200">
             {t('paiementsEtDons.montantExactATransferer', { currency: convertedCurrency })}
           </span>
           <div className="flex items-center gap-2">
-            <span className="font-mono tabular-nums font-bold text-sm text-[#1D4ED8] dark:text-blue-300">
+            <span className="font-mono tabular-nums font-bold text-sm text-emerald-700 dark:text-emerald-300">
               {formaterMontantDeviseSimple(convertedAmountCents, convertedCurrency, langue)}
             </span>
             <BoutonCopier
@@ -773,17 +773,17 @@ export function RepertoireCoordonneesComplet({
                 onSelectMethod ? 'cursor-pointer' : ''
               } ${
                 actif
-                  ? 'border-[#1D4ED8] ring-1 ring-[#1D4ED8] bg-[#EFF6FF]/40 dark:border-blue-500'
-                  : 'border-[#E5E9F0] dark:border-slate-800 hover:border-[#CBD5E1] dark:hover:border-slate-700'
+                  ? 'border-emerald-500/80 ring-1 ring-emerald-500/30 dark:border-emerald-600'
+                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
               <div className="flex items-start gap-2.5 min-w-0">
                 <LogoMoyenPaiement moyen={moyen} taille="xs" />
                 <div className="min-w-0">
-                  <div className="text-[11px] font-bold text-[#0F172A] dark:text-slate-100">
+                  <div className="text-[11px] font-bold text-slate-900 dark:text-slate-100">
                     {item.titre}
                   </div>
-                  <div className="text-xs font-mono font-semibold text-[#1D4ED8] dark:text-blue-400 break-all">
+                  <div className="text-xs font-mono font-semibold text-emerald-700 dark:text-emerald-400 break-all">
                     {item.principal}
                   </div>
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -851,7 +851,7 @@ export function ApercuRecuPaiementModal({
               </div>
             </div>
           </div>
-          <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-[#ECFDF5] text-[#047857] border border-[#047857]/20 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
+          <span className="inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800">
             {donnees.statusLabel}
           </span>
         </div>
@@ -915,8 +915,8 @@ export function ApercuRecuPaiementModal({
           </div>
         )}
 
-        <div className="rounded-xl border border-[#E5E9F0] dark:border-slate-700 bg-[#F8FAFC] dark:bg-slate-900 p-4 space-y-1.5">
-          <div className="flex justify-between gap-2 text-[#475569] dark:text-slate-300">
+        <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 space-y-1.5">
+          <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-300">
             <span>
               {t('paiementsEtDons.recu.montantReference', { currency: donnees.baseCurrency })}
             </span>
@@ -924,13 +924,13 @@ export function ApercuRecuPaiementModal({
               {formaterMontantDeviseSimple(donnees.baseAmountCents, donnees.baseCurrency, langue)}
             </span>
           </div>
-          <div className="flex justify-between gap-2 text-[#475569] dark:text-slate-300">
+          <div className="flex justify-between gap-2 text-slate-600 dark:text-slate-300">
             <span>{pd.tauxApplique}</span>
             <span className="font-mono tabular-nums">{moyenLoc.rateDisplay.replace(',', '.')}</span>
           </div>
-          <div className="flex justify-between gap-2 pt-2 border-t border-[#E5E9F0] dark:border-slate-700 text-sm font-bold text-[#0F172A] dark:text-slate-100">
+          <div className="flex justify-between gap-2 pt-2 border-t border-emerald-200 dark:border-emerald-800 text-sm font-bold text-slate-900 dark:text-slate-100">
             <span>{rc.montantPayeATransferer}</span>
-            <span className="font-mono tabular-nums text-[#1D4ED8] dark:text-blue-400">
+            <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-300">
               {formaterMontantDeviseSimple(
                 donnees.convertedAmountCents,
                 donnees.convertedCurrency,

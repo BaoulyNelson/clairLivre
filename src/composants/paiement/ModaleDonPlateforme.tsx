@@ -426,8 +426,8 @@ export function ModaleDonPlateforme({
                     onClick={() => setMontantUsd(String(preset))}
                     className={`px-3 py-1.5 rounded-lg border font-mono font-bold transition-colors cursor-pointer ${
                       actif
-                        ? 'bg-[#1D4ED8] text-white border-[#1D4ED8]'
-                        : 'bg-white dark:bg-slate-900 text-[#475569] dark:text-slate-200 border-[#E5E9F0] dark:border-slate-700 hover:border-[#1D4ED8]'
+                        ? 'bg-emerald-600 text-white border-emerald-600'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-emerald-500'
                     }`}
                   >
                     {langue === 'en' ? `$${preset}` : `${preset} $`}
@@ -473,7 +473,7 @@ export function ModaleDonPlateforme({
                 <button
                   type="button"
                   onClick={() => setAfficherRepertoire((v) => !v)}
-                  className="text-[11px] font-semibold text-[#1D4ED8] dark:text-blue-400 hover:underline cursor-pointer"
+                  className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                 >
                   {afficherRepertoire ? pd.masquerRepertoire : pd.voirToutesCoordonnees}
                 </button>
