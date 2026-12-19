@@ -939,8 +939,8 @@ export function PageAdminPlateforme() {
       tagline: tagline.trim() || dict.parametresPage.sloganDefaut,
       description: description.trim(),
       accentColor,
-      supportEmail: supportEmail.trim() || 'contact@clairlivre.com',
-      senderEmail: senderEmail.trim() || supportEmail.trim() || 'contact@clairlivre.com',
+      supportEmail: supportEmail.trim() || 'elconquistadorbaoulyn@gmail.com',
+      senderEmail: senderEmail.trim() || supportEmail.trim() || 'elconquistadorbaoulyn@gmail.com',
       supportPhone: supportPhone.trim(),
       cityCountry: cityCountry.trim(),
       defaultCurrency,
@@ -1512,27 +1512,27 @@ export function PageAdminPlateforme() {
                             const usersPct =
                               c.usageMetrics?.maxUsers && c.usageMetrics.maxUsers > 0
                                 ? Math.min(
-                                    100,
-                                    Math.round((c.usageMetrics.usersCount / c.usageMetrics.maxUsers) * 100)
-                                  )
+                                  100,
+                                  Math.round((c.usageMetrics.usersCount / c.usageMetrics.maxUsers) * 100)
+                                )
                                 : 0;
                             const invPct =
                               c.usageMetrics?.maxInvoices && c.usageMetrics.maxInvoices > 0
                                 ? Math.min(
-                                    100,
-                                    Math.round(
-                                      (c.usageMetrics.invoicesCount / c.usageMetrics.maxInvoices) * 100
-                                    )
+                                  100,
+                                  Math.round(
+                                    (c.usageMetrics.invoicesCount / c.usageMetrics.maxInvoices) * 100
                                   )
+                                )
                                 : 0;
                             const storagePct =
                               c.usageMetrics?.maxStorageBytes && c.usageMetrics.maxStorageBytes > 0
                                 ? Math.min(
-                                    100,
-                                    Math.round(
-                                      (c.usageMetrics.storageBytes / c.usageMetrics.maxStorageBytes) * 100
-                                    )
+                                  100,
+                                  Math.round(
+                                    (c.usageMetrics.storageBytes / c.usageMetrics.maxStorageBytes) * 100
                                   )
+                                )
                                 : 0;
 
                             return (
@@ -2259,12 +2259,12 @@ export function PageAdminPlateforme() {
                     onChange={(e) =>
                       setFiltreUser(
                         e.target.value as
-                          | 'tous'
-                          | 'superusers'
-                          | 'staff'
-                          | 'plateforme_staff'
-                          | 'actifs'
-                          | 'inactifs'
+                        | 'tous'
+                        | 'superusers'
+                        | 'staff'
+                        | 'plateforme_staff'
+                        | 'actifs'
+                        | 'inactifs'
                       )
                     }
                     className="px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
@@ -3228,11 +3228,10 @@ export function PageAdminPlateforme() {
                             key={c.hex}
                             type="button"
                             onClick={() => setAccentColor(c.hex)}
-                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${
-                              accentColor === c.hex
+                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer ${accentColor === c.hex
                                 ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
                                 : 'border-slate-200 dark:border-slate-700'
-                            }`}
+                              }`}
                           >
                             <span className={`w-3 h-3 rounded-full ${c.pastille}`} />
                             <span>{c.nom}</span>
@@ -3473,11 +3472,10 @@ export function PageAdminPlateforme() {
                             setTplSubject(tpl.subject);
                             setTplBody(tpl.bodyText);
                           }}
-                          className={`w-full text-left px-3 py-2 rounded-lg border cursor-pointer ${
-                            selectedTemplateKey === tpl.key
+                          className={`w-full text-left px-3 py-2 rounded-lg border cursor-pointer ${selectedTemplateKey === tpl.key
                               ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 font-semibold text-emerald-800 dark:text-emerald-200'
                               : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-900'
-                          }`}
+                            }`}
                         >
                           <div className="flex items-center gap-1.5">
                             <Mail className="w-3.5 h-3.5 shrink-0" />
@@ -3634,11 +3632,10 @@ export function PageAdminPlateforme() {
                   setErreurReinitUser(null);
                   setConfirmationMdpTempUser(null);
                 }}
-                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${
-                  modeReinitMdp === 'temp_password'
+                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${modeReinitMdp === 'temp_password'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400'
-                }`}
+                  }`}
               >
                 {up.ongletMdpTemp}
               </button>
@@ -3649,11 +3646,10 @@ export function PageAdminPlateforme() {
                   setErreurReinitUser(null);
                   setConfirmationMdpTempUser(null);
                 }}
-                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${
-                  modeReinitMdp === 'send_reset'
+                className={`py-1.5 px-2 rounded-md font-semibold transition-colors cursor-pointer ${modeReinitMdp === 'send_reset'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400'
-                }`}
+                  }`}
               >
                 {up.ongletEnvoyerOtp}
               </button>
@@ -3854,11 +3850,10 @@ export function PageAdminPlateforme() {
                     <span>{t(up.canalEmail, { email: utilisateurModaleMdp.email })}</span>
                   </label>
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 ${
-                      utilisateurModaleMdp.phoneVerified
+                    className={`flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 ${utilisateurModaleMdp.phoneVerified
                         ? 'cursor-pointer'
                         : 'opacity-50 cursor-not-allowed'
-                    }`}
+                      }`}
                   >
                     <input
                       type="radio"

@@ -37,7 +37,7 @@ export const CONFIG_PLATEFORME_DEFAUT: ConfigPlateforme = {
   description:
     'Plateforme SaaS multi-devises et multi-pays de comptabilité en partie double, facturation, rapprochement bancaire, stocks et paie pour PME.',
   accentColor: '#059669',
-  supportEmail: 'contact@clairlivre.com',
+  supportEmail: 'elconquistadorbaoulyn@gmail.com',
   senderEmail: 'noreply@clairlivre.com',
   supportPhone: '',
   cityCountry: 'International',

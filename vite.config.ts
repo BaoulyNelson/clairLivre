@@ -51,7 +51,13 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/clairLivre(?:\/|$)/, /^\/static\//, /^\/media\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/clairLivre(?:\/|$)/,
+            /^\/static\//,
+            /^\/media\//,
+            /^\/(?:confidentialite|tarifs|fonctionnalites|mentions-legales|blog|guides)\/?$/,
+          ],
           runtimeCaching: [
             {
               // Ne jamais mettre en cache les données financières ou d'authentification API

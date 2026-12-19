@@ -715,14 +715,15 @@ export function PageAccueilPublique({
     }
   }, [isAuthenticated, modaleConnexionOuverte, modaleInscriptionOuverte]);
 
+  const defilerVersElement = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   const allerVersAcces = (onglet?: 'connexion' | 'inscription' | 'invitation') => {
     setModaleConnexionOuverte(false);
     setModaleInscriptionOuverte(false);
     if (onglet) setOngletAcces(onglet);
-    const cible = document.getElementById('acces-espace');
-    if (cible) {
-      cible.scrollIntoView({ behavior: 'smooth' });
-    }
+    defilerVersElement('acces-espace');
   };
 
   const gererConnexionSession = () => {
@@ -3103,7 +3104,7 @@ export function PageAccueilPublique({
             </div>
 
             {/* Formulaire de contact / présentation */}
-            <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between">
+            <div id="contact" className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between">
               <div>
                 <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
                   <Landmark className="w-3.5 h-3.5 text-emerald-600" />
@@ -3312,17 +3313,38 @@ export function PageAccueilPublique({
                   </a>
                 </li>
                 <li>
-                  <a href="#comptabilite" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                  <a
+                    href="#comptabilite"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      defilerVersElement('comptabilite');
+                    }}
+                    className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4"
+                  >
                     {tr.pied.lienGrandLivre}
                   </a>
                 </li>
                 <li>
-                  <a href="#secteurs" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                  <a
+                    href="#secteurs"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      defilerVersElement('secteurs');
+                    }}
+                    className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4"
+                  >
                     {tr.pied.lienSecteurs}
                   </a>
                 </li>
                 <li>
-                  <a href="#acces-espace" className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4">
+                  <a
+                    href="#acces-espace"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      allerVersAcces();
+                    }}
+                    className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4"
+                  >
                     {tr.pied.lienDemo}
                   </a>
                 </li>
@@ -3366,7 +3388,11 @@ export function PageAccueilPublique({
                 </li>
                 <li>
                   <a
-                    href="#contact-nom"
+                    href="#contact"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      defilerVersElement('contact');
+                    }}
                     className="hover:text-emerald-700 dark:hover:text-emerald-400 hover:underline underline-offset-4"
                   >
                     {tr.contact.titre}

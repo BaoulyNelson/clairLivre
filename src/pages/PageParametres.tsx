@@ -269,7 +269,7 @@ export function PageParametres() {
       tagline: tagline.trim() || p.sloganDefaut,
       description: description.trim(),
       accentColor,
-      supportEmail: supportEmail.trim() || 'contact@clairlivre.com',
+      supportEmail: supportEmail.trim() || 'elconquistadorbaoulyn@gmail.com',
       supportPhone: supportPhone.trim(),
       cityCountry: cityCountry.trim(),
       defaultCurrency,
@@ -382,325 +382,323 @@ export function PageParametres() {
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Colonne gauche : Logo de la plateforme */}
-          <Carte
-            className="lg:col-span-4"
-            title={p.logoPlateformeTitre}
-            subtitle={p.logoPlateformeSousTitre}
-          >
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-4 rounded-lg border border-slate-200 bg-white flex flex-col items-center justify-center min-h-[104px]">
-                  {plateforme.logoDataUrl ? (
-                    <img
-                      src={plateforme.logoDataUrl}
-                      alt={plateforme.platformName}
-                      referrerPolicy="no-referrer"
-                      className="max-h-14 max-w-full object-contain"
-                    />
-                  ) : (
-                    <span className="text-xs font-display font-bold text-slate-900">{platformName || 'ClairLivre'}</span>
-                  )}
-                  <span className="mt-2 text-[10px] text-slate-400">{p.fondClair}</span>
+            {/* Colonne gauche : Logo de la plateforme */}
+            <Carte
+              className="lg:col-span-4"
+              title={p.logoPlateformeTitre}
+              subtitle={p.logoPlateformeSousTitre}
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="p-4 rounded-lg border border-slate-200 bg-white flex flex-col items-center justify-center min-h-[104px]">
+                    {plateforme.logoDataUrl ? (
+                      <img
+                        src={plateforme.logoDataUrl}
+                        alt={plateforme.platformName}
+                        referrerPolicy="no-referrer"
+                        className="max-h-14 max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-xs font-display font-bold text-slate-900">{platformName || 'ClairLivre'}</span>
+                    )}
+                    <span className="mt-2 text-[10px] text-slate-400">{p.fondClair}</span>
+                  </div>
+                  <div className="p-4 rounded-lg border border-slate-800 bg-slate-950 flex flex-col items-center justify-center min-h-[104px]">
+                    {plateforme.logoDataUrl ? (
+                      <img
+                        src={plateforme.logoDataUrl}
+                        alt={plateforme.platformName}
+                        referrerPolicy="no-referrer"
+                        className="max-h-14 max-w-full object-contain"
+                      />
+                    ) : (
+                      <span className="text-xs font-display font-bold text-slate-100">{platformName || 'ClairLivre'}</span>
+                    )}
+                    <span className="mt-2 text-[10px] text-slate-500">{p.fondSombre}</span>
+                  </div>
                 </div>
-                <div className="p-4 rounded-lg border border-slate-800 bg-slate-950 flex flex-col items-center justify-center min-h-[104px]">
-                  {plateforme.logoDataUrl ? (
-                    <img
-                      src={plateforme.logoDataUrl}
-                      alt={plateforme.platformName}
-                      referrerPolicy="no-referrer"
-                      className="max-h-14 max-w-full object-contain"
-                    />
-                  ) : (
-                    <span className="text-xs font-display font-bold text-slate-100">{platformName || 'ClairLivre'}</span>
+
+                <input
+                  ref={inputLogoPlateformeRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  disabled={lectureSeulePlateforme}
+                  className="hidden"
+                  onChange={(e) => {
+                    if (lectureSeulePlateforme) return;
+                    const fichier = e.target.files?.[0];
+                    if (fichier) void televerserLogoPlateforme(fichier);
+                  }}
+                />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <BoutonPrincipal
+                    onClick={() => {
+                      if (!lectureSeulePlateforme) inputLogoPlateformeRef.current?.click();
+                    }}
+                    disabled={traitementLogoPlateforme || lectureSeulePlateforme}
+                    className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {traitementLogoPlateforme
+                      ? p.traitement
+                      : plateforme.logoDataUrl
+                        ? p.remplacerLogo
+                        : p.importerLogo}
+                  </BoutonPrincipal>
+                  {plateforme.logoDataUrl && (
+                    <BoutonSecondaire
+                      disabled={lectureSeulePlateforme}
+                      className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
+                      onClick={() => {
+                        if (!lectureSeulePlateforme) mettreAJourConfigPlateforme({ logoDataUrl: undefined });
+                      }}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> {p.supprimer}
+                    </BoutonSecondaire>
                   )}
-                  <span className="mt-2 text-[10px] text-slate-500">{p.fondSombre}</span>
+                </div>
+
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {p.infoFormatLogo}
+                  {plateforme.logoDataUrl ? ` · ${estimerTailleDataUrlKo(plateforme.logoDataUrl)} KB` : ''}
+                </p>
+
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                    <Palette className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>{p.couleurAccent}</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {couleursMarque.map((c) => {
+                      const active = accentColor === c.hex;
+                      return (
+                        <button
+                          key={c.hex}
+                          type="button"
+                          disabled={lectureSeulePlateforme}
+                          onClick={() => {
+                            if (!lectureSeulePlateforme) setAccentColor(c.hex);
+                          }}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors ${lectureSeulePlateforme
+                              ? 'opacity-60 cursor-not-allowed bg-slate-100 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                              : active
+                                ? 'cursor-pointer border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40 text-slate-900 dark:text-slate-100'
+                                : 'cursor-pointer border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }`}
+                        >
+                          <span className={`w-3.5 h-3.5 rounded-sm shrink-0 ${c.pastille} flex items-center justify-center`}>
+                            {active && <Check className="w-2.5 h-2.5 text-white" />}
+                          </span>
+                          <span className="truncate">{c.nom}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
+            </Carte>
 
-              <input
-                ref={inputLogoPlateformeRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp,image/svg+xml"
-                disabled={lectureSeulePlateforme}
-                className="hidden"
-                onChange={(e) => {
-                  if (lectureSeulePlateforme) return;
-                  const fichier = e.target.files?.[0];
-                  if (fichier) void televerserLogoPlateforme(fichier);
-                }}
-              />
+            {/* Colonne droite : Paramètres globaux plateforme */}
+            <Carte
+              className="lg:col-span-8"
+              title={p.identitePubliqueTitre}
+              subtitle={p.identitePubliqueSousTitre}
+            >
+              <form onSubmit={sauvegarderPlateforme} className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="cfg-nom" className="block font-semibold mb-1">
+                      {p.nomPlateformeLabel}
+                    </label>
+                    <input
+                      id="cfg-nom"
+                      required
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={platformName}
+                      onChange={(e) => setPlatformName(e.target.value)}
+                      placeholder="ClairLivre"
+                      className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-slogan" className="block font-semibold mb-1">
+                      {p.sloganLabel}
+                    </label>
+                    <input
+                      id="cfg-slogan"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={tagline}
+                      onChange={(e) => setTagline(e.target.value)}
+                      placeholder={p.sloganDefaut}
+                      className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <BoutonPrincipal
-                  onClick={() => {
-                    if (!lectureSeulePlateforme) inputLogoPlateformeRef.current?.click();
-                  }}
-                  disabled={traitementLogoPlateforme || lectureSeulePlateforme}
-                  className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
+                <div>
+                  <label htmlFor="cfg-desc" className="block font-semibold mb-1">
+                    {p.presentationCourteLabel}
+                  </label>
+                  <textarea
+                    id="cfg-desc"
+                    rows={2}
+                    disabled={lectureSeulePlateforme}
+                    readOnly={lectureSeulePlateforme}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label htmlFor="cfg-email" className="block font-semibold mb-1">
+                      {p.courrielSupportLabel}
+                    </label>
+                    <input
+                      id="cfg-email"
+                      type="email"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={supportEmail}
+                      onChange={(e) => setSupportEmail(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-tel" className="block font-semibold mb-1">
+                      {p.telephoneLabel}
+                    </label>
+                    <input
+                      id="cfg-tel"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={supportPhone}
+                      onChange={(e) => setSupportPhone(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-ville" className="block font-semibold mb-1">
+                      {p.villePaysLabel}
+                    </label>
+                    <input
+                      id="cfg-ville"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={cityCountry}
+                      onChange={(e) => setCityCountry(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-devise" className="block font-semibold mb-1">
+                      {p.deviseDefautLabel}
+                    </label>
+                    <select
+                      id="cfg-devise"
+                      disabled={lectureSeulePlateforme}
+                      value={defaultCurrency}
+                      onChange={(e) => setDefaultCurrency(e.target.value as CodeDevise)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    >
+                      {devisesIso.map((d) => (
+                        <option key={d.code} value={d.code}>
+                          {libelleDeviseSelonLangue(d.code, langue)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="cfg-copy" className="block font-semibold mb-1">
+                      {p.copyrightLabel}
+                    </label>
+                    <input
+                      id="cfg-copy"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={copyrightText}
+                      onChange={(e) => setCopyrightText(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="cfg-legal" className="block font-semibold mb-1">
+                      {p.mentionConformiteLabel}
+                    </label>
+                    <input
+                      id="cfg-legal"
+                      disabled={lectureSeulePlateforme}
+                      readOnly={lectureSeulePlateforme}
+                      value={legalNotice}
+                      onChange={(e) => setLegalNotice(e.target.value)}
+                      className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="cfg-annonce" className="block font-semibold mb-1">
+                    {p.messageInfoPublicLabel}
+                  </label>
+                  <input
+                    id="cfg-annonce"
+                    disabled={lectureSeulePlateforme}
+                    readOnly={lectureSeulePlateforme}
+                    value={maintenanceNotice}
+                    onChange={(e) => setMaintenanceNotice(e.target.value)}
+                    placeholder={p.messageInfoPublicPlaceholder}
+                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                  />
+                </div>
+
+                <label
+                  className={`flex items-center gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 ${lectureSeulePlateforme ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
                 >
-                  <Upload className="w-3.5 h-3.5" />
-                  {traitementLogoPlateforme
-                    ? p.traitement
-                    : plateforme.logoDataUrl
-                      ? p.remplacerLogo
-                      : p.importerLogo}
-                </BoutonPrincipal>
-                {plateforme.logoDataUrl && (
+                  <input
+                    type="checkbox"
+                    disabled={lectureSeulePlateforme}
+                    checked={allowPublicSignup}
+                    onChange={(e) => setAllowPublicSignup(e.target.checked)}
+                    className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:cursor-not-allowed"
+                  />
+                  <span>
+                    <strong className="text-slate-800 dark:text-slate-200">
+                      {p.autoriserInscriptionTitre}
+                    </strong>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                      {p.autoriserInscriptionDesc}
+                    </span>
+                  </span>
+                </label>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
                   <BoutonSecondaire
                     disabled={lectureSeulePlateforme}
                     className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
                     onClick={() => {
-                      if (!lectureSeulePlateforme) mettreAJourConfigPlateforme({ logoDataUrl: undefined });
+                      if (!lectureSeulePlateforme) reinitialiserConfigPlateforme();
                     }}
                   >
-                    <Trash2 className="w-3.5 h-3.5" /> {p.supprimer}
+                    <RotateCcw className="w-3.5 h-3.5" /> {p.retablirDefaut}
                   </BoutonSecondaire>
-                )}
-              </div>
-
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                {p.infoFormatLogo}
-                {plateforme.logoDataUrl ? ` · ${estimerTailleDataUrlKo(plateforme.logoDataUrl)} KB` : ''}
-              </p>
-
-              <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                  <Palette className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>{p.couleurAccent}</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {couleursMarque.map((c) => {
-                    const active = accentColor === c.hex;
-                    return (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        disabled={lectureSeulePlateforme}
-                        onClick={() => {
-                          if (!lectureSeulePlateforme) setAccentColor(c.hex);
-                        }}
-                        className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors ${
-                          lectureSeulePlateforme
-                            ? 'opacity-60 cursor-not-allowed bg-slate-100 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
-                            : active
-                              ? 'cursor-pointer border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/40 text-slate-900 dark:text-slate-100'
-                              : 'cursor-pointer border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                        }`}
-                      >
-                        <span className={`w-3.5 h-3.5 rounded-sm shrink-0 ${c.pastille} flex items-center justify-center`}>
-                          {active && <Check className="w-2.5 h-2.5 text-white" />}
-                        </span>
-                        <span className="truncate">{c.nom}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </Carte>
-
-          {/* Colonne droite : Paramètres globaux plateforme */}
-          <Carte
-            className="lg:col-span-8"
-            title={p.identitePubliqueTitre}
-            subtitle={p.identitePubliqueSousTitre}
-          >
-            <form onSubmit={sauvegarderPlateforme} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="cfg-nom" className="block font-semibold mb-1">
-                    {p.nomPlateformeLabel}
-                  </label>
-                  <input
-                    id="cfg-nom"
-                    required
+                  <BoutonPrincipal
+                    type="submit"
                     disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={platformName}
-                    onChange={(e) => setPlatformName(e.target.value)}
-                    placeholder="ClairLivre"
-                    className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cfg-slogan" className="block font-semibold mb-1">
-                    {p.sloganLabel}
-                  </label>
-                  <input
-                    id="cfg-slogan"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={tagline}
-                    onChange={(e) => setTagline(e.target.value)}
-                    placeholder={p.sloganDefaut}
-                    className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="cfg-desc" className="block font-semibold mb-1">
-                  {p.presentationCourteLabel}
-                </label>
-                <textarea
-                  id="cfg-desc"
-                  rows={2}
-                  disabled={lectureSeulePlateforme}
-                  readOnly={lectureSeulePlateforme}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  className={`w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div>
-                  <label htmlFor="cfg-email" className="block font-semibold mb-1">
-                    {p.courrielSupportLabel}
-                  </label>
-                  <input
-                    id="cfg-email"
-                    type="email"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={supportEmail}
-                    onChange={(e) => setSupportEmail(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cfg-tel" className="block font-semibold mb-1">
-                    {p.telephoneLabel}
-                  </label>
-                  <input
-                    id="cfg-tel"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={supportPhone}
-                    onChange={(e) => setSupportPhone(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cfg-ville" className="block font-semibold mb-1">
-                    {p.villePaysLabel}
-                  </label>
-                  <input
-                    id="cfg-ville"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={cityCountry}
-                    onChange={(e) => setCityCountry(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cfg-devise" className="block font-semibold mb-1">
-                    {p.deviseDefautLabel}
-                  </label>
-                  <select
-                    id="cfg-devise"
-                    disabled={lectureSeulePlateforme}
-                    value={defaultCurrency}
-                    onChange={(e) => setDefaultCurrency(e.target.value as CodeDevise)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
+                    className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
                   >
-                    {devisesIso.map((d) => (
-                      <option key={d.code} value={d.code}>
-                        {libelleDeviseSelonLangue(d.code, langue)}
-                      </option>
-                    ))}
-                  </select>
+                    {p.enregistrerPlateforme}
+                  </BoutonPrincipal>
                 </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="cfg-copy" className="block font-semibold mb-1">
-                    {p.copyrightLabel}
-                  </label>
-                  <input
-                    id="cfg-copy"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={copyrightText}
-                    onChange={(e) => setCopyrightText(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-                <div>
-                  <label htmlFor="cfg-legal" className="block font-semibold mb-1">
-                    {p.mentionConformiteLabel}
-                  </label>
-                  <input
-                    id="cfg-legal"
-                    disabled={lectureSeulePlateforme}
-                    readOnly={lectureSeulePlateforme}
-                    value={legalNotice}
-                    onChange={(e) => setLegalNotice(e.target.value)}
-                    className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="cfg-annonce" className="block font-semibold mb-1">
-                  {p.messageInfoPublicLabel}
-                </label>
-                <input
-                  id="cfg-annonce"
-                  disabled={lectureSeulePlateforme}
-                  readOnly={lectureSeulePlateforme}
-                  value={maintenanceNotice}
-                  onChange={(e) => setMaintenanceNotice(e.target.value)}
-                  placeholder={p.messageInfoPublicPlaceholder}
-                  className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 ${classeChampPlateforme}`}
-                />
-              </div>
-
-              <label
-                className={`flex items-center gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-800 ${
-                  lectureSeulePlateforme ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  disabled={lectureSeulePlateforme}
-                  checked={allowPublicSignup}
-                  onChange={(e) => setAllowPublicSignup(e.target.checked)}
-                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 disabled:cursor-not-allowed"
-                />
-                <span>
-                  <strong className="text-slate-800 dark:text-slate-200">
-                    {p.autoriserInscriptionTitre}
-                  </strong>
-                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                    {p.autoriserInscriptionDesc}
-                  </span>
-                </span>
-              </label>
-
-              <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
-                <BoutonSecondaire
-                  disabled={lectureSeulePlateforme}
-                  className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
-                  onClick={() => {
-                    if (!lectureSeulePlateforme) reinitialiserConfigPlateforme();
-                  }}
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> {p.retablirDefaut}
-                </BoutonSecondaire>
-                <BoutonPrincipal
-                  type="submit"
-                  disabled={lectureSeulePlateforme}
-                  className={lectureSeulePlateforme ? 'opacity-50 cursor-not-allowed' : undefined}
-                >
-                  {p.enregistrerPlateforme}
-                </BoutonPrincipal>
-              </div>
-            </form>
-          </Carte>
+              </form>
+            </Carte>
           </div>
         </div>
       )}
@@ -1131,9 +1129,8 @@ export function PageParametres() {
                 ).map((item) => (
                   <label
                     key={item.key}
-                    className={`flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 ${
-                      peutConfigurerNotifs ? 'cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-900/60' : 'opacity-70 cursor-not-allowed'
-                    }`}
+                    className={`flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 ${peutConfigurerNotifs ? 'cursor-pointer hover:bg-slate-100/70 dark:hover:bg-slate-900/60' : 'opacity-70 cursor-not-allowed'
+                      }`}
                   >
                     <input
                       type="checkbox"

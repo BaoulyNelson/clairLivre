@@ -7,6 +7,26 @@ from django.test import SimpleTestCase
 
 
 class PagesPubliquesSeoTests(SimpleTestCase):
+    def test_logos_des_moyens_de_paiement_du_footer_sont_servis(self):
+        logos = (
+            "visa.svg",
+            "mastercard.svg",
+            "amex.svg",
+            "paypal.svg",
+            "apple-pay.svg",
+            "google-pay.svg",
+            "moncash.svg",
+            "natcash.svg",
+            "sogebank-gds.svg",
+            "unibank-usd.svg",
+            "zelle-usd.svg",
+        )
+        for logo in logos:
+            with self.subTest(logo=logo):
+                response = self.client.get(f"/{logo}")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response["Content-Type"], "image/svg+xml")
+
     def test_pages_secondaires_sont_accessibles_avec_leur_contenu_distinct(self):
         pages = (
             ("/fonctionnalites/", "fonctionnalites", "Comptabilité en partie double"),
