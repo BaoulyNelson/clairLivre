@@ -48,7 +48,7 @@ export function construirePlansAbonnementParDefaut(
       code: 'gratuit_limite',
       name: 'Gratuit limité',
       description: 'Démarrage comptable essentiel en partie double pour un utilisateur unique.',
-      tagline: 'Essai gratuit 30 jours aux fonctionnalités réduites',
+      tagline: "Fonctionnalités réduites pendant l'essai gratuit",
       currency: envDevise,
       monthlyPriceCents: 0,
       annualPriceCents: 0,
@@ -125,7 +125,7 @@ export function normaliserPlanSelonReglesMetier(plan: PlanAbonnement): PlanAbonn
       ...plan,
       isFree: true,
       trialEligible: true,
-      trialDurationDays: Math.max(1, plan.trialDurationDays || 30),
+      trialDurationDays: Math.max(1, plan.trialDurationDays || 1),
     };
   }
   if (plan.code === 'pro') {
@@ -236,7 +236,7 @@ export function calculerDevisSouscription(parametres: {
   }
 
   if (plan.isFree) {
-    const trialDays = Math.max(1, plan.trialDurationDays || 30);
+    const trialDays = Math.max(1, plan.trialDurationDays || 1);
     const trialEndDate = ajouterJoursIso(nowIso, trialDays);
     return {
       ok: true,
@@ -311,7 +311,7 @@ export function calculerDevisSouscription(parametres: {
   }
 
   if (modality === 'essai') {
-    const trialDays = Math.max(1, plan.trialDurationDays || 30);
+    const trialDays = Math.max(1, plan.trialDurationDays || 1);
     const trialEndDate = ajouterJoursIso(nowIso, trialDays);
     return {
       ok: true,
@@ -450,7 +450,7 @@ export function construireAbonnementLegacyDepuisDossier(
 
   if ((tier === 'gratuit_limite' || tier === 'essai_30j') && !estDemoHistorique) {
     const planGratuit = trouverPlanParCode(plans, 'gratuit_limite')!;
-    const jours = Math.max(1, planGratuit.trialDurationDays || 30);
+    const jours = Math.max(1, planGratuit.trialDurationDays || 1);
     const finEssai = ajouterJoursIso(nowIso, jours);
     return {
       id: `sub_${compId}`,
@@ -659,8 +659,8 @@ export const FENETRE_COMPTE_A_REBOURS_MS = 24 * 60 * 60 * 1000;
 
 function estAbonnementSansEcheance(subscription?: AbonnementEntreprise | null): boolean {
   if (!subscription) return true;
-  // Un forfait Gratuit limité avec une date d'échéance (30 jours) DOIT déclencher
-  // les alertes, le courriel Jour-J et le compte à rebours 24h.
+  // Un forfait Gratuit limité avec une date d'échéance doit déclencher les alertes
+  // et le compte à rebours avant expiration.
   if (subscription.trialEndAt || subscription.currentPeriodEnd) return false;
   return (
     subscription.planCode === 'gratuit_limite' ||
@@ -817,7 +817,7 @@ export function obtenirAlertePreExpiration(
           )
       : isDueToday
         ? `Votre forfait « ${planNom} » arrive à échéance aujourd'hui (${dueDate.slice(0, 10)}).`
-        : `Votre forfait « ${planNom} » arrive à échéance dans ${jours} jour(s) (${dueDate.slice(0, 10)}).`;
+        : `Votre forfait « ${planNom} » arrive à échéance dans ${jours} jour${jours > 1 ? 's' : ''} (${dueDate.slice(0, 10)}).`;
     return {
       isWarning: true,
       daysRemaining: isDueToday ? Math.min(jours, 1) : jours,

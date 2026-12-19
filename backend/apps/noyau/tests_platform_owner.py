@@ -308,6 +308,12 @@ class PlatformConsoleGovernanceTests(APITestCase):
         # Prolongation d'essai interdite hors statut essai
         res_bad_trial = self.client.patch(url, {"extendTrialDays": 14, "reason": "Extension test"}, format="json")
         self.assertEqual(res_bad_trial.status_code, 400)
+        res_pro_trial = self.client.patch(
+            url,
+            {"status": "essai", "reason": "Tentative d'essai Pro"},
+            format="json",
+        )
+        self.assertEqual(res_pro_trial.status_code, 400)
 
         # Passage en actif payant sans paiement valide requiert justification commerciale
         res_no_justif = self.client.patch(
@@ -328,6 +334,58 @@ class PlatformConsoleGovernanceTests(APITestCase):
         self.assertEqual(res_ok.status_code, 200)
         self.assertEqual(res_ok.data["company"]["subscription"]["status"], "actif")
         self.assertTrue(AuditPlateforme.objects.filter(company_id=str(self.entreprise.id)).exists())
+
+    def test_platform_subscription_initialization_uses_configured_free_trial(self):
+        from apps.noyau.models import AbonnementEntreprise
+        from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
+
+        plan_gratuit = next(
+            plan for plan in assurer_forfaits_par_defaut() if plan.code == "gratuit_limite"
+        )
+        plan_gratuit.trial_duration_days = 1
+        plan_gratuit.save(update_fields=["trial_duration_days"])
+
+        response = self.client.patch(
+            f"/api/v1/noyau/plateforme-admin/entreprises/{self.entreprise.id}/abonnement/",
+            {"reason": "Initialisation du forfait"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        subscription = AbonnementEntreprise.objects.get(entreprise=self.entreprise)
+        self.assertEqual(subscription.plan_code, "gratuit_limite")
+        self.assertEqual(subscription.trial_days_snapshot, 1)
+        self.assertEqual(
+            subscription.trial_end_at - subscription.trial_start_at,
+            timedelta(days=1),
+        )
+
+    def test_platform_plan_api_rejects_a_pro_trial(self):
+        from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
+
+        assurer_forfaits_par_defaut()
+        response_free = self.client.patch(
+            "/api/v1/abonnements/plans/gratuit_limite/",
+            {"trialEligible": True, "trialDurationDays": 1},
+            format="json",
+        )
+        self.assertEqual(response_free.status_code, 200)
+        self.assertEqual(response_free.data["plan"]["trialDurationDays"], 1)
+
+        response_free_zero = self.client.patch(
+            "/api/v1/abonnements/plans/gratuit_limite/",
+            {"trialEligible": True, "trialDurationDays": 0},
+            format="json",
+        )
+        self.assertEqual(response_free_zero.status_code, 400)
+
+        response = self.client.patch(
+            "/api/v1/abonnements/plans/pro/",
+            {"trialEligible": True, "trialDurationDays": 30},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
 
     def test_payment_validation_cycle_duration_and_refund_coherence(self):
         from apps.noyau.models import AbonnementEntreprise, PaiementAbonnement, PlanAbonnement

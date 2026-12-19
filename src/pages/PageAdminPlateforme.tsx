@@ -172,6 +172,20 @@ function EditeurPlanPlateforme({
 }) {
   const { langue, dict, t } = utiliserTraduction();
   const ap = dict.adminPlateformePage;
+  const estForfaitEssai = plan.code === 'gratuit_limite';
+  const joursEssaiConfigure = Math.max(1, plan.trialDurationDays || 1);
+  const dureeEssai = `${joursEssaiConfigure} ${
+    joursEssaiConfigure === 1
+      ? dict.abonnementSelecteur.jourSingulier
+      : dict.abonnementSelecteur.joursPluriel
+  }`;
+  const taglineAffiche =
+    estForfaitEssai &&
+    (plan.tagline === 'Démarrage simplifié sans facturation' ||
+      plan.tagline === "Fonctionnalités réduites pendant l'essai gratuit" ||
+      /^Essai gratuit \d+ jours aux fonctionnalités réduites$/.test(plan.tagline))
+      ? t('abonnementSelecteur.plansDefaults.gratuitTagline', undefined, { duree: dureeEssai })
+      : plan.tagline;
   const [currency, setCurrency] = useState<CodeDevise>(plan.currency);
   const decimales = obtenirDecimalesDevise(currency);
   const stepInput = decimales === 0 ? '1' : decimales === 3 ? '0.001' : '0.01';
@@ -183,10 +197,11 @@ function EditeurPlanPlateforme({
   );
   const [utiliserConversion, setUtiliserConversion] = useState(false);
   const [tauxChange, setTauxChange] = useState('1');
-  const [trialDays, setTrialDays] = useState(String(plan.trialDurationDays || 0));
+  const [trialDays, setTrialDays] = useState(
+    String(estForfaitEssai ? joursEssaiConfigure : 0)
+  );
   const [allowsMonthly, setAllowsMonthly] = useState(plan.allowsMonthly);
   const [allowsAnnual, setAllowsAnnual] = useState(plan.allowsAnnual);
-  const [trialEligible, setTrialEligible] = useState(plan.trialEligible);
   const [isActive, setIsActive] = useState(plan.isActive);
   const [maxUsers, setMaxUsers] = useState(
     plan.limits.maxUsers === null || plan.limits.maxUsers === undefined
@@ -210,10 +225,9 @@ function EditeurPlanPlateforme({
     setCurrency(plan.currency);
     setMonthlyUnits(String(depuisCentimes(plan.monthlyPriceCents || 0, plan.currency)));
     setAnnualUnits(String(depuisCentimes(plan.annualPriceCents || 0, plan.currency)));
-    setTrialDays(String(plan.trialDurationDays || 0));
+    setTrialDays(String(estForfaitEssai ? joursEssaiConfigure : 0));
     setAllowsMonthly(plan.allowsMonthly);
     setAllowsAnnual(plan.allowsAnnual);
-    setTrialEligible(plan.trialEligible);
     setIsActive(plan.isActive);
     setMaxUsers(
       plan.limits.maxUsers === null || plan.limits.maxUsers === undefined
@@ -268,10 +282,12 @@ function EditeurPlanPlateforme({
       currency,
       monthlyPriceCents: versCentimes(Math.max(0, parseFloat(monthlyUnits) || 0), currency),
       annualPriceCents: versCentimes(Math.max(0, parseFloat(annualUnits) || 0), currency),
-      trialDurationDays: Math.max(0, parseInt(trialDays, 10) || 0),
+      trialDurationDays: estForfaitEssai
+        ? Math.max(1, parseInt(trialDays, 10) || 1)
+        : 0,
       allowsMonthly,
       allowsAnnual,
-      trialEligible,
+      trialEligible: estForfaitEssai,
       isActive,
       limits: {
         ...limitsState,
@@ -286,7 +302,7 @@ function EditeurPlanPlateforme({
   return (
     <Carte
       title={plan.name}
-      subtitle={`${plan.code} · ${plan.tagline}`}
+      subtitle={`${plan.code} · ${taglineAffiche}`}
       action={
         <div className="flex items-center gap-2">
           <BadgeStatut status={plan.isActive ? 'actif' : 'annule'} />
@@ -388,9 +404,9 @@ function EditeurPlanPlateforme({
             </label>
             <input
               type="number"
-              min={0}
+              min={estForfaitEssai ? 1 : 0}
               max={365}
-              disabled={!canEdit}
+              disabled={!canEdit || !estForfaitEssai}
               value={trialDays}
               onChange={(e) => setTrialDays(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums disabled:opacity-50"
@@ -496,9 +512,8 @@ function EditeurPlanPlateforme({
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <input
               type="checkbox"
-              disabled={!canEdit}
-              checked={trialEligible}
-              onChange={(e) => setTrialEligible(e.target.checked)}
+              disabled
+              checked={estForfaitEssai}
               className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
             />
             <span>{ap.essaiGratuitEligible}</span>

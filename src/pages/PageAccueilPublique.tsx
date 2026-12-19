@@ -142,6 +142,15 @@ export function PageAccueilPublique({
   const plateforme = obtenirConfigPlateforme();
   const listeEntreprises = Object.values(workspace.companies);
   const plansCatalogue = useMemo(() => obtenirCataloguePlans(workspace.plans), [workspace.plans]);
+  const joursEssaiGratuit =
+    plansCatalogue.find((plan) => plan.code === 'gratuit_limite')?.trialDurationDays ?? 1;
+  const dureeEssaiGratuit = `${joursEssaiGratuit} ${t(
+    joursEssaiGratuit === 1
+      ? 'abonnementSelecteur.jourSingulier'
+      : 'abonnementSelecteur.joursPluriel',
+    undefined,
+    { jours: joursEssaiGratuit }
+  )}`;
   const paysNavigateurInitial = useMemo(() => detecterPaysParDefautNavigateur(), []);
   const packNavigateurInitial = useMemo(
     () => resoudrePackPaysPourPays(paysNavigateurInitial),
@@ -1168,7 +1177,9 @@ export function PageAccueilPublique({
         : 'mensuel';
 
     if (!estGratuit && modaliteEnvoi === 'achat' && insDevis && !insDevis.pricingConfigured) {
-      setErreurInscription(tr.acces.insErrTarif);
+      setErreurInscription(
+        t('accueil.acces.insErrTarif', undefined, { duree: dureeEssaiGratuit })
+      );
       return;
     }
 
@@ -2934,7 +2945,9 @@ export function PageAccueilPublique({
                                       {inscriptionEnCours
                                         ? tr.acces.insCreationEnCours
                                         : insPlanCode === 'gratuit_limite'
-                                          ? tr.acces.insCreerGratuit
+                                          ? t('accueil.acces.insCreerGratuit', undefined, {
+                                              duree: dureeEssaiGratuit,
+                                            })
                                           : tr.acces.insCreerEtPayer}{' '}
                                       <ArrowRight className="w-4 h-4" />
                                     </BoutonPrincipal>

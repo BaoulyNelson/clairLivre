@@ -1242,7 +1242,7 @@ class InscriptionEspaceView(APIView):
             if devis["modality"] == "achat" and not devis["pricingConfigured"]:
                 raise ValueError(
                     "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur. "
-                    "Choisissez l'essai gratuit de 30 jours ou configurez un tarif."
+                    "Choisissez le forfait Gratuit limité ou configurez un tarif."
                 )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)

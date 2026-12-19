@@ -47,6 +47,8 @@ from .services_abonnement import (
     assurer_forfaits_par_defaut,
     calculer_devis_souscription,
     capturer_commande_paypal_abonnement,
+    evaluer_eligibilite_essai,
+    initialiser_abonnement_gratuit,
     creer_paiement_abonnement_serveur,
     obtenir_alerte_pre_expiration,
     preparer_session_passerelle_paiement,
@@ -80,31 +82,24 @@ def _resoudre_entreprise_et_membre(request, company_id: str | None = None):
     return membre.entreprise, membre
 
 
-def _verifier_ou_initialiser_abonnement(entreprise: Entreprise) -> AbonnementEntreprise:
+def _verifier_ou_initialiser_abonnement(
+    entreprise: Entreprise,
+    utilisateur=None,
+) -> AbonnementEntreprise:
     plans = assurer_forfaits_par_defaut()
     sub = getattr(entreprise, "abonnement", None)
     if sub is None:
         sub = AbonnementEntreprise.objects.filter(entreprise=entreprise).select_related("plan").first()
     if sub is None:
-        plan_pro = next((p for p in plans if p.code == "pro"), plans[0])
-        sub = AbonnementEntreprise.objects.create(
-            entreprise=entreprise,
-            plan=plan_pro,
-            plan_code=plan_pro.code,
-            plan_name_snapshot=plan_pro.name,
-            status=AbonnementEntreprise.Statut.ESSAI,
-            modality=AbonnementEntreprise.Modalite.ESSAI,
-            billing_cycle=AbonnementEntreprise.Frequence.MENSUEL,
-            unit_price_cents_snapshot=plan_pro.monthly_price_cents,
-            currency_snapshot=plan_pro.currency,
-            trial_days_snapshot=plan_pro.trial_duration_days,
-            trial_start_at=timezone.now(),
-            trial_end_at=timezone.now() + timezone.timedelta(days=plan_pro.trial_duration_days or 30),
-            current_period_start=timezone.now(),
-            current_period_end=timezone.now() + timezone.timedelta(days=plan_pro.trial_duration_days or 30),
-            next_billing_at=timezone.now() + timezone.timedelta(days=plan_pro.trial_duration_days or 30),
-            auto_renew=True,
-        )
+        plan_gratuit = next((p for p in plans if p.code == "gratuit_limite"), None)
+        if plan_gratuit is None:
+            raise RuntimeError("Le forfait Gratuit limité est absent du catalogue.")
+        proprietaire = entreprise.membres.select_related("utilisateur").filter(
+            role=MembreEntreprise.Role.PROPRIETAIRE,
+            is_active=True,
+        ).first()
+        utilisateur_essai = proprietaire.utilisateur if proprietaire else utilisateur
+        sub = initialiser_abonnement_gratuit(entreprise, plan_gratuit, utilisateur_essai)
     return synchroniser_expiration_abonnement(sub)
 
 
@@ -191,7 +186,7 @@ class MonAbonnementView(APIView):
                 {"detail": "Accès refusé à l'abonnement de cette entreprise."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        sub = _verifier_ou_initialiser_abonnement(entreprise, request.user)
         plans = assurer_forfaits_par_defaut()
         plan_actuel = sub.plan
         actifs_count = entreprise.membres.filter(is_active=True).count()
@@ -230,7 +225,7 @@ class MonAbonnementView(APIView):
                 {
                     "plans": PlanAbonnementSerializer([p for p in plans if p.is_active], many=True).data,
                     "trialAlert": obtenir_alerte_pre_expiration(sub),
-                    "trialEligibility": _evaluer_eligibilite_essai(entreprise, sub, request.user),
+                    "trialEligibility": evaluer_eligibilite_essai(entreprise, sub, request.user),
                     "userLimit": {
                         "allowed": max_users is None or actifs_count < max_users,
                         "currentActiveUsers": actifs_count,
@@ -255,109 +250,6 @@ class MonAbonnementView(APIView):
         return Response(payload)
 
 
-def _evaluer_eligibilite_essai(entreprise: Entreprise, sub: AbonnementEntreprise, utilisateur=None) -> dict:
-    """Verrouillage strict de l'essai gratuit unique par entreprise, historique, paiement et propriétaire."""
-    if (
-        sub.trial_start_at is not None
-        or sub.trial_end_at is not None
-        or sub.status in {
-            AbonnementEntreprise.Statut.ESSAI,
-            AbonnementEntreprise.Statut.EXPIRE,
-            AbonnementEntreprise.Statut.ANNULE,
-            AbonnementEntreprise.Statut.SUSPENDU,
-        }
-        or sub.modality == AbonnementEntreprise.Modalite.ESSAI
-    ):
-        used_at = sub.trial_start_at or sub.trial_end_at or sub.started_at
-        return {
-            "eligible": False,
-            "alreadyUsed": True,
-            "reason": "company_used",
-            "scope": "company",
-            "usedAt": used_at.isoformat() if used_at else None,
-            "message": "Cette entreprise a déjà consommé sa période d'essai gratuit unique.",
-        }
-
-    if sub.status == AbonnementEntreprise.Statut.ACTIF and sub.plan_code != "gratuit_limite":
-        return {
-            "eligible": False,
-            "alreadyUsed": True,
-            "reason": "paid_subscription",
-            "scope": "company",
-            "usedAt": sub.started_at.isoformat() if sub.started_at else None,
-            "message": "Cette entreprise dispose déjà d'un abonnement payant et ne peut pas relancer d'essai gratuit.",
-        }
-
-    entree_essai = entreprise.historiques_abonnement.filter(
-        action__in=["essai_demarre", "essai_expire", "essai_prolonge"]
-    ).first()
-    if entree_essai:
-        return {
-            "eligible": False,
-            "alreadyUsed": True,
-            "reason": "history_used",
-            "scope": "company",
-            "usedAt": entree_essai.created_at.isoformat(),
-            "message": "L'historique confirme qu'un essai gratuit a déjà été consommé sur ce dossier.",
-        }
-
-    paiement_ok = entreprise.paiements_abonnement.filter(status="REUSSI").first()
-    if paiement_ok:
-        used_at = paiement_ok.paid_at or paiement_ok.created_at
-        return {
-            "eligible": False,
-            "alreadyUsed": True,
-            "reason": "paid_subscription",
-            "scope": "company",
-            "usedAt": used_at.isoformat() if used_at else None,
-            "message": "Ce dossier dispose déjà d'un paiement validé et n'est plus éligible à l'essai gratuit.",
-        }
-
-    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
-        autres_ids = (
-            MembreEntreprise.objects.filter(
-                utilisateur=utilisateur,
-                role=MembreEntreprise.Role.PROPRIETAIRE,
-            )
-            .exclude(entreprise=entreprise)
-            .values_list("entreprise_id", flat=True)
-        )
-        autre_essai = (
-            AbonnementEntreprise.objects.filter(entreprise_id__in=autres_ids)
-            .exclude(trial_start_at__isnull=True, trial_end_at__isnull=True)
-            .first()
-        )
-        if not autre_essai:
-            autre_essai = AbonnementEntreprise.objects.filter(
-                entreprise_id__in=autres_ids,
-                status__in=[
-                    AbonnementEntreprise.Statut.ESSAI,
-                    AbonnementEntreprise.Statut.EXPIRE,
-                    AbonnementEntreprise.Statut.ANNULE,
-                    AbonnementEntreprise.Statut.SUSPENDU,
-                ],
-            ).first()
-        if autre_essai:
-            used_at = autre_essai.trial_start_at or autre_essai.trial_end_at or autre_essai.started_at
-            return {
-                "eligible": False,
-                "alreadyUsed": True,
-                "reason": "owner_account_used",
-                "scope": "account",
-                "usedAt": used_at.isoformat() if used_at else None,
-                "message": "Votre compte a déjà utilisé sa période d'essai gratuit unique sur un autre dossier.",
-            }
-
-    return {
-        "eligible": True,
-        "alreadyUsed": False,
-        "reason": "eligible",
-        "scope": None,
-        "usedAt": None,
-        "message": None,
-    }
-
-
 class ChangerAbonnementView(APIView):
     """Changement de forfait ou de fréquence (mensuel/annuel) avec devis et paiement serveur."""
 
@@ -375,7 +267,7 @@ class ChangerAbonnementView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
-        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        sub = _verifier_ou_initialiser_abonnement(entreprise, request.user)
         plans = assurer_forfaits_par_defaut()
         plan_code = (body.get("planCode") or body.get("plan_code") or "").strip().lower()
         plan_cible = next((p for p in plans if p.code.lower() == plan_code and p.is_active), None)
@@ -383,7 +275,7 @@ class ChangerAbonnementView(APIView):
             return Response({"detail": "Forfait cible introuvable ou inactif."}, status=status.HTTP_404_NOT_FOUND)
 
         if plan_cible.is_free:
-            elig_essai = _evaluer_eligibilite_essai(entreprise, sub, request.user)
+            elig_essai = evaluer_eligibilite_essai(entreprise, sub, request.user)
             if not elig_essai["eligible"]:
                 return Response(
                     {
@@ -391,7 +283,7 @@ class ChangerAbonnementView(APIView):
                         "code": "trial_already_used",
                         "trialEligibility": elig_essai,
                         "detail": elig_essai["message"]
-                        or "Cette entreprise a déjà utilisé son essai Gratuit limité de 30 jours.",
+                        or "Cette entreprise a déjà utilisé son essai Gratuit limité.",
                     },
                     status=status.HTTP_403_FORBIDDEN,
                 )
@@ -400,7 +292,7 @@ class ChangerAbonnementView(APIView):
         else:
             demande_essai = body.get("modality") == "essai" and bool(plan_cible.trial_eligible)
             if demande_essai:
-                elig_essai = _evaluer_eligibilite_essai(entreprise, sub, request.user)
+                elig_essai = evaluer_eligibilite_essai(entreprise, sub, request.user)
                 if not elig_essai["eligible"]:
                     return Response(
                         {
@@ -441,7 +333,12 @@ class ChangerAbonnementView(APIView):
         now = timezone.now()
         if plan_cible.is_free:
             prev_plan, prev_status, prev_cycle = sub.plan_code, sub.status, sub.billing_cycle
-            duree_jours = max(1, int(devis["trialDays"] or 30))
+            duree_jours = int(devis["trialDays"])
+            if duree_jours < 1:
+                return Response(
+                    {"detail": "La durée d'essai du forfait Gratuit limité doit être configurée."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             fin_essai = now + timezone.timedelta(days=duree_jours)
             sub.plan = plan_cible
             sub.plan_code = plan_cible.code
@@ -613,7 +510,7 @@ class AnnulerChangementEnAttenteView(APIView):
                 {"detail": "Seul le propriétaire de l'entreprise peut annuler un changement en attente."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        sub = _verifier_ou_initialiser_abonnement(entreprise, request.user)
         ref = str(body.get("transactionReference") or body.get("paymentId") or "").strip()[:120]
         reason = str(body.get("reason") or "").strip()[:300]
         try:
@@ -649,7 +546,7 @@ class AnnulerRenouvellementView(APIView):
                 {"detail": "Seul le propriétaire peut gérer le renouvellement."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        sub = _verifier_ou_initialiser_abonnement(entreprise, request.user)
         reactiver = body.get("cancel") is False
         now = timezone.now()
         sub.auto_renew = reactiver
@@ -691,7 +588,7 @@ class InitierPaiementAbonnementView(APIView):
                 {"detail": "Seul le propriétaire peut initier un paiement."},
                 status=status.HTTP_403_FORBIDDEN,
             )
-        sub = _verifier_ou_initialiser_abonnement(entreprise)
+        sub = _verifier_ou_initialiser_abonnement(entreprise, request.user)
         plans = assurer_forfaits_par_defaut()
         plan_code = (body.get("planCode") or sub.pending_upgrade_plan_code or sub.plan_code or "pro").strip().lower()
         plan = next((p for p in plans if p.code.lower() == plan_code), None)

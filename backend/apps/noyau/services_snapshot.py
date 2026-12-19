@@ -1153,6 +1153,37 @@ def _synchroniser_projections_financieres(entreprise: Any, comp: dict[str, Any])
     if comp.get("inventoryCounts") != inventaires_sql:
         comp["inventoryCounts"] = inventaires_sql
 
+    settings_snapshot = comp.get("settings")
+    if isinstance(settings_snapshot, dict):
+        steps = settings_snapshot.get("onboardingSteps")
+        if not isinstance(steps, dict):
+            steps = {}
+        steps = {
+            "identity": bool(steps.get("identity")),
+            "taxes": bool(steps.get("taxes"))
+            or any(taux.get("isActive", True) for taux in comp.get("taxRates", []) if isinstance(taux, dict)),
+            "bank": bool(steps.get("bank")) or bool(comp.get("bankAccounts")),
+            "firstInvoice": bool(steps.get("firstInvoice"))
+            or any(
+                document.get("type") == "facture" and document.get("status") != "annulée"
+                for document in comp.get("salesDocuments", [])
+                if isinstance(document, dict)
+            ),
+            "firstExpense": bool(steps.get("firstExpense"))
+            or any(
+                document.get("type") in {"depense", "facture_fournisseur"}
+                and document.get("status") != "annulée"
+                for document in comp.get("purchaseDocuments", [])
+                if isinstance(document, dict)
+            )
+            or any(
+                note.get("status") != "refusée"
+                for note in comp.get("expenseClaims", [])
+                if isinstance(note, dict)
+            ),
+        }
+        settings_snapshot["onboardingSteps"] = steps
+
     return comp
 
 
@@ -1384,6 +1415,24 @@ def construire_settings_snapshot_depuis_sql(
     if not secondaires:
         secondaires = ["USD"] if (entreprise.primary_currency or "USD") != "USD" else ["EUR"]
     base = dict(existing_settings or {}) if isinstance(existing_settings, dict) else {}
+    steps_stockees = (
+        entreprise.onboarding_steps
+        if isinstance(getattr(entreprise, "onboarding_steps", None), dict)
+        else {}
+    )
+    steps_snapshot = (
+        existing_settings.get("onboardingSteps")
+        if isinstance(existing_settings, dict)
+        and isinstance(existing_settings.get("onboardingSteps"), dict)
+        else {}
+    )
+    identite_configuree = bool(
+        (entreprise.name or "").strip()
+        and (entreprise.country_code or entreprise.country or "").strip()
+        and (entreprise.address or entreprise.city or "").strip()
+        and (entreprise.primary_currency or "").strip()
+        and (entreprise.fiscal_year_label or "").strip()
+    )
     base.update(
         {
             "id": cid,
@@ -1420,17 +1469,21 @@ def construire_settings_snapshot_depuis_sql(
             "brandColor": getattr(entreprise, "brand_color", "#2563EB") or "#2563EB",
             "logoDataUrl": (getattr(entreprise, "logo_data_url", "") or "").strip(),
             "onboardingCompleted": bool(getattr(entreprise, "onboarding_completed", False)),
-            "onboardingSteps": (
-                entreprise.onboarding_steps
-                if isinstance(getattr(entreprise, "onboarding_steps", None), dict)
-                else {
-                    "identity": True,
-                    "taxes": False,
-                    "bank": False,
-                    "firstInvoice": False,
-                    "firstExpense": False,
-                }
-            ),
+            "onboardingSteps": {
+                "identity": bool(
+                    steps_stockees.get("identity")
+                    or steps_snapshot.get("identity")
+                    or identite_configuree
+                ),
+                "taxes": bool(steps_stockees.get("taxes") or steps_snapshot.get("taxes")),
+                "bank": bool(steps_stockees.get("bank") or steps_snapshot.get("bank")),
+                "firstInvoice": bool(
+                    steps_stockees.get("firstInvoice") or steps_snapshot.get("firstInvoice")
+                ),
+                "firstExpense": bool(
+                    steps_stockees.get("firstExpense") or steps_snapshot.get("firstExpense")
+                ),
+            },
             "posPaymentMethodsConfig": (
                 entreprise.pos_payment_methods_config
                 if isinstance(getattr(entreprise, "pos_payment_methods_config", None), list)

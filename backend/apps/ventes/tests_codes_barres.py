@@ -12,10 +12,17 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
-from apps.noyau.models import AbonnementEntreprise, EspaceSnapshot, Entreprise, PlanAbonnement
+from apps.noyau.models import (
+    AbonnementEntreprise,
+    EspaceSnapshot,
+    Entreprise,
+    JournalAudit,
+    PlanAbonnement,
+)
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 from apps.ventes.models import CodeBarreProduit, CompteurCodeBarre, Produit
 from apps.ventes.services_codes_barres import (
+    ErreurCodeBarre,
     est_ean13_valide,
     est_upca_valide,
     generer_code_barre_interne,
@@ -527,15 +534,17 @@ class CodesBarresAPITests(APITestCase):
             {"fichier": upload, "generer_manquants": "true"},
             format="multipart",
         )
-        self.assertEqual(resp.status_code, 201, resp.data)
-        self.assertEqual(resp.data["nb_crees"], 2)
+        self.assertEqual(resp.status_code, 400, resp.data)
+        self.assertFalse(resp.data["ok"])
+        self.assertEqual(resp.data["nb_crees"], 0)
         self.assertEqual(resp.data["nb_erreurs"], 3)
-
-        p_zero = Produit.objects.get(entreprise=self.entreprise_a, name="Article Zéro")
-        self.assertEqual(p_zero.barcode, "0012345678905")
-        p_gen = Produit.objects.get(entreprise=self.entreprise_a, name="Article Sans Code")
-        self.assertTrue(p_gen.barcode.startswith("20"))
-        self.assertTrue(est_ean13_valide(p_gen.barcode))
+        self.assertEqual(resp.data["crees"], [])
+        self.assertFalse(
+            Produit.objects.filter(
+                entreprise=self.entreprise_a,
+                name__in=["Article Zéro", "Article Sans Code"],
+            ).exists()
+        )
 
         # Commande de gestion generer_codes_barres_manquants
         p_vide = Produit.objects.create(entreprise=self.entreprise_a, sku="VIDE-1", name="Sans CB")
@@ -543,6 +552,74 @@ class CodesBarresAPITests(APITestCase):
         p_vide.refresh_from_db()
         self.assertTrue(p_vide.barcode.startswith("20"))
         self.assertTrue(est_ean13_valide(p_vide.barcode))
+
+    @patch("apps.ventes.views.synchroniser_code_principal_produit")
+    def test_import_annule_tous_les_produits_si_une_ligne_echoue_a_la_creation(
+        self,
+        synchroniser_code_barre,
+    ):
+        synchroniser_code_barre.side_effect = [
+            None,
+            ErreurCodeBarre("Code-barres déjà utilisé."),
+        ]
+        lignes = [
+            {
+                "name": "Article importé avant erreur",
+                "sku": "IMP-1",
+                "barcode": "0012345678905",
+            },
+            {
+                "name": "Article en erreur",
+                "sku": "IMP-2",
+                "barcode": "4006381333931",
+            },
+        ]
+
+        response = self.client.post(
+            "/api/v1/ventes/produits/importer/",
+            {"lignes": lignes},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(response.data["ok"])
+        self.assertEqual(response.data["nb_crees"], 0)
+        self.assertEqual(response.data["crees"], [])
+        self.assertEqual(response.data["nb_erreurs"], 1)
+        self.assertFalse(
+            Produit.objects.filter(
+                entreprise=self.entreprise_a,
+                sku__in=["IMP-1", "IMP-2"],
+            ).exists()
+        )
+        self.assertEqual(CodeBarreProduit.objects.filter(entreprise=self.entreprise_a).count(), 0)
+        self.assertFalse(CompteurCodeBarre.objects.filter(entreprise=self.entreprise_a).exists())
+
+    @patch(
+        "apps.ventes.views.inserer_projections_dans_snapshot",
+        side_effect=RuntimeError("Erreur de synchronisation du catalogue."),
+    )
+    def test_import_annule_les_ecritures_si_la_synchronisation_echoue(self, _synchroniser_snapshot):
+        audits_avant = JournalAudit.objects.filter(entreprise=self.entreprise_a).count()
+
+        with self.assertRaisesRegex(RuntimeError, "synchronisation du catalogue"):
+            self.client.post(
+                "/api/v1/ventes/produits/importer/",
+                {
+                    "lignes": [
+                        {"name": "Produit sans code", "sku": "IMP-SNAPSHOT-1"},
+                    ]
+                },
+                format="json",
+            )
+
+        self.assertFalse(
+            Produit.objects.filter(entreprise=self.entreprise_a, sku="IMP-SNAPSHOT-1").exists()
+        )
+        self.assertEqual(
+            JournalAudit.objects.filter(entreprise=self.entreprise_a).count(),
+            audits_avant,
+        )
 
     def test_generer_codes_manquants_persiste_aussi_les_produits_du_snapshot(self):
         id_produit_a = "prod_snapshot_a"

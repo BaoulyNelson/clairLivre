@@ -10,6 +10,7 @@ from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.utilisateurs.models import MembreEntreprise
 from .models import (
     AbonnementEntreprise,
     AuditPlateforme,
@@ -54,8 +55,8 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
         PlanAbonnement.objects.create(
             code="gratuit_limite",
             name="Gratuit limité",
-            tagline="Essai gratuit 30 jours aux fonctionnalités réduites",
-            description="Accès limité aux fonctions comptables essentielles pendant 30 jours (un seul utilisateur, une seule fois).",
+            tagline="Fonctionnalités réduites pendant l'essai gratuit",
+            description="Accès limité aux fonctions comptables essentielles (un seul utilisateur, une seule fois).",
             currency=devise_defaut,
             monthly_price_cents=0,
             annual_price_cents=0,
@@ -88,7 +89,7 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
         gratuit.trial_eligible = True
         gratuit.trial_duration_days = max(1, int(gratuit.trial_duration_days or 30))
         if gratuit.tagline == "Démarrage simplifié sans facturation":
-            gratuit.tagline = "Essai gratuit 30 jours aux fonctionnalités réduites"
+            gratuit.tagline = "Fonctionnalités réduites pendant l'essai gratuit"
         gratuit.save(update_fields=["trial_eligible", "trial_duration_days", "tagline"])
 
     pro = PlanAbonnement.objects.filter(code="pro").first()
@@ -140,6 +141,164 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
     return list(PlanAbonnement.objects.all().order_by("display_order", "code"))
 
 
+def evaluer_eligibilite_essai(
+    entreprise: Entreprise,
+    abonnement: AbonnementEntreprise | None,
+    utilisateur=None,
+) -> dict[str, Any]:
+    """Vérifie l'unicité de l'essai pour l'entreprise et le compte propriétaire."""
+    if abonnement is not None and (
+        abonnement.trial_start_at is not None
+        or abonnement.trial_end_at is not None
+        or abonnement.status
+        in {
+            AbonnementEntreprise.Statut.ESSAI,
+            AbonnementEntreprise.Statut.EXPIRE,
+            AbonnementEntreprise.Statut.ANNULE,
+            AbonnementEntreprise.Statut.SUSPENDU,
+        }
+        or abonnement.modality == AbonnementEntreprise.Modalite.ESSAI
+    ):
+        used_at = abonnement.trial_start_at or abonnement.trial_end_at or abonnement.started_at
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "company_used",
+            "scope": "company",
+            "usedAt": used_at.isoformat() if used_at else None,
+            "message": "Cette entreprise a déjà consommé sa période d'essai gratuit unique.",
+        }
+
+    if (
+        abonnement is not None
+        and abonnement.status == AbonnementEntreprise.Statut.ACTIF
+        and abonnement.plan_code != "gratuit_limite"
+    ):
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "paid_subscription",
+            "scope": "company",
+            "usedAt": abonnement.started_at.isoformat() if abonnement.started_at else None,
+            "message": "Cette entreprise dispose déjà d'un abonnement payant et ne peut pas relancer d'essai gratuit.",
+        }
+
+    entree_essai = entreprise.historiques_abonnement.filter(
+        action__in=["essai_demarre", "essai_expire", "essai_prolonge"]
+    ).first()
+    if entree_essai:
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "history_used",
+            "scope": "company",
+            "usedAt": entree_essai.created_at.isoformat(),
+            "message": "L'historique confirme qu'un essai gratuit a déjà été consommé sur ce dossier.",
+        }
+
+    paiement_ok = entreprise.paiements_abonnement.filter(status="REUSSI").first()
+    if paiement_ok:
+        used_at = paiement_ok.paid_at or paiement_ok.created_at
+        return {
+            "eligible": False,
+            "alreadyUsed": True,
+            "reason": "paid_subscription",
+            "scope": "company",
+            "usedAt": used_at.isoformat() if used_at else None,
+            "message": "Ce dossier dispose déjà d'un paiement validé et n'est plus éligible à l'essai gratuit.",
+        }
+
+    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
+        autres_ids = (
+            MembreEntreprise.objects.filter(
+                utilisateur=utilisateur,
+                role=MembreEntreprise.Role.PROPRIETAIRE,
+            )
+            .exclude(entreprise=entreprise)
+            .values_list("entreprise_id", flat=True)
+        )
+        autre_essai = (
+            AbonnementEntreprise.objects.filter(entreprise_id__in=autres_ids)
+            .exclude(trial_start_at__isnull=True, trial_end_at__isnull=True)
+            .first()
+        )
+        if not autre_essai:
+            autre_essai = AbonnementEntreprise.objects.filter(
+                entreprise_id__in=autres_ids,
+                status__in=[
+                    AbonnementEntreprise.Statut.ESSAI,
+                    AbonnementEntreprise.Statut.EXPIRE,
+                    AbonnementEntreprise.Statut.ANNULE,
+                    AbonnementEntreprise.Statut.SUSPENDU,
+                ],
+            ).first()
+        if autre_essai:
+            used_at = autre_essai.trial_start_at or autre_essai.trial_end_at or autre_essai.started_at
+            return {
+                "eligible": False,
+                "alreadyUsed": True,
+                "reason": "owner_account_used",
+                "scope": "account",
+                "usedAt": used_at.isoformat() if used_at else None,
+                "message": "Votre compte a déjà utilisé sa période d'essai gratuit unique sur un autre dossier.",
+            }
+
+    return {
+        "eligible": True,
+        "alreadyUsed": False,
+        "reason": "eligible",
+        "scope": None,
+        "usedAt": None,
+        "message": None,
+    }
+
+
+def initialiser_abonnement_gratuit(
+    entreprise: Entreprise,
+    plan: PlanAbonnement,
+    utilisateur=None,
+) -> AbonnementEntreprise:
+    """Initialise un essai Gratuit limité si l'entreprise et le propriétaire sont éligibles."""
+    now = timezone.now()
+    eligibilite = evaluer_eligibilite_essai(entreprise, None, utilisateur)
+    if eligibilite["eligible"]:
+        jours = int(plan.trial_duration_days)
+        if jours < 1:
+            raise ValueError("La durée d'essai du forfait Gratuit limité doit être d'au moins un jour.")
+        statut = AbonnementEntreprise.Statut.ESSAI
+        fin_essai = now + timedelta(days=jours)
+        debut_essai = now
+    else:
+        jours = 0
+        statut = AbonnementEntreprise.Statut.EXPIRE
+        fin_essai = now
+        debut_essai = None
+
+    abonnement = AbonnementEntreprise.objects.create(
+        entreprise=entreprise,
+        plan=plan,
+        plan_code=plan.code,
+        plan_name_snapshot=plan.name,
+        status=statut,
+        modality=AbonnementEntreprise.Modalite.GRATUIT,
+        billing_cycle=AbonnementEntreprise.Frequence.AUCUN,
+        unit_price_cents_snapshot=0,
+        currency_snapshot=plan.currency,
+        trial_days_snapshot=jours,
+        started_at=now,
+        trial_start_at=debut_essai,
+        trial_end_at=fin_essai,
+        current_period_start=now,
+        current_period_end=fin_essai,
+        next_billing_at=fin_essai,
+        auto_renew=False,
+    )
+    entreprise.membres.filter(role=MembreEntreprise.Role.PROPRIETAIRE).update(
+        plan_tier=MembreEntreprise.Formule.GRATUIT_LIMITE
+    )
+    return abonnement
+
+
 def resoudre_choix_depuis_legacy(
     *,
     plan_code: str | None = None,
@@ -181,7 +340,9 @@ def calculer_devis_souscription(
         raise ValueError(f"Le forfait « {plan.name} » n'est pas disponible actuellement.")
 
     if plan.is_free:
-        jours = max(1, int(plan.trial_duration_days or 30))
+        jours = int(plan.trial_duration_days)
+        if jours < 1:
+            raise ValueError("La durée d'essai du forfait Gratuit limité doit être d'au moins un jour.")
         fin_essai = now + timedelta(days=jours)
         return {
             "planCode": plan.code,
@@ -206,8 +367,14 @@ def calculer_devis_souscription(
     if modality == "gratuit":
         raise ValueError(f"Le forfait payant « {plan.name} » nécessite un essai ou un achat.")
 
+    if modality == "essai" and plan.code == "pro":
+        raise ValueError(f"Le forfait « {plan.name} » ne propose pas de période d'essai.")
+
     if modality == "essai" and not plan.trial_eligible:
         raise ValueError(f"Le forfait « {plan.name} » ne propose pas de période d'essai.")
+
+    if modality == "essai" and plan.trial_duration_days < 1:
+        raise ValueError(f"La durée d'essai du forfait « {plan.name} » doit être configurée.")
 
     if billing_cycle == "mensuel" and not plan.allows_monthly:
         raise ValueError(f"La facturation mensuelle n'est pas activée pour « {plan.name} ».")
@@ -240,7 +407,7 @@ def calculer_devis_souscription(
         annual_savings_percent = round((annual_savings_cents / cout_12_mois) * 100)
 
     if modality == "essai":
-        jours = max(1, int(plan.trial_duration_days or 30))
+        jours = int(plan.trial_duration_days)
         fin_essai = now + timedelta(days=jours)
         return {
             "planCode": plan.code,
@@ -335,7 +502,7 @@ def creer_abonnement_initial_entreprise(
     if devis["modality"] == "achat" and not devis["pricingConfigured"]:
         raise ValueError(
             "Le tarif de ce forfait n'est pas encore configuré par l'administrateur. "
-            "Configurez un prix ou choisissez l'essai gratuit 30 jours."
+            "Choisissez le forfait Gratuit limité ou configurez un tarif."
         )
 
     est_essai = bool(plan.is_free or devis["modality"] == "essai")
@@ -380,7 +547,8 @@ def creer_abonnement_initial_entreprise(
         actor_user_id=actor_user_id,
         actor_name=actor_name,
         reason=(
-            f"Démarrage de l'essai gratuit limité {devis['trialDays']} jours ({plan.name})"
+            f"Démarrage de l'essai gratuit limité {devis['trialDays']} "
+            f"jour{'s' if devis['trialDays'] != 1 else ''} ({plan.name})"
             if est_essai
             else f"Souscription {plan.name} ({devis['billingCycle']}) en attente de confirmation de paiement"
         ),
@@ -638,7 +806,11 @@ def synchroniser_expiration_abonnement(abonnement: AbonnementEntreprise) -> Abon
             amount_cents=0,
             currency=abonnement.currency_snapshot,
             actor_name="Système ClairLivre",
-            reason=f"Période d'essai de {abonnement.trial_days_snapshot} jours expirée à échéance (données conservées)",
+            reason=(
+                f"Période d'essai de {abonnement.trial_days_snapshot} "
+                f"jour{'s' if abonnement.trial_days_snapshot != 1 else ''} "
+                "expirée à échéance (données conservées)"
+            ),
         )
         _envoyer_email_echeance_abonnement(abonnement, due_dt, est_essai=True, est_expire=True)
     elif (
@@ -1298,7 +1470,7 @@ def obtenir_alerte_pre_expiration(abonnement: AbonnementEntreprise | None) -> di
             "isWarning": True,
             "daysRemaining": jours,
             "message": (
-                "Votre essai gratuit de 30 jours arrive à échéance aujourd'hui. Souscrivez pour conserver vos fonctionnalités Pro."
+                "Votre période d'essai gratuite arrive à échéance aujourd'hui. Souscrivez pour conserver vos fonctionnalités Pro."
                 if jours == 0
                 else f"Votre essai gratuit expire dans {jours} jour{'s' if jours > 1 else ''}. Choisissez une fréquence de facturation pour éviter toute interruption."
             ),

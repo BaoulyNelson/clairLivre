@@ -194,21 +194,33 @@ export function SelecteurForfaitSouscription({
 
   const devisAffiche = devisServeur || devisLocal;
 
+  const formaterDureeEssai = (jours: number) =>
+    `${jours} ${jours === 1 ? s.jourSingulier : s.joursPluriel}`;
+
   const traduirePlan = (plan: PlanAbonnement) => {
     if (plan.code === 'gratuit_limite') {
+      const duree = formaterDureeEssai(Math.max(1, plan.trialDurationDays));
+      const taglineParDefaut =
+        plan.tagline === 'Démarrage simplifié sans facturation' ||
+        plan.tagline === "Fonctionnalités réduites pendant l'essai gratuit" ||
+        /^Essai gratuit \d+ jours aux fonctionnalités réduites$/.test(plan.tagline);
+      const descriptionParDefaut =
+        plan.description === 'Démarrage comptable essentiel en partie double pour un utilisateur unique.' ||
+        plan.description ===
+          'Accès limité aux fonctions comptables essentielles (un seul utilisateur, une seule fois).' ||
+        /^Accès limité aux fonctions comptables essentielles pendant \d+ jours \(un seul utilisateur, une seule fois\)\.$/.test(
+          plan.description
+        );
       return {
         name:
           plan.name === 'Gratuit limité'
             ? s.plansDefaults.gratuitName
             : plan.name,
-        tagline:
-          plan.tagline === 'Démarrage simplifié sans facturation' ||
-          plan.tagline === 'Essai gratuit 30 jours aux fonctionnalités réduites'
-            ? s.plansDefaults.gratuitTagline
+        tagline: taglineParDefaut
+            ? t('abonnementSelecteur.plansDefaults.gratuitTagline', undefined, { duree })
             : plan.tagline,
-        description:
-          plan.description === 'Démarrage comptable essentiel en partie double pour un utilisateur unique.'
-            ? s.plansDefaults.gratuitDescription
+        description: descriptionParDefaut
+            ? t('abonnementSelecteur.plansDefaults.gratuitDescription', undefined, { duree })
             : plan.description,
         features:
           plan.features[0]?.startsWith('Comptabilité en partie double')
@@ -275,7 +287,8 @@ export function SelecteurForfaitSouscription({
   }
 
   const planChoisiTraduit = traduirePlan(planChoisi);
-  const essaiJours = planChoisi.trialDurationDays || 30;
+  const essaiJours = Math.max(1, planChoisi.trialDurationDays);
+  const dureeEssaiChoisi = formaterDureeEssai(essaiJours);
 
   return (
     <div className="space-y-4">
@@ -295,7 +308,8 @@ export function SelecteurForfaitSouscription({
             const gratuitVerrouille = plan.isFree && essaiDejaUtilise && !estActuel;
             const aTarifConfigure = plan.monthlyPriceCents > 0 || plan.annualPriceCents > 0;
             const planTr = traduirePlan(plan);
-            const dureeEssaiGratuit = Math.max(1, plan.trialDurationDays || 30);
+            const dureeEssaiGratuit = Math.max(1, plan.trialDurationDays);
+            const dureeEssaiGratuitTexte = formaterDureeEssai(dureeEssaiGratuit);
 
             return (
               <button
@@ -352,7 +366,9 @@ export function SelecteurForfaitSouscription({
                         <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-slate-100">
                           0 {plan.currency}{' '}
                           <span className="font-sans font-normal text-slate-500">
-                            {s.sansFacturation} ({dureeEssaiGratuit} j)
+                            {t('abonnementSelecteur.sansFacturation', undefined, {
+                              duree: dureeEssaiGratuitTexte,
+                            })}
                           </span>
                         </div>
                         {gratuitVerrouille && (
@@ -397,7 +413,7 @@ export function SelecteurForfaitSouscription({
                         <Sparkles className="w-3 h-3 shrink-0" />
                         <span>
                           {t('abonnementSelecteur.essaiDisponible', undefined, {
-                            jours: plan.trialDurationDays || 30,
+                            duree: dureeEssaiGratuitTexte,
                           })}
                         </span>
                       </div>
@@ -458,7 +474,9 @@ export function SelecteurForfaitSouscription({
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
                     {essaiDejaUtilise && <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />}
-                    {t('abonnementSelecteur.essaiTitre', undefined, { jours: essaiJours })}
+                    {t('abonnementSelecteur.essaiTitre', undefined, {
+                      duree: dureeEssaiChoisi,
+                    })}
                   </span>
                   {essaiDejaUtilise ? (
                     <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
@@ -475,7 +493,9 @@ export function SelecteurForfaitSouscription({
                     ? eligibiliteEssai.scope === 'account'
                       ? s.essaiVerrouilleCompte
                       : s.essaiDejaUtilise
-                    : t('abonnementSelecteur.essaiDesc', undefined, { jours: essaiJours })}
+                    : t('abonnementSelecteur.essaiDesc', undefined, {
+                        duree: dureeEssaiChoisi,
+                      })}
                 </p>
                 {essaiDejaUtilise && eligibiliteEssai.usedAt && (
                   <p className="mt-1 text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -605,9 +625,13 @@ export function SelecteurForfaitSouscription({
               <dt className="text-slate-500 dark:text-slate-400">{s.modaliteLabel}</dt>
               <dd className="font-semibold text-slate-900 dark:text-slate-100">
                 {devisAffiche.modality === 'gratuit'
-                  ? s.gratuitSansFact
+                  ? t('abonnementSelecteur.gratuitSansFact', undefined, {
+                      duree: formaterDureeEssai(devisAffiche.trialDays),
+                    })
                   : devisAffiche.modality === 'essai'
-                    ? t('abonnementSelecteur.essaiTitre', undefined, { jours: devisAffiche.trialDays })
+                    ? t('abonnementSelecteur.essaiTitre', undefined, {
+                        duree: formaterDureeEssai(devisAffiche.trialDays),
+                      })
                     : s.souscrireImmediat}
               </dd>
             </div>
@@ -648,7 +672,7 @@ export function SelecteurForfaitSouscription({
           {devisAffiche.modality === 'essai' && devisAffiche.unitPriceCents > 0 && (
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               {t('abonnementSelecteur.noteFinEssai', undefined, {
-                jours: devisAffiche.trialDays,
+                duree: formaterDureeEssai(devisAffiche.trialDays),
                 montant: formaterMontantAbonnement(devisAffiche.unitPriceCents, devisAffiche.currency),
                 cycle:
                   devisAffiche.billingCycle === 'annuel'
@@ -661,7 +685,11 @@ export function SelecteurForfaitSouscription({
           {devisAffiche.modality === 'achat' && !devisAffiche.pricingConfigured && (
             <div className="p-2.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-[11px] text-amber-900 dark:text-amber-200 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <span>{s.alerteTarifNonConfig}</span>
+              <span>
+                {t('abonnementSelecteur.alerteTarifNonConfig', undefined, {
+                  duree: formaterDureeEssai(essaiJours),
+                })}
+              </span>
             </div>
           )}
         </div>

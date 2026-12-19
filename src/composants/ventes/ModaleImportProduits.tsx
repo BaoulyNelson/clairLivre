@@ -89,13 +89,15 @@ export function ModaleImportProduits({ open, onClose }: ModaleImportProduitsProp
         lignes: lignesBrutes as unknown as Record<string, unknown>[],
         genererManquants,
       });
-      if (!res.ok && res.nbCrees === 0) {
-        setErreurLecture(res.error || 'Aucun produit n’a pu être importé.');
+      if (!res.ok || res.nbErreurs > 0) {
+        const message = res.error || 'Import annulé : aucun produit n’a été enregistré.';
+        setErreurLecture(message);
         setRapportFinal({
           nbCrees: 0,
           nbErreurs: res.nbErreurs,
           erreurs: res.erreurs,
         });
+        afficherNotification({ title: message, variant: 'erreur' });
         return;
       }
       await initialiserDepuisApi();
@@ -210,9 +212,15 @@ export function ModaleImportProduits({ open, onClose }: ModaleImportProduitsProp
             }`}
           >
             <div className="flex items-center gap-2 font-semibold">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              {rapportFinal.nbCrees > 0 ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
               <span>
-                Résultat : {rapportFinal.nbCrees} produit(s) créé(s) · {rapportFinal.nbErreurs} ligne(s) rejetée(s).
+                {rapportFinal.nbCrees > 0
+                  ? `Résultat : ${rapportFinal.nbCrees} produit(s) créé(s) · ${rapportFinal.nbErreurs} ligne(s) rejetée(s).`
+                  : `Import annulé : aucun produit créé · ${rapportFinal.nbErreurs} ligne(s) en erreur.`}
               </span>
             </div>
             {rapportFinal.erreurs.length > 0 && (

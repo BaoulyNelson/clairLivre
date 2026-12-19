@@ -1112,8 +1112,24 @@ class ProduitViewSet(BaseEntrepriseViewSet):
                 status=status.HTTP_200_OK,
             )
 
+        if rapport["nb_erreurs"]:
+            return Response(
+                {
+                    "ok": False,
+                    "simulation": False,
+                    "total_lignes": rapport["total_lignes"],
+                    "nb_crees": 0,
+                    "nb_erreurs": rapport["nb_erreurs"],
+                    "nb_sans_code": rapport["nb_sans_code"],
+                    "crees": [],
+                    "erreurs": rapport["erreurs"],
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         crees_serialises = []
-        erreurs_finales = list(rapport["erreurs"])
+        erreurs_finales = []
+        erreur_creation = None
         with transaction.atomic():
             for item in rapport["valides"]:
                 try:
@@ -1147,44 +1163,59 @@ class ProduitViewSet(BaseEntrepriseViewSet):
                         produit = Produit.objects.prefetch_related("codes_barres").get(pk=produit.pk)
                         crees_serialises.append(ProduitSerializer(produit).data)
                 except (ErreurCodeBarre, IntegrityError) as exc:
-                    erreurs_finales.append(
-                        {
-                            "ligne": item["ligne"],
-                            "name": item["name"],
-                            "sku": item["sku"],
-                            "barcode": item["barcode"],
-                            "erreurs": [
-                                str(exc)
-                                if isinstance(exc, ErreurCodeBarre)
-                                else "Conflit d'unicité (code-barres ou référence SKU déjà présent en base)."
-                            ],
-                        }
-                    )
+                    erreur_creation = {
+                        "ligne": item["ligne"],
+                        "name": item["name"],
+                        "sku": item["sku"],
+                        "barcode": item["barcode"],
+                        "erreurs": [
+                            str(exc)
+                            if isinstance(exc, ErreurCodeBarre)
+                            else "Conflit d'unicité (code-barres ou référence SKU déjà présent en base)."
+                        ],
+                    }
+                    transaction.set_rollback(True)
+                    break
 
-        if crees_serialises:
-            JournalAudit.enregistrer_scelle(
-                entreprise=entreprise,
-                user_id=str(request.user.id),
-                user_name=request.user.full_name or request.user.email,
-                user_role=request.membre_entreprise.role,
-                action=JournalAudit.Action.CREATION,
-                entity_type="Catalogue produits",
-                entity_id=str(entreprise.id),
-                entity_label="Import produits / codes-barres",
-                before_summary="Import tableur",
-                after_summary=f"{len(crees_serialises)} produit(s) créé(s), {len(erreurs_finales)} erreur(s)",
-                ip_address=extraire_ip_cliente(request),
-                user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
-            )
-
-        if crees_serialises:
-            produits_crees_objs = list(
-                Produit.objects.filter(
+            if erreur_creation is None and crees_serialises:
+                JournalAudit.enregistrer_scelle(
                     entreprise=entreprise,
-                    id__in=[c["id"] for c in crees_serialises if c.get("id")],
-                ).prefetch_related("codes_barres")
+                    user_id=str(request.user.id),
+                    user_name=request.user.full_name or request.user.email,
+                    user_role=request.membre_entreprise.role,
+                    action=JournalAudit.Action.CREATION,
+                    entity_type="Catalogue produits",
+                    entity_id=str(entreprise.id),
+                    entity_label="Import produits / codes-barres",
+                    before_summary="Import tableur",
+                    after_summary=f"{len(crees_serialises)} produit(s) créé(s)",
+                    ip_address=extraire_ip_cliente(request),
+                    user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:255],
+                )
+
+                produits_crees_objs = list(
+                    Produit.objects.filter(
+                        entreprise=entreprise,
+                        id__in=[c["id"] for c in crees_serialises if c.get("id")],
+                    ).prefetch_related("codes_barres")
+                )
+                inserer_projections_dans_snapshot(entreprise.id, produits=produits_crees_objs)
+
+        if erreur_creation is not None:
+            erreurs_finales.append(erreur_creation)
+            return Response(
+                {
+                    "ok": False,
+                    "simulation": False,
+                    "total_lignes": rapport["total_lignes"],
+                    "nb_crees": 0,
+                    "nb_erreurs": len(erreurs_finales),
+                    "nb_sans_code": rapport["nb_sans_code"],
+                    "crees": [],
+                    "erreurs": erreurs_finales,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
-            inserer_projections_dans_snapshot(entreprise.id, produits=produits_crees_objs)
 
         code_http = status.HTTP_201_CREATED if crees_serialises else status.HTTP_400_BAD_REQUEST
         return Response(

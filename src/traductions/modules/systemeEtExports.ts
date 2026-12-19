@@ -123,7 +123,7 @@ const fr = {
     essaiExpireRaison: "Période d'essai de {{jours}} jours expirée (données conservées)",
     finPeriodeRaison: "Fin de la période d'abonnement suite à l'annulation du renouvellement",
     alerteAujourdHui:
-      "Votre essai gratuit de 30 jours arrive à échéance aujourd'hui. Souscrivez pour conserver vos fonctionnalités Pro.",
+      "Votre période d'essai gratuite arrive à échéance aujourd'hui. Souscrivez pour conserver vos fonctionnalités Pro.",
     alerteJoursSingulier:
       'Votre essai gratuit expire dans {{jours}} jour. Choisissez une fréquence de facturation pour éviter toute interruption.',
     alerteJoursPluriel:
@@ -180,7 +180,7 @@ const fr = {
     impossibleCreerEspace: "Impossible de créer l'espace.",
     planGratuitLib: 'Gratuit limité',
     planProPaiementAttente: 'Formule Pro PME — Paiement en attente',
-    planProEssai30j: 'Formule Pro PME — Essai gratuit 30 jours',
+    planProEssai30j: 'Période d’essai gratuite',
     rappelTelProfil: ' Pensez à vérifier votre numéro par SMS dans Mon profil pour activer la connexion par téléphone.',
     espaceCreeTitre: 'Espace « {{nom}} » créé',
     finalisezPaiementPro: 'Finalisez la confirmation de paiement pour activer votre Formule Pro PME.',
@@ -582,7 +582,7 @@ const en: typeof fr = {
     essaiExpireRaison: '{{jours}}-day trial period expired (data preserved)',
     finPeriodeRaison: 'End of subscription period following cancellation of renewal',
     alerteAujourdHui:
-      'Your 30-day free trial ends today. Subscribe to keep your Pro features.',
+      'Your free trial ends today. Subscribe to keep your Pro features.',
     alerteJoursSingulier:
       'Your free trial expires in {{jours}} day. Choose a billing cycle to avoid interruption.',
     alerteJoursPluriel:
@@ -637,7 +637,7 @@ const en: typeof fr = {
     impossibleCreerEspace: 'Unable to create workspace.',
     planGratuitLib: 'Free Limited',
     planProPaiementAttente: 'Pro SME Plan — Awaiting payment',
-    planProEssai30j: 'Pro SME Plan — 30-day free trial',
+    planProEssai30j: 'Free trial',
     rappelTelProfil: ' Remember to verify your phone via SMS in My Profile to enable phone login.',
     espaceCreeTitre: 'Workspace "{{nom}}" created',
     finalisezPaiementPro: 'Complete payment confirmation to activate your Pro SME Plan.',
@@ -1034,7 +1034,7 @@ const ht: typeof fr = {
     essaiExpireRaison: 'Peryòd esè {{jours}} jou ekspire (done yo konsève)',
     finPeriodeRaison: 'Fen peryòd abònman apre anilasyon renouvèlman',
     alerteAujourdHui:
-      'Esè gratis 30 jou ou a fini jodi a. Abòne pou kontinye itilize fonksyon Pro yo.',
+      'Peryòd esè gratis ou a fini jodi a. Abòne pou kontinye itilize fonksyon Pro yo.',
     alerteJoursSingulier:
       'Esè gratis ou a ekspire nan {{jours}} jou. Chwazi yon plan peman pou evite koupi.',
     alerteJoursPluriel:
@@ -1089,7 +1089,7 @@ const ht: typeof fr = {
     impossibleCreerEspace: 'Enposib pou kreye espas la.',
     planGratuitLib: 'Gratis limite',
     planProPaiementAttente: 'Fòfè Pro PME — Peman ap tann',
-    planProEssai30j: 'Fòfè Pro PME — Esè gratis 30 jou',
+    planProEssai30j: 'Peryòd esè gratis',
     rappelTelProfil: ' Sonje verifye nimewo w pa SMS nan Pwofil mwen pou aktive koneksyon pa telefòn.',
     espaceCreeTitre: 'Espas « {{nom}} » kreye',
     finalisezPaiementPro: 'Fini konfimasyon peman an pou aktive Fòfè Pro PME ou a.',
@@ -1486,7 +1486,7 @@ const es: typeof fr = {
     essaiExpireRaison: 'Período de prueba de {{jours}} días vencido (datos conservados)',
     finPeriodeRaison: 'Fin del período de suscripción tras cancelar la renovación',
     alerteAujourdHui:
-      'Su prueba gratuita de 30 días vence hoy. Suscríbase para conservar las funciones Pro.',
+      'Su período de prueba gratuita vence hoy. Suscríbase para conservar las funciones Pro.',
     alerteJoursSingulier:
       'Su prueba gratuita vence en {{jours}} día. Elija una frecuencia de pago para evitar interrupciones.',
     alerteJoursPluriel:
@@ -1541,7 +1541,7 @@ const es: typeof fr = {
     impossibleCreerEspace: 'No se pudo crear el espacio.',
     planGratuitLib: 'Gratis limitado',
     planProPaiementAttente: 'Plan Pro PYME — Pago pendiente',
-    planProEssai30j: 'Plan Pro PYME — Prueba gratis 30 días',
+    planProEssai30j: 'Período de prueba gratuito',
     rappelTelProfil: ' Recuerde verificar su número por SMS en Mi perfil para activar el acceso telefónico.',
     espaceCreeTitre: 'Espacio «{{nom}}» creado',
     finalisezPaiementPro: 'Complete la confirmación de pago para activar su Plan Pro PYME.',

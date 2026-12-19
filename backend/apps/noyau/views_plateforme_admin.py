@@ -67,6 +67,8 @@ from .services_abonnement import (
     _ajouter_mois_calendaires,
     assurer_forfaits_par_defaut,
     assurer_modeles_email_par_defaut,
+    evaluer_eligibilite_essai,
+    initialiser_abonnement_gratuit,
     notifier_proprietaires_entreprise,
 )
 from .services_plateforme_admin import (
@@ -641,23 +643,65 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
 
         plans = assurer_forfaits_par_defaut()
         abonnement = AbonnementEntreprise.objects.filter(entreprise=entreprise).select_related("plan").first()
+        plan_demande = (body.get("planCode") or body.get("plan_code") or "").strip().lower()
+        statut_demande = str(body.get("status") or "").strip()
+        demande_extension = (
+            body.get("extendTrialDays") is not None
+            and str(body.get("extendTrialDays")).strip() != ""
+        )
+        if plan_demande == "pro" and (
+            statut_demande == AbonnementEntreprise.Statut.ESSAI or demande_extension
+        ):
+            return Response(
+                {"detail": "Le forfait Pro PME ne propose pas de période d'essai."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if abonnement is None:
-            plan_defaut = next((p for p in plans if p.code == "pro"), plans[0])
-            abonnement = AbonnementEntreprise.objects.create(
-                entreprise=entreprise,
-                plan=plan_defaut,
-                plan_code=plan_defaut.code,
-                plan_name_snapshot=plan_defaut.name,
-                status=AbonnementEntreprise.Statut.ESSAI,
-                modality=AbonnementEntreprise.Modalite.ESSAI,
-                billing_cycle=AbonnementEntreprise.Frequence.MENSUEL,
-                unit_price_cents_snapshot=plan_defaut.monthly_price_cents,
-                currency_snapshot=plan_defaut.currency,
-                trial_days_snapshot=plan_defaut.trial_duration_days,
-                trial_start_at=maintenant,
-                trial_end_at=maintenant + timedelta(days=plan_defaut.trial_duration_days or 30),
-                current_period_start=maintenant,
-                current_period_end=maintenant + timedelta(days=plan_defaut.trial_duration_days or 30),
+            if demande_extension:
+                return Response(
+                    {"detail": "Aucun essai actif à prolonger."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if plan_demande == "pro" and not statut_demande:
+                return Response(
+                    {
+                        "detail": (
+                            "Le forfait Pro PME ne propose pas d'essai. "
+                            "Précisez le statut de souscription à appliquer."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if statut_demande == AbonnementEntreprise.Statut.ESSAI:
+                proprietaire = entreprise.membres.select_related("utilisateur").filter(
+                    role=MembreEntreprise.Role.PROPRIETAIRE,
+                    is_active=True,
+                ).first()
+                eligibilite = evaluer_eligibilite_essai(
+                    entreprise,
+                    None,
+                    proprietaire.utilisateur if proprietaire else None,
+                )
+                if not eligibilite["eligible"]:
+                    return Response(
+                        {"detail": eligibilite["message"]},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
+        if abonnement is None:
+            plan_defaut = next((p for p in plans if p.code == "gratuit_limite"), None)
+            if plan_defaut is None:
+                return Response(
+                    {"detail": "Le forfait Gratuit limité est absent du catalogue."},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
+            proprietaire = entreprise.membres.select_related("utilisateur").filter(
+                role=MembreEntreprise.Role.PROPRIETAIRE,
+                is_active=True,
+            ).first()
+            abonnement = initialiser_abonnement_gratuit(
+                entreprise,
+                plan_defaut,
+                proprietaire.utilisateur if proprietaire else None,
             )
 
         ancien_plan = abonnement.plan_code
@@ -666,9 +710,18 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
 
         jours_extension_brut = body.get("extendTrialDays")
         if jours_extension_brut is not None and str(jours_extension_brut).strip() != "":
-            if abonnement.status != AbonnementEntreprise.Statut.ESSAI and body.get("status") != AbonnementEntreprise.Statut.ESSAI:
+            if (
+                abonnement.status != AbonnementEntreprise.Statut.ESSAI
+                or not abonnement.trial_end_at
+                or abonnement.trial_end_at <= maintenant
+            ):
                 return Response(
-                    {"detail": "La prolongation d'essai n'est autorisée que lorsque l'abonnement est en statut « Essai gratuit »."},
+                    {"detail": "La prolongation exige un essai Gratuit limité encore actif."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if abonnement.plan_code != "gratuit_limite":
+                return Response(
+                    {"detail": "Seul le forfait Gratuit limité peut bénéficier d'une période d'essai."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             try:
@@ -677,8 +730,9 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
                 return Response({"detail": "extendTrialDays doit être un entier positif."}, status=status.HTTP_400_BAD_REQUEST)
             if jours_extension <= 0 or jours_extension > 365:
                 return Response({"detail": "La prolongation doit être comprise entre 1 et 365 jours."}, status=status.HTTP_400_BAD_REQUEST)
-            base = abonnement.trial_end_at if abonnement.trial_end_at and abonnement.trial_end_at > maintenant else maintenant
+            base = abonnement.trial_end_at
             nouvelle_fin = base + timedelta(days=jours_extension)
+            abonnement.trial_days_snapshot = max(0, abonnement.trial_days_snapshot) + jours_extension
             abonnement.status = AbonnementEntreprise.Statut.ESSAI
             abonnement.modality = AbonnementEntreprise.Modalite.ESSAI
             if not abonnement.trial_start_at:
@@ -692,6 +746,20 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
             plan_cible = next((p for p in plans if p.code.lower() == plan_code.lower()), None)
             if not plan_cible:
                 return Response({"detail": "Forfait introuvable."}, status=status.HTTP_400_BAD_REQUEST)
+            if (
+                plan_cible.code != "gratuit_limite"
+                and abonnement.status == AbonnementEntreprise.Statut.ESSAI
+                and not body.get("status")
+            ):
+                return Response(
+                    {
+                        "detail": (
+                            "Le forfait Pro PME ne propose pas d'essai. "
+                            "Précisez le statut de souscription à appliquer."
+                        )
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             abonnement.plan = plan_cible
             abonnement.plan_code = plan_cible.code
             abonnement.plan_name_snapshot = plan_cible.name
@@ -716,6 +784,34 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
         if nouveau_statut:
             if nouveau_statut not in STATUTS_ADMIN_AUTORISES:
                 return Response({"detail": "Statut d'abonnement invalide."}, status=status.HTTP_400_BAD_REQUEST)
+            if (
+                nouveau_statut == AbonnementEntreprise.Statut.ESSAI
+                and abonnement.plan_code != "gratuit_limite"
+            ):
+                return Response(
+                    {"detail": "Seul le forfait Gratuit limité peut bénéficier d'une période d'essai."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if nouveau_statut == AbonnementEntreprise.Statut.ESSAI:
+                proprietaire = entreprise.membres.select_related("utilisateur").filter(
+                    role=MembreEntreprise.Role.PROPRIETAIRE,
+                    is_active=True,
+                ).first()
+                eligibilite = evaluer_eligibilite_essai(
+                    entreprise,
+                    abonnement,
+                    proprietaire.utilisateur if proprietaire else None,
+                )
+                essai_deja_actif = bool(
+                    abonnement.status == AbonnementEntreprise.Statut.ESSAI
+                    and abonnement.trial_end_at
+                    and abonnement.trial_end_at > maintenant
+                )
+                if not eligibilite["eligible"] and not essai_deja_actif:
+                    return Response(
+                        {"detail": eligibilite["message"]},
+                        status=status.HTTP_403_FORBIDDEN,
+                    )
 
             if nouveau_statut == AbonnementEntreprise.Statut.ACTIF and abonnement.plan_code != "gratuit_limite":
                 a_paiement_reussi = abonnement.paiements.filter(status=PaiementAbonnement.Statut.REUSSI).exists()
@@ -747,7 +843,14 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
                 if not abonnement.trial_start_at:
                     abonnement.trial_start_at = maintenant
                 if not abonnement.trial_end_at or abonnement.trial_end_at < maintenant:
-                    abonnement.trial_end_at = maintenant + timedelta(days=abonnement.trial_days_snapshot or 30)
+                    duree_essai = abonnement.trial_days_snapshot or abonnement.plan.trial_duration_days
+                    if duree_essai < 1:
+                        return Response(
+                            {"detail": "La durée d'essai du forfait Gratuit limité doit être configurée."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    abonnement.trial_days_snapshot = duree_essai
+                    abonnement.trial_end_at = maintenant + timedelta(days=duree_essai)
                     abonnement.current_period_end = abonnement.trial_end_at
                 entreprise.is_suspended = False
                 entreprise.save(update_fields=["is_suspended"])

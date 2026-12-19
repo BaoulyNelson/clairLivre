@@ -11,7 +11,13 @@ from apps.noyau.models import (
     PaiementAbonnement,
     PlanAbonnement,
 )
-from apps.noyau.services_abonnement import envoyer_email_bienvenue_entreprise
+from apps.noyau.services_abonnement import (
+    assurer_forfaits_par_defaut,
+    calculer_devis_souscription,
+    est_abonnement_entreprise_verrouille,
+    envoyer_email_bienvenue_entreprise,
+    obtenir_alerte_pre_expiration,
+)
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
 
@@ -80,6 +86,12 @@ class MonAbonnementPrivacyTests(APITestCase):
         client.credentials(HTTP_X_COMPANY_ID=str(self.entreprise.id))
         return client.get("/api/v1/abonnements/mon-espace/")
 
+    def _get_for_company(self, user, company):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        client.credentials(HTTP_X_COMPANY_ID=str(company.id))
+        return client.get("/api/v1/abonnements/mon-espace/")
+
     def test_employee_receives_reduced_subscription_without_payment_data(self):
         response = self._get(self.employee)
         self.assertEqual(response.status_code, 200)
@@ -105,6 +117,95 @@ class MonAbonnementPrivacyTests(APITestCase):
         payment = response.data["payments"][0]
         for field in ("proofNote", "checkoutUrl", "idempotencyKey"):
             self.assertIn(field, payment)
+
+    def test_missing_subscription_starts_the_configured_free_trial(self):
+        plans = assurer_forfaits_par_defaut()
+        plan_gratuit = next(plan for plan in plans if plan.code == "gratuit_limite")
+        plan_gratuit.trial_duration_days = 1
+        plan_gratuit.save(update_fields=["trial_duration_days"])
+        company = Entreprise.objects.create(name="Nouvelle entreprise", primary_currency="USD")
+        MembreEntreprise.objects.create(
+            utilisateur=self.owner,
+            entreprise=company,
+            role=MembreEntreprise.Role.PROPRIETAIRE,
+            is_active=True,
+        )
+
+        response = self._get_for_company(self.owner, company)
+
+        self.assertEqual(response.status_code, 200)
+        subscription = AbonnementEntreprise.objects.get(entreprise=company)
+        self.assertEqual(subscription.plan_code, "gratuit_limite")
+        self.assertEqual(subscription.status, AbonnementEntreprise.Statut.ESSAI)
+        self.assertEqual(subscription.trial_days_snapshot, 1)
+        self.assertEqual(
+            subscription.trial_end_at - subscription.trial_start_at,
+            timedelta(days=1),
+        )
+
+    def test_missing_subscription_does_not_restart_an_owner_trial(self):
+        now = timezone.now()
+        self.abonnement.status = AbonnementEntreprise.Statut.ESSAI
+        self.abonnement.modality = AbonnementEntreprise.Modalite.ESSAI
+        self.abonnement.trial_start_at = now - timedelta(days=31)
+        self.abonnement.trial_end_at = now - timedelta(days=1)
+        self.abonnement.save()
+        company = Entreprise.objects.create(name="Second dossier", primary_currency="USD")
+        MembreEntreprise.objects.create(
+            utilisateur=self.owner,
+            entreprise=company,
+            role=MembreEntreprise.Role.PROPRIETAIRE,
+            is_active=True,
+        )
+
+        response = self._get_for_company(self.owner, company)
+
+        self.assertEqual(response.status_code, 200)
+        subscription = AbonnementEntreprise.objects.get(entreprise=company)
+        self.assertEqual(subscription.plan_code, "gratuit_limite")
+        self.assertEqual(subscription.status, AbonnementEntreprise.Statut.EXPIRE)
+        self.assertEqual(subscription.trial_days_snapshot, 0)
+        self.assertEqual(response.data["trialEligibility"]["eligible"], False)
+
+    def test_pro_plan_rejects_trial_quotes(self):
+        plan_pro = next(plan for plan in assurer_forfaits_par_defaut() if plan.code == "pro")
+
+        with self.assertRaisesRegex(ValueError, "ne propose pas de période d'essai"):
+            calculer_devis_souscription(
+                plan=plan_pro,
+                modality="essai",
+                billing_cycle="mensuel",
+            )
+
+    def test_expiry_alert_does_not_assume_a_thirty_day_trial(self):
+        self.abonnement.status = AbonnementEntreprise.Statut.ESSAI
+        self.abonnement.trial_end_at = timezone.now() - timedelta(minutes=1)
+
+        alert = obtenir_alerte_pre_expiration(self.abonnement)
+
+        self.assertTrue(alert["isWarning"])
+        self.assertEqual(alert["daysRemaining"], 0)
+        self.assertNotIn("30", alert["message"])
+
+    def test_configured_one_day_trial_expires_and_locks_at_its_saved_deadline(self):
+        now = timezone.now()
+        self.abonnement.status = AbonnementEntreprise.Statut.ESSAI
+        self.abonnement.modality = AbonnementEntreprise.Modalite.GRATUIT
+        self.abonnement.trial_days_snapshot = 1
+        self.abonnement.trial_start_at = now - timedelta(days=1, minutes=1)
+        self.abonnement.trial_end_at = now - timedelta(minutes=1)
+        self.abonnement.current_period_end = self.abonnement.trial_end_at
+        self.abonnement.save()
+
+        locked, updated_subscription = est_abonnement_entreprise_verrouille(self.entreprise)
+
+        self.assertTrue(locked)
+        self.assertEqual(updated_subscription.status, AbonnementEntreprise.Statut.EXPIRE)
+        history = HistoriqueAbonnement.objects.get(
+            abonnement=self.abonnement,
+            action="essai_expire",
+        )
+        self.assertIn("1 jour expirée", history.reason)
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
     def test_company_welcome_email_includes_expiry_and_is_sent_once(self):

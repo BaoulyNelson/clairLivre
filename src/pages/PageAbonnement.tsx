@@ -326,8 +326,13 @@ export function PageAbonnement() {
         return Math.max(1, Math.round((fin - debut) / 86_400_000));
       }
     }
-    return abonnement?.trialDaysSnapshot || 30;
+    return Math.max(0, abonnement?.trialDaysSnapshot || 0);
   }, [abonnement?.trialStartAt, abonnement?.trialEndAt, abonnement?.trialDaysSnapshot]);
+  const dureeEssaiTexte = `${dureeEssaiJours} ${
+    dureeEssaiJours === 1
+      ? dict.abonnementSelecteur.jourSingulier
+      : dict.abonnementSelecteur.joursPluriel
+  }`;
 
   const nomForfaitEnAttente = useMemo(() => {
     const code = abonnement?.pendingUpgradePlanCode;
@@ -451,9 +456,6 @@ export function PageAbonnement() {
     planPro ? String(depuisCentimes(planPro.annualPriceCents || 0, deviseInitiale)) : '0'
   );
   const [tarifDevise, setTarifDevise] = useState<CodeDevise>(deviseInitiale);
-  const [joursEssai, setJoursEssai] = useState<string>(
-    String(planPro?.trialDurationDays ?? 30)
-  );
   const [tarifEnCours, setTarifEnCours] = useState(false);
 
   useEffect(() => {
@@ -462,13 +464,11 @@ export function PageAbonnement() {
       setTarifMensuelUnite(String(depuisCentimes(planPro.monthlyPriceCents || 0, dev)));
       setTarifAnnuelUnite(String(depuisCentimes(planPro.annualPriceCents || 0, dev)));
       setTarifDevise(dev);
-      setJoursEssai(String(planPro.trialDurationDays ?? 30));
     }
   }, [
     planPro?.monthlyPriceCents,
     planPro?.annualPriceCents,
     planPro?.currency,
-    planPro?.trialDurationDays,
     fallbackDevise,
   ]);
 
@@ -671,14 +671,12 @@ export function PageAbonnement() {
     }
     const mensuel = versCentimes(Math.max(0, Number(tarifMensuelUnite) || 0), tarifDevise);
     const annuel = versCentimes(Math.max(0, Number(tarifAnnuelUnite) || 0), tarifDevise);
-    const essai = Math.max(0, Math.round(Number(joursEssai) || 0));
     setTarifEnCours(true);
     try {
       await mettreAJourTarifPlanAction('pro', {
         monthlyPriceCents: mensuel,
         annualPriceCents: annuel,
         currency: tarifDevise,
-        trialDurationDays: essai,
       });
     } finally {
       setTarifEnCours(false);
@@ -832,8 +830,8 @@ export function PageAbonnement() {
             abonnement?.planNameSnapshot || planActuel?.name
           )}
           meta={
-            abonnement?.modality === 'essai'
-              ? t('abonnementPage.modEssaiJours', { jours: dureeEssaiJours })
+            abonnement?.modality === 'essai' && dureeEssaiJours > 0
+              ? t('abonnementPage.modEssaiJours', { duree: dureeEssaiTexte })
               : libelleModalite(ab, abonnement?.modality)
           }
           tone={abonnement?.status === 'expire' ? 'danger' : 'positive'}
@@ -1850,7 +1848,7 @@ export function PageAbonnement() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <div>
                 <label htmlFor="tarif-mensuel" className="block font-semibold mb-1">
                   {t('abonnementPage.tarifMensuelLabel', { dev: tarifDevise })}
@@ -1930,28 +1928,6 @@ export function PageAbonnement() {
                     </option>
                   ))}
                 </select>
-              </div>
-              <div>
-                <label htmlFor="tarif-essai" className="block font-semibold mb-1">
-                  {ab.dureeEssaiJoursLabel}
-                </label>
-                <input
-                  id="tarif-essai"
-                  type="number"
-                  min={0}
-                  max={90}
-                  disabled={!estAdminPlateforme}
-                  readOnly={!estAdminPlateforme}
-                  value={joursEssai}
-                  onChange={(e) => {
-                    if (estAdminPlateforme) setJoursEssai(e.target.value);
-                  }}
-                  className={`w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 ${
-                    estAdminPlateforme
-                      ? 'bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100'
-                      : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                  }`}
-                />
               </div>
             </div>
 

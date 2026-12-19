@@ -365,6 +365,32 @@ class PlanAbonnementSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Code devise ISO 4217 invalide (3 lettres requises).")
         return norm
 
+    def validate(self, attrs):
+        if self.instance is None:
+            return attrs
+
+        trial_eligible = attrs.get("trial_eligible", self.instance.trial_eligible)
+        trial_duration_days = attrs.get(
+            "trial_duration_days",
+            self.instance.trial_duration_days,
+        )
+        if self.instance.code == "pro" and (trial_eligible or trial_duration_days > 0):
+            raise serializers.ValidationError(
+                {"trialDurationDays": "La Formule Pro PME ne propose pas de période d'essai."}
+            )
+        if self.instance.code == "gratuit_limite" and (
+            not trial_eligible or trial_duration_days < 1
+        ):
+            raise serializers.ValidationError(
+                {
+                    "trialDurationDays": (
+                        "Le forfait Gratuit limité doit conserver une période d'essai "
+                        "d'au moins un jour."
+                    )
+                }
+            )
+        return attrs
+
 
 class AbonnementEntrepriseSerializer(serializers.ModelSerializer):
     companyId = serializers.UUIDField(source="entreprise_id", read_only=True)

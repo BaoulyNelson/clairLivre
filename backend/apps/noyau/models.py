@@ -429,7 +429,7 @@ class PlanAbonnement(models.Model):
     allows_monthly = models.BooleanField(default=True)
     allows_annual = models.BooleanField(default=True)
     trial_eligible = models.BooleanField(default=False)
-    trial_duration_days = models.PositiveSmallIntegerField(default=30)
+    trial_duration_days = models.PositiveSmallIntegerField(default=0)
     is_free = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     display_order = models.PositiveSmallIntegerField(default=1)
@@ -451,7 +451,7 @@ class AbonnementEntreprise(models.Model):
 
     class Statut(models.TextChoices):
         GRATUIT = "gratuit", "Gratuit"
-        ESSAI = "essai", "Essai 30 jours"
+        ESSAI = "essai", "Essai gratuit"
         EN_ATTENTE_PAIEMENT = "en_attente_paiement", "En attente de paiement"
         ACTIF = "actif", "Actif"
         SUSPENDU = "suspendu", "Suspendu"
@@ -460,7 +460,7 @@ class AbonnementEntreprise(models.Model):
 
     class Modalite(models.TextChoices):
         GRATUIT = "gratuit", "Gratuit"
-        ESSAI = "essai", "Essai 30 jours"
+        ESSAI = "essai", "Essai gratuit"
         ACHAT = "achat", "Souscription payante"
 
     class Frequence(models.TextChoices):

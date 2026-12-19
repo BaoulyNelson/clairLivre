@@ -512,10 +512,16 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         ? t('cadre.aboEcheanceMoins24hTitre', undefined, { plan: planNomNotif })
         : alerteEssai.isDueToday
           ? t('cadre.aboEcheanceJourJTitre', undefined, { plan: planNomNotif })
-          : t('cadre.aboEcheanceBientotTitre', undefined, {
-              plan: planNomNotif,
-              jours: alerteEssai.daysRemaining ?? 0,
-            });
+          : t(
+              alerteEssai.daysRemaining === 1
+                ? 'cadre.aboEcheanceBientotTitreSingulier'
+                : 'cadre.aboEcheanceBientotTitrePluriel',
+              undefined,
+              {
+                plan: planNomNotif,
+                jours: alerteEssai.daysRemaining ?? 0,
+              }
+            );
       alertesCloche.push({
         key: `abo_ech:${compKeyNotif}:${dueDateKeyNotif}:${etatNotif}`,
         titre: titreNotif,
@@ -1675,15 +1681,27 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                                   });
                             }
                             return estEssaiActif
-                              ? t('cadre.essaiExpireDans', undefined, {
-                                  jours: alerteEssai.daysRemaining,
-                                  date: dateEch,
-                                })
-                              : t('cadre.forfaitExpireDans', undefined, {
-                                  plan: planNomBan,
-                                  jours: alerteEssai.daysRemaining,
-                                  date: dateEch,
-                                });
+                              ? t(
+                                  alerteEssai.daysRemaining === 1
+                                    ? 'cadre.essaiExpireDansSingulier'
+                                    : 'cadre.essaiExpireDansPluriel',
+                                  undefined,
+                                  {
+                                    jours: alerteEssai.daysRemaining,
+                                    date: dateEch,
+                                  }
+                                )
+                              : t(
+                                  alerteEssai.daysRemaining === 1
+                                    ? 'cadre.forfaitExpireDansSingulier'
+                                    : 'cadre.forfaitExpireDansPluriel',
+                                  undefined,
+                                  {
+                                    plan: planNomBan,
+                                    jours: alerteEssai.daysRemaining,
+                                    date: dateEch,
+                                  }
+                                );
                           })()
                         : alerteEssai.message}
                 </span>

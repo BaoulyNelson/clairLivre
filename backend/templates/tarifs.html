@@ -33,7 +33,7 @@
             {% endif %}
             {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
             {% if plan.trial_eligible and plan.trial_duration_days %}
-              <p class="callout">Essai de {{ plan.trial_duration_days }} jours pour les comptes éligibles.</p>
+              <p class="callout">Essai de {{ plan.trial_duration_days }} jour{% if plan.trial_duration_days != 1 %}s{% endif %} pour les comptes éligibles.</p>
             {% endif %}
             {% if plan.features %}
               <h3>Fonctionnalités incluses</h3>

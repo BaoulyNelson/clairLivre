@@ -50,21 +50,26 @@ class PagesPubliquesSeoTests(SimpleTestCase):
     def test_page_tarifs_affiche_le_catalogue_public_actuel(self, obtenir_plans):
         obtenir_plans.return_value = [
             SimpleNamespace(
+                code="gratuit_limite",
                 name="Gratuit limité",
-                tagline="Démarrage",
-                description="Comptabilité essentielle",
+                tagline="Essai gratuit 30 jours aux fonctionnalités réduites",
+                description=(
+                    "Accès limité aux fonctions comptables essentielles pendant 30 jours "
+                    "(un seul utilisateur, une seule fois)."
+                ),
                 currency="USD",
                 monthly_price_cents=0,
                 annual_price_cents=0,
                 allows_monthly=False,
                 allows_annual=False,
-                trial_eligible=False,
-                trial_duration_days=0,
+                trial_eligible=True,
+                trial_duration_days=1,
                 is_free=True,
                 is_active=True,
                 features=["Partie double"],
             ),
             SimpleNamespace(
+                code="pro",
                 name="Formule Pro PME",
                 tagline="Pour les équipes",
                 description="Gestion avancée",
@@ -73,8 +78,8 @@ class PagesPubliquesSeoTests(SimpleTestCase):
                 annual_price_cents=12000,
                 allows_monthly=True,
                 allows_annual=True,
-                trial_eligible=True,
-                trial_duration_days=30,
+                trial_eligible=False,
+                trial_duration_days=0,
                 is_free=False,
                 is_active=True,
                 features=["Rapprochement bancaire"],
@@ -88,12 +93,15 @@ class PagesPubliquesSeoTests(SimpleTestCase):
         self.assertContains(response, "Gratuit limité")
         self.assertContains(response, "12,50 USD / mois")
         self.assertContains(response, "120,00 USD / an")
-        self.assertContains(response, "Essai de 30 jours")
+        self.assertContains(response, "Essai de 1 jour")
+        self.assertContains(response, "Essai gratuit de 1 jour aux fonctionnalités réduites")
+        self.assertNotContains(response, "30 jours")
 
     @patch("apps.noyau.views_public.assurer_forfaits_par_defaut")
     def test_page_tarifs_affiche_le_cycle_annuel_sans_fausse_periode_mensuelle(self, obtenir_plans):
         obtenir_plans.return_value = [
             SimpleNamespace(
+                code="annuel",
                 name="Annuel",
                 tagline="",
                 description="",
