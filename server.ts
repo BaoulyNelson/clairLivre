@@ -3526,6 +3526,224 @@ async function demarrerServeur(): Promise<void> {
     });
   });
 
+  // =========================================================================
+  // PROXY SÉCURISÉ RECHERCHE PRODUITS EN LIGNE (DummyJSON + Open Food Facts)
+  // =========================================================================
+  const normaliserUrlImageExterneProduit = (raw: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 1024) return undefined;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:') return undefined;
+      return parsed.toString();
+    } catch {
+      return undefined;
+    }
+  };
+
+  const detecterFormatCodeBarreProxy = (
+    code: string
+  ): 'EAN13' | 'UPC_A' | 'EAN8' | 'ITF14' | 'CODE128' | undefined => {
+    if (!code) return undefined;
+    if (/^\d{13}$/.test(code)) return 'EAN13';
+    if (/^\d{12}$/.test(code)) return 'UPC_A';
+    if (/^\d{8}$/.test(code)) return 'EAN8';
+    if (/^\d{14}$/.test(code)) return 'ITF14';
+    return 'CODE128';
+  };
+
+  const fetchJsonExterneAvecTimeout = async (url: string, timeoutMs = 6000) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const resp = await fetch(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': 'ClairLivre/1.0 (https://www.clairlivre.com)',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      return (await resp.json()) as Record<string, any>;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const normaliserProduitOpenFoodFacts = (item: Record<string, any>) => {
+    const name = String(
+      item.product_name_fr ||
+        item.product_name ||
+        item.generic_name_fr ||
+        item.generic_name ||
+        ''
+    ).trim();
+    if (!name) return null;
+    const code = String(item.code || '')
+      .replace(/[\s-]+/g, '')
+      .trim();
+    const brandRaw = String(item.brands || '').split(',')[0] || '';
+    const catRaw = String(item.categories || '').split(',')[0] || '';
+    const imageUrl =
+      normaliserUrlImageExterneProduit(item.image_front_url) ||
+      normaliserUrlImageExterneProduit(item.image_front_small_url) ||
+      normaliserUrlImageExterneProduit(item.image_url);
+    return {
+      id: `off_${code || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32)}`,
+      source: 'Open Food Facts' as const,
+      name: name.slice(0, 240),
+      brand: brandRaw.trim().slice(0, 120) || undefined,
+      category: catRaw.replace(/^[a-z]{2}:/i, '').trim().slice(0, 120) || undefined,
+      imageUrl,
+      barcode: code || undefined,
+      barcodeFormat: detecterFormatCodeBarreProxy(code),
+      priceUsd: undefined as number | undefined,
+    };
+  };
+
+  const normaliserProduitDummyJson = (item: Record<string, any>) => {
+    const name = String(item.title || '').trim();
+    if (!name) return null;
+    const rawMeta = (item.meta && typeof item.meta === 'object' ? item.meta : {}) as Record<
+      string,
+      any
+    >;
+    const barcode = String(rawMeta.barcode || '')
+      .replace(/[\s-]+/g, '')
+      .trim();
+    const priceNum = Number(item.price);
+    const imageUrl =
+      normaliserUrlImageExterneProduit(item.thumbnail) ||
+      (Array.isArray(item.images) ? normaliserUrlImageExterneProduit(item.images[0]) : undefined);
+    return {
+      id: `dj_${String(item.id || name.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24))}`,
+      source: 'DummyJSON' as const,
+      name: name.slice(0, 240),
+      brand: String(item.brand || '').trim().slice(0, 120) || undefined,
+      category: String(item.category || '').trim().slice(0, 120) || undefined,
+      imageUrl,
+      barcode: barcode || undefined,
+      barcodeFormat: detecterFormatCodeBarreProxy(barcode),
+      priceUsd: Number.isFinite(priceNum) && priceNum > 0 ? priceNum : undefined,
+    };
+  };
+
+  app.get('/api/products/search', async (req: Request, res: Response) => {
+    const q = String(req.query.q ?? '').trim();
+    if (q.length < 2 || q.length > 120) {
+      res.status(400).json({
+        ok: false,
+        error: 'Veuillez saisir un terme de recherche de 2 à 120 caractères.',
+        results: [],
+      });
+      return;
+    }
+
+    const urlDummy = `https://dummyjson.com/products/search?q=${encodeURIComponent(q)}&limit=8`;
+    const paramsOff = new URLSearchParams({
+      search_terms: q,
+      search_simple: '1',
+      action: 'process',
+      json: '1',
+      page_size: '8',
+      fields:
+        'code,product_name,product_name_fr,generic_name,generic_name_fr,brands,categories,image_front_small_url,image_front_url,image_url',
+    });
+    const urlOff = `https://world.openfoodfacts.org/cgi/search.pl?${paramsOff.toString()}`;
+
+    const [resDummy, resOff] = await Promise.allSettled([
+      fetchJsonExterneAvecTimeout(urlDummy, 6000),
+      fetchJsonExterneAvecTimeout(urlOff, 6000),
+    ]);
+
+    const warnings: string[] = [];
+    const results: Array<{
+      id: string;
+      source: 'Open Food Facts' | 'DummyJSON';
+      name: string;
+      brand?: string;
+      category?: string;
+      imageUrl?: string;
+      barcode?: string;
+      barcodeFormat?: 'EAN13' | 'UPC_A' | 'EAN8' | 'ITF14' | 'CODE128';
+      priceUsd?: number;
+    }> = [];
+    const seen = new Set<string>();
+
+    const ajouterResultat = (prod: (typeof results)[number] | null) => {
+      if (!prod) return;
+      const key = prod.barcode ? `bc:${prod.barcode}` : `nm:${prod.name.toLowerCase()}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      results.push(prod);
+    };
+
+    if (resDummy.status === 'fulfilled' && resDummy.value && Array.isArray(resDummy.value.products)) {
+      for (const item of resDummy.value.products) {
+        if (item && typeof item === 'object') {
+          ajouterResultat(normaliserProduitDummyJson(item));
+        }
+      }
+    } else {
+      warnings.push('DummyJSON temporairement indisponible.');
+    }
+
+    if (resOff.status === 'fulfilled' && resOff.value && Array.isArray(resOff.value.products)) {
+      for (const item of resOff.value.products) {
+        if (item && typeof item === 'object') {
+          ajouterResultat(normaliserProduitOpenFoodFacts(item));
+        }
+      }
+    } else {
+      warnings.push('Open Food Facts temporairement indisponible.');
+    }
+
+    res.json({ ok: true, query: q, results: results.slice(0, 16), warnings });
+  });
+
+  app.get('/api/products/barcode/:code', async (req: Request, res: Response) => {
+    const code = String(req.params.code ?? '').replace(/[\s-]+/g, '').trim();
+    if (!/^\d{8,14}$/.test(code)) {
+      res.status(400).json({
+        ok: false,
+        error: 'Le code-barres doit contenir entre 8 et 14 chiffres.',
+      });
+      return;
+    }
+
+    const url = `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(
+      code
+    )}.json?fields=code,product_name,product_name_fr,generic_name,generic_name_fr,brands,categories,image_front_small_url,image_front_url,image_url`;
+    const data = await fetchJsonExterneAvecTimeout(url, 6000);
+    if (!data) {
+      res.status(502).json({
+        ok: false,
+        error: 'Impossible de joindre Open Food Facts pour le moment.',
+      });
+      return;
+    }
+    if (data.status !== 1 || !data.product || typeof data.product !== 'object') {
+      res.status(404).json({
+        ok: false,
+        error: `Aucun produit trouvé pour le code-barres ${code}.`,
+      });
+      return;
+    }
+    const product = normaliserProduitOpenFoodFacts({ ...data.product, code });
+    if (!product) {
+      res.status(404).json({
+        ok: false,
+        error: `Fiche produit incomplète pour le code-barres ${code}.`,
+      });
+      return;
+    }
+    res.json({ ok: true, product });
+  });
+
   if (DJANGO_API_TARGET) {
     app.use('/api/v1', proxyVersDjango);
   } else {

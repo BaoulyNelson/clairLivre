@@ -12,6 +12,7 @@ import {
   FileUp,
   Image as ImageIcon,
   Loader2,
+  Package,
   Plus,
   Printer,
   ScanBarcode,
@@ -79,6 +80,13 @@ import { ChampTelephoneInternational } from '../interface/ChampTelephoneInternat
 import { ModaleScannerCodeBarres } from '../interface/ModaleScannerCodeBarres';
 import { decomposerTelephoneInitial, normaliserTelephoneE164 } from '../../utilitaires/telephone';
 import type { CountryCode } from 'libphonenumber-js';
+import {
+  OngletRechercheProduitEnLigne,
+  mapperFormatEnLigneVersType,
+  normaliserNomComparaisonProduit,
+  type ResultatProduitEnLigne,
+} from './OngletRechercheProduitEnLigne';
+import { OngletStudioCodeBarres } from './OngletStudioCodeBarres';
 
 function ajouterJoursIso(dateIso: string, jours: number): string {
   const [y, m, d] = dateIso.split('-').map(Number);
@@ -1916,9 +1924,19 @@ export function ModaleProduit({
   const { dict, t } = utiliserTraduction();
   const mp = dict.modalesTx.produit;
   const entreprise = obtenirEntrepriseActive();
-  const estEdition = Boolean(produitInitial);
+  const [ongletActif, setOngletActif] = useState<'fiche' | 'recherche' | 'studio'>('fiche');
+  const [produitChargeExistant, setProduitChargeExistant] = useState<Produit | null>(null);
+  const [resetOngletsKey, setResetOngletsKey] = useState(0);
+  const produitCible = produitInitial || produitChargeExistant;
+  const estEdition = Boolean(produitCible);
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
+  const tauxUsdVersBase = useMemo(() => {
+    if (baseCurrency === 'USD') return 1;
+    const trouve = entreprise.exchangeRates.find((r) => r.currency === 'USD')?.rateToBase;
+    if (trouve && Number.isFinite(trouve) && trouve > 0) return trouve;
+    return baseCurrency === 'HTG' ? 133 : 1;
+  }, [baseCurrency, entreprise.exchangeRates]);
   const defaultTaxId = resoudreTaxRateIdDisponible(
     entreprise.taxRates,
     produitInitial?.taxRateId,
@@ -2109,10 +2127,20 @@ export function ModaleProduit({
     if (!codeBarresNormalise) return null;
     return (
       entreprise.products.find(
-        (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, codeBarresNormalise)
+        (p) => p.id !== produitCible?.id && produitPossedeCodeBarre(p, codeBarresNormalise)
       ) || null
     );
-  }, [codeBarresNormalise, entreprise.products, produitInitial?.id]);
+  }, [codeBarresNormalise, entreprise.products, produitCible?.id]);
+
+  const doublonNomLocal = useMemo(() => {
+    const nomNorm = normaliserNomComparaisonProduit(nom);
+    if (!nomNorm || nomNorm.length < 3) return null;
+    return (
+      entreprise.products.find(
+        (p) => p.id !== produitCible?.id && normaliserNomComparaisonProduit(p.name) === nomNorm
+      ) || null
+    );
+  }, [nom, entreprise.products, produitCible?.id]);
 
   const doublonInterneSecondaire = useMemo(() => {
     if (!codeBarresNormalise) return false;
@@ -2133,7 +2161,7 @@ export function ModaleProduit({
       const res = await clientApi.verifierDoublonCodeBarre({
         code: validationCode.code,
         type: typeCodeBarres || null,
-        exclureProduitId: produitInitial?.id || null,
+        exclureProduitId: produitCible?.id || null,
       });
       if (idCourant !== reqVerifIdRef.current) return;
       if (!res.ok) {
@@ -2147,7 +2175,7 @@ export function ModaleProduit({
       });
     }, 300);
     return () => window.clearTimeout(timer);
-  }, [codeBarres, typeCodeBarres, validationCode.valide, validationCode.code, produitDoublonLocal, produitInitial?.id]);
+  }, [codeBarres, typeCodeBarres, validationCode.valide, validationCode.code, produitDoublonLocal, produitCible?.id]);
 
   const doublonActif = produitDoublonLocal
     ? { id: produitDoublonLocal.id, name: produitDoublonLocal.name, sku: produitDoublonLocal.sku }
@@ -2183,7 +2211,7 @@ export function ModaleProduit({
     setSourceCodeBarres(deduireSourceCodeBarre(propre));
     if (!propre) return;
     const doublon = entreprise.products.find(
-      (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, propre)
+      (p) => p.id !== produitCible?.id && produitPossedeCodeBarre(p, propre)
     );
     jouerBipScanner(res.valide && !doublon);
     setScanConfirme(propre);
@@ -2234,7 +2262,7 @@ export function ModaleProduit({
       return;
     }
     const conflit = entreprise.products.find(
-      (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, res.code)
+      (p) => p.id !== produitCible?.id && produitPossedeCodeBarre(p, res.code)
     );
     if (conflit) {
       setErreurSecondaire(
@@ -2279,7 +2307,7 @@ export function ModaleProduit({
 
   // Capture automatique d'une douchette USB même sans avoir cliqué dans le champ code-barres
   useEffect(() => {
-    if (scannerCameraOuvert) return;
+    if (scannerCameraOuvert || ongletActif !== 'fiche') return;
     const onKeyDown = (e: KeyboardEvent) => {
       const cible = e.target as HTMLElement | null;
       const tag = cible?.tagName?.toLowerCase();
@@ -2374,7 +2402,7 @@ export function ModaleProduit({
           return;
         }
         const conflitCat = entreprise.products.find(
-          (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, resCbV.code)
+          (p) => p.id !== produitCible?.id && produitPossedeCodeBarre(p, resCbV.code)
         );
         if (conflitCat || codesVarsVus.has(resCbV.code.toUpperCase())) {
           return;
@@ -2413,29 +2441,29 @@ export function ModaleProduit({
     }
 
     const objetProduit: Produit = {
-      id: produitInitial?.id || identifiantSuivantMoteur('prod'),
-      sku: skuAffiche,
+      id: produitCible?.id || identifiantSuivantMoteur('prod'),
+      sku: produitCible?.sku || skuAffiche,
       barcode: barcodeFinal,
       barcodeType: typeFinal,
       barcodeSource: sourceFinale,
       barcodes: codesSecondairesFinaux.length > 0 ? codesSecondairesFinaux : undefined,
       variants: variantesValides.length > 0 ? variantesValides : undefined,
       name: nomPropre,
-      description: produitInitial?.description || mp.descriptionDefaut,
+      description: produitCible?.description || mp.descriptionDefaut,
       type,
       category: categorieFinale,
       brand: marque.trim() || undefined,
       imageUrl: urlImagePropre || undefined,
       unit:
-        produitInitial?.unit ||
+        produitCible?.unit ||
         (estService ? mp.unitePrestation : mp.unitePiece),
       salePriceCents: versCentimes(parseFloat(prixVente) || 0, baseCurrency),
       purchaseCostCents: estService ? 0 : versCentimes(parseFloat(prixAchat) || 0, baseCurrency),
-      taxRateId: defaultTaxId,
+      taxRateId: produitCible?.taxRateId || defaultTaxId,
       salesAccountId:
-        produitInitial?.salesAccountId || (estService ? 'acc_4120' : 'acc_4100'),
-      cogsAccountId: produitInitial?.cogsAccountId || 'acc_5100',
-      inventoryAccountId: produitInitial?.inventoryAccountId || 'acc_1300',
+        produitCible?.salesAccountId || (estService ? 'acc_4120' : 'acc_4100'),
+      cogsAccountId: produitCible?.cogsAccountId || 'acc_5100',
+      inventoryAccountId: produitCible?.inventoryAccountId || 'acc_1300',
       trackInventory: !estService,
       trackBatches: !estService && trackBatches,
       trackSerials: !estService && trackSerials,
@@ -2447,11 +2475,11 @@ export function ModaleProduit({
             : Number.isFinite(Number(qteStock))
               ? Number(qteStock)
               : 0,
-      reservedQty: produitInitial?.reservedQty,
-      reservedByWarehouse: produitInitial?.reservedByWarehouse,
-      stockByWarehouse: produitInitial?.stockByWarehouse,
+      reservedQty: produitCible?.reservedQty,
+      reservedByWarehouse: produitCible?.reservedByWarehouse,
+      stockByWarehouse: produitCible?.stockByWarehouse,
       reorderPoint: estService ? 0 : Math.max(0, Number(seuilReappro) || 0),
-      isActive: produitInitial?.isActive !== false,
+      isActive: produitCible?.isActive !== false,
     };
 
     setEnregistrementEnCours(true);
@@ -2494,6 +2522,8 @@ export function ModaleProduit({
         setPrixVente('');
         setPrixAchat('');
         setQteStock(estService ? '0' : '');
+        setOngletActif('fiche');
+        setResetOngletsKey((k) => k + 1);
         window.setTimeout(() => champNomRef.current?.focus(), 40);
       } else {
         onClose();
@@ -2543,7 +2573,7 @@ export function ModaleProduit({
       brand: marqueTxt || undefined,
       imageUrl: urlExterne || undefined,
       imageFileName: nomFichierImage || undefined,
-      exclureProduitId: produitInitial?.id || null,
+      exclureProduitId: produitCible?.id || null,
     });
 
     if (res.ok) {
@@ -2571,7 +2601,7 @@ export function ModaleProduit({
       .filter((tok) => tok.length >= 2);
     const locales = entreprise.products
       .filter((p) => {
-        if (p.id === produitInitial?.id) return false;
+        if (p.id === produitCible?.id) return false;
         if (bcTxt && produitPossedeCodeBarre(p, bcTxt)) return true;
         const foin = normaliser([p.name, p.brand || '', p.category || '', p.sku].join(' '));
         return termes.length > 0 && termes.some((tok) => foin.includes(tok));
@@ -2699,14 +2729,190 @@ export function ModaleProduit({
     baseCurrency
   );
 
+  const chargerProduitExistantDansFiche = (p: Produit) => {
+    setProduitChargeExistant(p);
+    setNom(p.name || '');
+    setType(p.type || 'produit');
+    setCategorie(p.category || (p.type === 'service' ? mp.catServices : mp.catEquipements));
+    setCategorieModifiee(Boolean(p.category));
+    setCodeBarres(p.barcode || '');
+    setTypeCodeBarres(p.barcodeType || '');
+    setSourceCodeBarres(deduireSourceCodeBarre(p.barcode || '', p.barcodeSource));
+    setPrixVente(String(depuisCentimes(p.salePriceCents, baseCurrency)));
+    setPrixAchat(String(depuisCentimes(p.purchaseCostCents, baseCurrency)));
+    setQteStock(String(p.stockQty ?? 0));
+    setMarque(p.brand || '');
+    setImageUrl(p.imageUrl || '');
+    setNomFichierImage('');
+    setErreurImage(null);
+    setErreurChargementApercu(false);
+    setSeuilReappro(String(p.reorderPoint ?? 5));
+    setTrackBatches(Boolean(p.trackBatches));
+    setTrackSerials(Boolean(p.trackSerials));
+    setErreurGeneration(null);
+    setSuggestionAppliquee({ name: p.name, alreadyInCatalog: true, sku: p.sku });
+    setOngletActif('fiche');
+  };
+
+  const appliquerFicheEnLigne = (item: ResultatProduitEnLigne, prixBaseEstime?: number) => {
+    setProduitChargeExistant(null);
+    setNom(item.name);
+    if (item.brand) setMarque(item.brand);
+    if (item.category) {
+      setCategorie(item.category);
+      setCategorieModifiee(true);
+    }
+    if (item.imageUrl) {
+      const propre = nettoyerUrlImageProduit(item.imageUrl);
+      if (propre) {
+        setImageUrl(propre);
+        setErreurImage(null);
+        setErreurChargementApercu(false);
+        setNomFichierImage('');
+      }
+    }
+    if (item.barcode) {
+      const typeMappe = mapperFormatEnLigneVersType(item.barcodeFormat);
+      const val = validerEtNormaliserCodeBarre(item.barcode, typeMappe || null, 'FABRICANT');
+      if (val.valide && val.code) {
+        setCodeBarres(val.code);
+        setTypeCodeBarres(val.type || typeMappe);
+      } else {
+        setCodeBarres(item.barcode);
+        setTypeCodeBarres(typeMappe);
+      }
+      setSourceCodeBarres('FABRICANT');
+      setErreurGeneration(null);
+    }
+    if (prixBaseEstime !== undefined && prixBaseEstime > 0) {
+      setPrixVente(String(prixBaseEstime));
+    }
+    setSuggestionAppliquee({ name: item.name, alreadyInCatalog: false });
+    setOngletActif('fiche');
+  };
+
+  const appliquerCodeDepuisStudio = (payload: {
+    code: string;
+    typeBackend: TypeCodeBarre;
+    titreEtiquette: string;
+  }) => {
+    setCodeBarres(payload.code);
+    setTypeCodeBarres(payload.typeBackend);
+    setSourceCodeBarres('GENERE');
+    setErreurGeneration(null);
+    if (payload.titreEtiquette && !nom.trim()) {
+      setNom(payload.titreEtiquette);
+    }
+    setScanConfirme(payload.code);
+    if (timerScanRef.current) window.clearTimeout(timerScanRef.current);
+    timerScanRef.current = window.setTimeout(() => setScanConfirme(null), 2800);
+    setOngletActif('fiche');
+  };
+
   return (
     <Modale
       open={true}
       onClose={onClose}
       title={estEdition ? mp.titreModifier : mp.titre}
-      maxWidthClass="max-w-2xl"
+      maxWidthClass="max-w-4xl"
     >
-      <form onSubmit={gererSoumission} className="space-y-3.5">
+      {/* Barre d'onglets sobre (palette émeraude / ardoise unifiée) */}
+      <div
+        role="tablist"
+        aria-label="Sections de la fiche produit"
+        className="mb-4 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-1"
+      >
+        {(
+          [
+            { id: 'fiche', label: 'Fiche produit', icon: Package },
+            { id: 'recherche', label: 'Recherche en ligne', icon: Search },
+            { id: 'studio', label: 'Studio code-barres', icon: ScanBarcode },
+          ] as const
+        ).map(({ id, label, icon: Icon }) => {
+          const actif = ongletActif === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={actif}
+              onClick={() => setOngletActif(id)}
+              className={`inline-flex items-center justify-center gap-1.5 px-2 sm:px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                actif
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/70'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {ongletActif === 'recherche' && (
+        <OngletRechercheProduitEnLigne
+          key={`rech-${resetOngletsKey}`}
+          produitsExistants={entreprise.products}
+          produitExcluId={produitCible?.id}
+          baseCurrency={baseCurrency}
+          tauxUsdVersBase={tauxUsdVersBase}
+          onUtiliserFiche={appliquerFicheEnLigne}
+          onChargerExistant={chargerProduitExistantDansFiche}
+        />
+      )}
+
+      {ongletActif === 'studio' && (
+        <OngletStudioCodeBarres
+          key={`studio-${resetOngletsKey}`}
+          nomProduit={nom}
+          prixVente={prixVente}
+          codeBarresActuel={codeBarres}
+          baseCurrency={baseCurrency}
+          onAppliquerCode={appliquerCodeDepuisStudio}
+        />
+      )}
+
+      <form
+        onSubmit={gererSoumission}
+        className={ongletActif === 'fiche' ? 'space-y-3.5' : 'hidden'}
+      >
+        {produitChargeExistant && !produitInitial && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-300">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>
+                Fiche existante chargée : <strong>{produitChargeExistant.name}</strong> (
+                <span className="font-mono tabular-nums">{produitChargeExistant.sku}</span>)
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setProduitChargeExistant(null)}
+              className="text-[11px] font-semibold underline hover:text-emerald-900 dark:hover:text-emerald-200 cursor-pointer"
+            >
+              Créer plutôt un nouveau produit
+            </button>
+          </div>
+        )}
+        {!produitChargeExistant && doublonNomLocal && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-800 dark:text-amber-200">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                Un article nommé « <strong>{doublonNomLocal.name}</strong> » existe déjà (stock :{' '}
+                <span className="font-mono tabular-nums">{doublonNomLocal.stockQty ?? 0}</span>).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => chargerProduitExistantDansFiche(doublonNomLocal)}
+              className="text-[11px] font-semibold underline hover:text-amber-900 dark:hover:text-amber-100 cursor-pointer"
+            >
+              Charger l&apos;existant
+            </button>
+          </div>
+        )}
         {!estEdition && dernierAjoute && (
           <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs font-medium text-emerald-800 dark:text-emerald-300">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -3443,7 +3649,7 @@ export function ModaleProduit({
                     ? cbCheck.erreur
                     : cbCheck?.code &&
                         (entreprise.products.some(
-                          (p) => p.id !== produitInitial?.id && produitPossedeCodeBarre(p, cbCheck.code)
+                          (p) => p.id !== produitCible?.id && produitPossedeCodeBarre(p, cbCheck.code)
                         ) ||
                           (codeBarresNormalise && codesBarresEquivalents(codeBarresNormalise, cbCheck.code)) ||
                           variantes.some(
