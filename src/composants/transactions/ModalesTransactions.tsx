@@ -2783,8 +2783,10 @@ export function ModaleProduit({
         setCodeBarres(val.code);
         setTypeCodeBarres(val.type || typeMappe);
       } else {
-        setCodeBarres(item.barcode);
-        setTypeCodeBarres(typeMappe);
+        // Repli automatique sur CODE128 si la clé de contrôle GS1 du code externe est invalide (ex. DummyJSON)
+        const valLibre = validerEtNormaliserCodeBarre(item.barcode, 'CODE128', 'FABRICANT');
+        setCodeBarres(valLibre.valide && valLibre.code ? valLibre.code : item.barcode);
+        setTypeCodeBarres('CODE128');
       }
       setSourceCodeBarres('FABRICANT');
       setErreurGeneration(null);

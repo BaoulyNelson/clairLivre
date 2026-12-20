@@ -3713,14 +3713,26 @@ async function demarrerServeur(): Promise<void> {
     }
   };
 
+  const cleGs1ValideProxy = (code: string): boolean => {
+    if (!/^\d+$/.test(code) || code.length < 2) return false;
+    let somme = 0;
+    const corps = code.slice(0, -1);
+    for (let i = 0; i < corps.length; i += 1) {
+      const chiffre = Number(corps[corps.length - 1 - i]);
+      somme += chiffre * (i % 2 === 0 ? 3 : 1);
+    }
+    const attendue = (10 - (somme % 10)) % 10;
+    return attendue === Number(code[code.length - 1]);
+  };
+
   const detecterFormatCodeBarreProxy = (
     code: string
   ): 'EAN13' | 'UPC_A' | 'EAN8' | 'ITF14' | 'CODE128' | undefined => {
     if (!code) return undefined;
-    if (/^\d{13}$/.test(code)) return 'EAN13';
-    if (/^\d{12}$/.test(code)) return 'UPC_A';
-    if (/^\d{8}$/.test(code)) return 'EAN8';
-    if (/^\d{14}$/.test(code)) return 'ITF14';
+    if (/^\d{13}$/.test(code)) return cleGs1ValideProxy(code) ? 'EAN13' : 'CODE128';
+    if (/^\d{12}$/.test(code)) return cleGs1ValideProxy(code) ? 'UPC_A' : 'CODE128';
+    if (/^\d{8}$/.test(code)) return cleGs1ValideProxy(code) ? 'EAN8' : 'CODE128';
+    if (/^\d{14}$/.test(code)) return cleGs1ValideProxy(code) ? 'ITF14' : 'CODE128';
     return 'CODE128';
   };
 
@@ -14120,23 +14132,35 @@ async function demarrerServeur(): Promise<void> {
           ? paiementsNormalises.map((pItem) => pItem.channelLabel || pItem.method).join(' + ').slice(0, 60)
           : paiementsNormalises[0]?.channelLabel || canalLabel;
 
-      // Résolution éventuelle de la session de caisse ouverte
+      // Session de caisse ouverte strictement obligatoire et propre au caissier connecté
       comp.posSessions = Array.isArray(comp.posSessions) ? comp.posSessions : [];
       const reqSessionId = String(body.sessionId || '').trim();
-      let activePosSession: any = null;
-      if (reqSessionId) {
-        activePosSession = comp.posSessions.find(
-          (s: any) => String(s?.id || '') === reqSessionId && s?.status === 'ouverte'
-        );
-        if (!activePosSession) {
-          res.status(400).json({ ok: false, detail: 'La session de caisse sélectionnée est fermée ou introuvable.' });
-          return;
-        }
-      } else {
-        activePosSession =
-          comp.posSessions.find((s: any) => s?.status === 'ouverte' && String(s?.cashierId || '') === String(session.userId)) ||
-          comp.posSessions.find((s: any) => s?.status === 'ouverte') ||
-          null;
+      if (!reqSessionId) {
+        res.status(400).json({
+          ok: false,
+          code: 'session_caisse_requise',
+          detail: "Aucune session de caisse ouverte. Veuillez ouvrir une caisse avant d'encaisser.",
+        });
+        return;
+      }
+      const activePosSession: any = comp.posSessions.find(
+        (s: any) => String(s?.id || '') === reqSessionId && s?.status === 'ouverte'
+      );
+      if (!activePosSession) {
+        res.status(400).json({
+          ok: false,
+          code: 'session_caisse_fermee',
+          detail: 'La session de caisse sélectionnée est fermée ou introuvable.',
+        });
+        return;
+      }
+      if (String(activePosSession.cashierId || '') !== String(session.userId)) {
+        res.status(403).json({
+          ok: false,
+          code: 'session_caisse_autre_caissier',
+          detail: 'Cette session de caisse appartient à un autre caissier. Ouvrez votre propre session pour encaisser.',
+        });
+        return;
       }
       const whIdReq = String(body.warehouseId || activePosSession?.warehouseId || '').trim() || null;
 
@@ -14634,7 +14658,6 @@ async function demarrerServeur(): Promise<void> {
       const uid = String(ctx.session.userId || '');
       const ouverte =
         ctx.comp.posSessions.find((s: any) => s?.status === 'ouverte' && String(s?.cashierId || '') === uid) ||
-        ctx.comp.posSessions.find((s: any) => s?.status === 'ouverte') ||
         null;
       res.json({
         ok: true,

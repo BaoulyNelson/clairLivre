@@ -248,6 +248,7 @@ export function PageCaissePOS() {
   const {
     workspace,
     subscriptionSummary,
+    currentUserId,
     currentUserName,
     currentUserRole,
     isSuperuser,
@@ -407,9 +408,19 @@ export function PageCaissePOS() {
   const [sessionCourante, setSessionCourante] = useState<SessionCaissePOS | null>(() => {
     const ouverte = enLigne
       ? undefined
-      : (entreprise.posSessions || []).find((s) => s.status === 'ouverte');
+      : (entreprise.posSessions || []).find(
+          (s) =>
+            s.status === 'ouverte' &&
+            Boolean(currentUserId) &&
+            String(s.cashierId || '') === String(currentUserId)
+        );
     return ouverte || null;
   });
+  const caisseOuverte = Boolean(
+    sessionCourante &&
+      sessionCourante.status === 'ouverte' &&
+      (!currentUserId || !sessionCourante.cashierId || String(sessionCourante.cashierId) === String(currentUserId))
+  );
   const [modaleOuvrirSessionOuverte, setModaleOuvrirSessionOuverte] = useState(false);
   const [fondInitialSaisi, setFondInitialSaisi] = useState('0');
   const [entrepotSessionId, setEntrepotSessionId] = useState('');
@@ -500,16 +511,28 @@ export function PageCaissePOS() {
     if (!enLigne) {
       const toutes = entreprise.posSessions || [];
       setSessionsEntreprise(toutes);
-      const locale = toutes.find((s) => s.status === 'ouverte') || null;
+      const locale =
+        toutes.find(
+          (s) =>
+            s.status === 'ouverte' &&
+            Boolean(currentUserId) &&
+            String(s.cashierId || '') === String(currentUserId)
+        ) || null;
       setSessionCourante(locale);
       return;
     }
     const rep = await clientApi.chargerSessionCaissePOS();
     if (rep.ok) {
-      setSessionCourante(rep.session);
+      const sessionPropre =
+        rep.session &&
+        rep.session.status === 'ouverte' &&
+        (!currentUserId || !rep.session.cashierId || String(rep.session.cashierId) === String(currentUserId))
+          ? rep.session
+          : null;
+      setSessionCourante(sessionPropre);
       setSessionsEntreprise(rep.sessions || []);
     }
-  }, [enLigne, entreprise.posSessions]);
+  }, [currentUserId, enLigne, entreprise.posSessions]);
 
   const chargerPromotionsPos = useCallback(async (): Promise<boolean> => {
     const rep = await clientApi.listerPromotionsPOS();
@@ -2130,6 +2153,18 @@ export function PageCaissePOS() {
       ) {
         return;
       }
+      if (!caisseOuverte || !sessionCourante?.id) {
+        const msgSession =
+          "Aucune session de caisse ouverte. Ouvrez votre propre session de caisse avant d'encaisser.";
+        setErreurModalEncaissement(msgSession);
+        afficherNotification({
+          title: 'Caisse fermée',
+          description: msgSession,
+          variant: 'erreur',
+        });
+        setModaleEncaissementOuverte(false);
+        return;
+      }
       setErreurModalEncaissement('');
 
       const now = new Date();
@@ -2413,6 +2448,7 @@ export function PageCaissePOS() {
     }
   }, [
     afficherNotification,
+    caisseOuverte,
     calculsPanier,
     chargerSessionCourante,
     clientSel,
@@ -2455,14 +2491,42 @@ export function PageCaissePOS() {
     t,
   ]);
 
+  const ouvrirModaleOuvertureSession = useCallback(() => {
+    const posteDefaut = postesCaisse.find((r) => r.isActive !== false);
+    setFondInitialSaisi('0');
+    setPosteSessionId(posteDefaut?.id || '');
+    setEntrepotSessionId(posteDefaut?.warehouseId || entreprise.warehouses?.[0]?.id || '');
+    if (posteDefaut?.bankAccountId) setCompteBancaireId(posteDefaut.bankAccountId);
+    setBlindCloseSaisi(Boolean(posteDefaut?.blindCloseDefault));
+    setFondsParDeviseSaisi({});
+    setModaleOuvrirSessionOuverte(true);
+  }, [entreprise.warehouses, postesCaisse]);
+
   const ouvrirModaleEncaissement = useCallback(
     (modeMixte = false) => {
       if (encaissementEnCours || panier.length === 0 || serialsErreur) return;
+      if (!caisseOuverte) {
+        afficherNotification({
+          title: 'Caisse fermée',
+          description:
+            "Aucune session de caisse ouverte. Veuillez ouvrir votre session avant d'encaisser.",
+          variant: 'erreur',
+        });
+        ouvrirModaleOuvertureSession();
+        return;
+      }
       setErreurModalEncaissement('');
       setModeMixteModal(modeMixte);
       setModaleEncaissementOuverte(true);
     },
-    [encaissementEnCours, panier.length, serialsErreur]
+    [
+      afficherNotification,
+      caisseOuverte,
+      encaissementEnCours,
+      ouvrirModaleOuvertureSession,
+      panier.length,
+      serialsErreur,
+    ]
   );
 
   // Raccourci clavier F9 : ouvre la modale d'encaissement sans valider immédiatement
@@ -3048,18 +3112,7 @@ export function PageCaissePOS() {
             ) : (
               <button
                 type="button"
-                onClick={() => {
-                  const posteDefaut = postesCaisse.find((r) => r.isActive !== false);
-                  setFondInitialSaisi('0');
-                  setPosteSessionId(posteDefaut?.id || '');
-                  setEntrepotSessionId(
-                    posteDefaut?.warehouseId || entreprise.warehouses?.[0]?.id || ''
-                  );
-                  if (posteDefaut?.bankAccountId) setCompteBancaireId(posteDefaut.bankAccountId);
-                  setBlindCloseSaisi(Boolean(posteDefaut?.blindCloseDefault));
-                  setFondsParDeviseSaisi({});
-                  setModaleOuvrirSessionOuverte(true);
-                }}
+                onClick={ouvrirModaleOuvertureSession}
                 className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-semibold whitespace-nowrap cursor-pointer hover:bg-emerald-700"
               >
                 {p.ouvrirCaisseBtn}
@@ -4061,6 +4114,21 @@ export function PageCaissePOS() {
 
             {/* Action principale : ouvre la grande modale « Encaissement caisse POS » */}
             <div className="px-4 py-3.5 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              {!caisseOuverte && (
+                <div className="px-3 py-2.5 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 flex flex-col gap-2">
+                  <p className="text-xs font-medium text-amber-800 dark:text-amber-200">
+                    Caisse fermée : ouvrez votre session de caisse pour pouvoir encaisser.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={ouvrirModaleOuvertureSession}
+                    className="self-start px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Ouvrir une session de caisse
+                  </button>
+                </div>
+              )}
+
               {serialsErreur && (
                 <div className="px-3 py-2 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-xs font-medium text-rose-700 dark:text-rose-300">
                   {serialsErreur}
@@ -4069,7 +4137,12 @@ export function PageCaissePOS() {
 
               <BoutonPrincipal
                 type="button"
-                disabled={encaissementEnCours || panier.length === 0 || Boolean(serialsErreur)}
+                disabled={
+                  !caisseOuverte ||
+                  encaissementEnCours ||
+                  panier.length === 0 ||
+                  Boolean(serialsErreur)
+                }
                 onClick={() => ouvrirModaleEncaissement(false)}
                 className="w-full h-11 justify-center text-sm font-semibold"
               >
@@ -4083,7 +4156,12 @@ export function PageCaissePOS() {
 
               <button
                 type="button"
-                disabled={encaissementEnCours || panier.length === 0 || Boolean(serialsErreur)}
+                disabled={
+                  !caisseOuverte ||
+                  encaissementEnCours ||
+                  panier.length === 0 ||
+                  Boolean(serialsErreur)
+                }
                 onClick={() => ouvrirModaleEncaissement(true)}
                 className="w-full py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:underline text-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
               >
@@ -4094,8 +4172,12 @@ export function PageCaissePOS() {
                 <div className="pt-0.5 space-y-1.5">
                   <button
                     type="button"
-                    disabled={encaissementEnCours || calculsPanier.totalCents <= 0}
+                    disabled={!caisseOuverte || encaissementEnCours || calculsPanier.totalCents <= 0}
                     onClick={() => {
+                      if (!caisseOuverte) {
+                        ouvrirModaleOuvertureSession();
+                        return;
+                      }
                       const stripeOn = Boolean(posOnlineGateways?.stripe?.enabled);
                       const paypalOn = Boolean(posOnlineGateways?.paypal?.enabled);
                       setPosOnlineMethod(stripeOn || !paypalOn ? 'carte_en_ligne' : 'paypal');
@@ -4103,7 +4185,7 @@ export function PageCaissePOS() {
                       void chargerPasserellesEnLignePos(deviseTicket);
                       setModalePaiementEnLignePosOuverte(true);
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-600 text-xs font-semibold text-slate-900 dark:text-slate-100 flex flex-col items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-emerald-600 text-xs font-semibold text-slate-900 dark:text-slate-100 flex flex-col items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <Globe className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />

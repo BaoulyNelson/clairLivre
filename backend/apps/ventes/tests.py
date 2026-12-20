@@ -7,7 +7,7 @@ from apps.banque.models import CompteBancaire, TransactionBancaire
 from apps.comptabilite.models import CompteComptable, EcritureComptable
 from apps.noyau.models import Entrepot, Entreprise, EspaceSnapshot, PeriodeFiscale, TauxTaxe
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
-from .models import Client, DocumentVente, EncaissementClient, Produit
+from .models import Client, DocumentVente, EncaissementClient, Produit, SessionCaisse
 
 
 class DocumentsVenteValidationAPITests(APITestCase):
@@ -220,9 +220,17 @@ class DocumentsVenteValidationAPITests(APITestCase):
             sale_price_cents=1_000,
             track_inventory=False,
         )
+        session_pos = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.user.id),
+            cashier_name=self.user.full_name or self.user.email,
+            currency=self.entreprise.primary_currency,
+            status=SessionCaisse.Statut.OUVERTE,
+        )
         payload = {
             "posTxId": "posqa0001",
             "date": "2026-11-15",
+            "sessionId": str(session_pos.id),
             "customerId": str(self.customer.id),
             "customerName": self.customer.name,
             "paymentMethod": "especes",
@@ -330,11 +338,19 @@ class DocumentsVenteValidationAPITests(APITestCase):
             track_inventory=False,
         )
 
+        session_pos = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.user.id),
+            cashier_name=self.user.full_name or self.user.email,
+            currency=self.entreprise.primary_currency,
+            status=SessionCaisse.Statut.OUVERTE,
+        )
         response = self.client.post(
             "/api/v1/ventes/pos/encaisser/",
             {
                 "posTxId": "pos-tax-missing-account",
                 "date": "2026-11-15",
+                "sessionId": str(session_pos.id),
                 "customerId": str(self.customer.id),
                 "customerName": self.customer.name,
                 "paymentMethod": "especes",
@@ -389,11 +405,19 @@ class DocumentsVenteValidationAPITests(APITestCase):
             stock_qty=3,
         )
 
+        session_pos = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.user.id),
+            cashier_name=self.user.full_name or self.user.email,
+            currency=self.entreprise.primary_currency,
+            status=SessionCaisse.Statut.OUVERTE,
+        )
         response = self.client.post(
             "/api/v1/ventes/pos/encaisser/",
             {
                 "posTxId": "pos-stock-missing-accounts",
                 "date": "2026-11-15",
+                "sessionId": str(session_pos.id),
                 "customerId": str(self.customer.id),
                 "customerName": self.customer.name,
                 "paymentMethod": "especes",
@@ -546,11 +570,19 @@ class DocumentsVenteValidationAPITests(APITestCase):
             },
         )
 
+        session_pos = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.user.id),
+            cashier_name=self.user.full_name or self.user.email,
+            currency=self.entreprise.primary_currency,
+            status=SessionCaisse.Statut.OUVERTE,
+        )
         response = self.client.post(
             "/api/v1/ventes/pos/encaisser/",
             {
                 "posTxId": "pos-legacy-qa-001",
                 "date": "2026-11-15",
+                "sessionId": str(session_pos.id),
                 "customerId": legacy_customer_id,
                 "customerName": "Client POS QA",
                 "paymentMethod": "especes",
@@ -910,11 +942,19 @@ class VentesPosStockCentraliseAPITests(APITestCase):
         self.assertEqual(resp_prod.status_code, status.HTTP_201_CREATED, resp_prod.data)
         prod_id = resp_prod.data["product"]["id"]
 
+        session_pos = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.user.id),
+            cashier_name=self.user.full_name or self.user.email,
+            currency=self.entreprise.primary_currency,
+            status=SessionCaisse.Statut.OUVERTE,
+        )
         resp_pos = self.client.post(
             "/api/v1/ventes/pos/encaisser/",
             {
                 "posTxId": "POS_QA_00001",
                 "date": "2026-11-15",
+                "sessionId": str(session_pos.id),
                 "paymentMethod": "especes",
                 "bankAccountId": str(self.banque.id),
                 "customerId": str(self.client_def.id),
@@ -1493,6 +1533,103 @@ class PosEnterpriseFeaturesAPITests(APITestCase):
         self.assertEqual(self.produit.stock_qty, Decimal("10.000"))
         self.assertFalse(DocumentVente.objects.filter(entreprise=self.entreprise).exists())
 
+    def test_pos_exige_session_ouverte_du_caissier(self):
+        from django.utils import timezone
+
+        today_str = timezone.localdate().isoformat()
+        # Session fermée du caissier 1
+        session_fermee = SessionCaisse.objects.create(
+            entreprise=self.entreprise,
+            cashier_id=str(self.cashier.id),
+            cashier_name=self.cashier.full_name or self.cashier.email,
+            currency="HTG",
+            status=SessionCaisse.Statut.FERMEE,
+        )
+        # Session ouverte appartenant au caissier 1
+        resp_open = self.client_cashier.post(
+            "/api/v1/ventes/pos/sessions/ouvrir/",
+            {"openingFloatCents": 0, "bankAccountId": str(self.banque_caisse.id)},
+            format="json",
+        )
+        self.assertEqual(resp_open.status_code, status.HTTP_201_CREATED, resp_open.data)
+        s1_id = resp_open.data["session"]["id"]
+
+        # Caissier 2 ne doit pas voir la session ouverte de Caissier 1 comme sa session courante
+        resp_courante_2 = self.client_cashier2.get("/api/v1/ventes/pos/sessions/courante/")
+        self.assertEqual(resp_courante_2.status_code, status.HTTP_200_OK)
+        self.assertIsNone(resp_courante_2.data["session"])
+
+        # 1. Refus sans sessionId (400), même si s1 est ouverte dans l'entreprise
+        resp_sans = self.client_cashier2.post(
+            "/api/v1/ventes/pos/encaisser/",
+            {
+                "posTxId": "POS_NO_SESSION",
+                "date": today_str,
+                "paymentMethod": "especes",
+                "bankAccountId": str(self.banque_caisse.id),
+                "customerId": str(self.client_comptoir.id),
+                "amountTenderedCents": 100_000,
+                "lines": [{"productId": str(self.produit.id), "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_sans.status_code, status.HTTP_400_BAD_REQUEST, resp_sans.data)
+        self.assertEqual(resp_sans.data.get("code"), "session_caisse_requise")
+
+        # 2. Refus avec session fermée (400)
+        resp_fermee = self.client_cashier.post(
+            "/api/v1/ventes/pos/encaisser/",
+            {
+                "posTxId": "POS_CLOSED_SESSION",
+                "date": today_str,
+                "sessionId": str(session_fermee.id),
+                "paymentMethod": "especes",
+                "bankAccountId": str(self.banque_caisse.id),
+                "customerId": str(self.client_comptoir.id),
+                "amountTenderedCents": 100_000,
+                "lines": [{"productId": str(self.produit.id), "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_fermee.status_code, status.HTTP_400_BAD_REQUEST, resp_fermee.data)
+        self.assertEqual(resp_fermee.data.get("code"), "session_caisse_fermee")
+
+        # 3. Refus avec session ouverte d'un autre caissier (403)
+        resp_autre = self.client_cashier2.post(
+            "/api/v1/ventes/pos/encaisser/",
+            {
+                "posTxId": "POS_OTHER_CASHIER",
+                "date": today_str,
+                "sessionId": s1_id,
+                "paymentMethod": "especes",
+                "bankAccountId": str(self.banque_caisse.id),
+                "customerId": str(self.client_comptoir.id),
+                "amountTenderedCents": 100_000,
+                "lines": [{"productId": str(self.produit.id), "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_autre.status_code, status.HTTP_403_FORBIDDEN, resp_autre.data)
+        self.assertEqual(resp_autre.data.get("code"), "session_caisse_autre_caissier")
+        self.assertFalse(DocumentVente.objects.filter(entreprise=self.entreprise).exists())
+
+        # 4. Autorisé sur la propre session ouverte du caissier (201)
+        resp_ok = self.client_cashier.post(
+            "/api/v1/ventes/pos/encaisser/",
+            {
+                "posTxId": "POS_OWN_SESSION_OK",
+                "date": today_str,
+                "sessionId": s1_id,
+                "paymentMethod": "especes",
+                "bankAccountId": str(self.banque_caisse.id),
+                "customerId": str(self.client_comptoir.id),
+                "amountTenderedCents": 100_000,
+                "lines": [{"productId": str(self.produit.id), "quantity": 1}],
+            },
+            format="json",
+        )
+        self.assertEqual(resp_ok.status_code, status.HTTP_201_CREATED, resp_ok.data)
+
     def test_split_multi_devises_credit_plafond_promos_rbac_mouvements_et_annulation(self):
         from decimal import Decimal
         from django.utils import timezone
@@ -1641,6 +1778,12 @@ class PosEnterpriseFeaturesAPITests(APITestCase):
         self.assertEqual(resp_cpt_pos.status_code, status.HTTP_400_BAD_REQUEST)
 
         # 7. Plafond de crédit dépassé (encours 50 000 + nouveau 110 000 = 160 000 > 150 000 -> 409)
+        resp_s_owner = self.client_owner.post(
+            "/api/v1/ventes/pos/sessions/ouvrir/",
+            {"openingFloatCents": 0, "bankAccountId": str(self.banque_caisse.id)},
+            format="json",
+        )
+        self.assertEqual(resp_s_owner.status_code, status.HTTP_201_CREATED, resp_s_owner.data)
         resp_over_limit = self.client_owner.post(
             "/api/v1/ventes/pos/encaisser/",
             {
@@ -1648,7 +1791,7 @@ class PosEnterpriseFeaturesAPITests(APITestCase):
                 "date": today_str,
                 "customerId": str(self.client_credit.id),
                 "paymentMethod": "credit_client",
-                "sessionId": s1_id,
+                "sessionId": resp_s_owner.data["session"]["id"],
                 "lines": [
                     {"productId": str(self.produit.id), "quantity": 1, "unitPriceCents": 110_000}
                 ],

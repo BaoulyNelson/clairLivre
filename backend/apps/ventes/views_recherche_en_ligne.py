@@ -44,9 +44,25 @@ def _url_image_https(valeur) -> str | None:
         return None
 
 
+def _cle_gs1_valide(code: str) -> bool:
+    if not code.isdigit() or len(code) < 2:
+        return False
+    corps = code[:-1]
+    somme = sum(
+        int(ch) * (3 if idx % 2 == 0 else 1)
+        for idx, ch in enumerate(reversed(corps))
+    )
+    attendue = (10 - (somme % 10)) % 10
+    return attendue == int(code[-1])
+
+
 def _format_code_barres(code: str) -> str | None:
+    if not code:
+        return None
     formats = {13: "EAN13", 12: "UPC_A", 8: "EAN8", 14: "ITF14"}
-    return formats.get(len(code), "CODE128" if code else None)
+    if code.isdigit() and len(code) in formats and _cle_gs1_valide(code):
+        return formats[len(code)]
+    return "CODE128"
 
 
 def _normaliser_open_food_facts(item: dict) -> dict | None:

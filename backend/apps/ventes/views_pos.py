@@ -1165,40 +1165,45 @@ class PosEncaisserView(APIView):
         note_user = str(body.get("notes") or "").strip()[:400]
         note_finale = f"{note_user} {tag_idempotence}".strip() if note_user else f"Vente comptoir POS {tag_idempotence}"
 
-        # Résolution session de caisse ouverte (facultative mais liée si ouverte)
+        # Session de caisse ouverte strictement obligatoire et propre au caissier connecté
         session_id_raw = str(body.get("sessionId") or "").strip()
-        session_sql = None
-        if session_id_raw:
-            session_uid = _parse_uuid(session_id_raw)
-            if not session_uid:
-                return Response(
-                    {"ok": False, "detail": "Identifiant de session de caisse invalide."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            session_sql = (
-                SessionCaisse.objects.select_for_update()
-                .filter(entreprise=entreprise, id=session_uid, status=SessionCaisse.Statut.OUVERTE)
-                .first()
+        if not session_id_raw:
+            return Response(
+                {
+                    "ok": False,
+                    "code": "session_caisse_requise",
+                    "detail": "Aucune session de caisse ouverte. Veuillez ouvrir une caisse avant d'encaisser.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
-            if session_sql is None:
-                return Response(
-                    {"ok": False, "detail": "La session de caisse sélectionnée est fermée ou introuvable."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-        else:
-            session_sql = (
-                SessionCaisse.objects.select_for_update()
-                .filter(
-                    entreprise=entreprise,
-                    status=SessionCaisse.Statut.OUVERTE,
-                    cashier_id=str(request.user.id),
-                )
-                .order_by("-opened_at")
-                .first()
-                or SessionCaisse.objects.select_for_update()
-                .filter(entreprise=entreprise, status=SessionCaisse.Statut.OUVERTE)
-                .order_by("-opened_at")
-                .first()
+        session_uid = _parse_uuid(session_id_raw)
+        if not session_uid:
+            return Response(
+                {"ok": False, "code": "session_caisse_invalide", "detail": "Identifiant de session de caisse invalide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        session_sql = (
+            SessionCaisse.objects.select_for_update()
+            .filter(entreprise=entreprise, id=session_uid, status=SessionCaisse.Statut.OUVERTE)
+            .first()
+        )
+        if session_sql is None:
+            return Response(
+                {
+                    "ok": False,
+                    "code": "session_caisse_fermee",
+                    "detail": "La session de caisse sélectionnée est fermée ou introuvable.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if str(session_sql.cashier_id or "") != str(request.user.id):
+            return Response(
+                {
+                    "ok": False,
+                    "code": "session_caisse_autre_caissier",
+                    "detail": "Cette session de caisse appartient à un autre caissier. Ouvrez votre propre session pour encaisser.",
+                },
+                status=status.HTTP_403_FORBIDDEN,
             )
 
         wh_raw = body.get("warehouseId") or (str(session_sql.warehouse_id) if session_sql and session_sql.warehouse_id else None)
@@ -2271,9 +2276,6 @@ class PosSessionViewSet(viewsets.ViewSet):
                 status=SessionCaisse.Statut.OUVERTE,
                 cashier_id=uid,
             )
-            .order_by("-opened_at")
-            .first()
-            or SessionCaisse.objects.filter(entreprise=entreprise, status=SessionCaisse.Statut.OUVERTE)
             .order_by("-opened_at")
             .first()
         )
