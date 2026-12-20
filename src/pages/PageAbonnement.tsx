@@ -61,6 +61,7 @@ import {
   formaterMontantAbonnement,
   obtenirAlertePreExpiration,
   obtenirCataloguePlans,
+  obtenirDateEcheanceEffective,
   trouverPlanParCode,
 } from '../services/serviceAbonnement';
 import { utiliserTraduction, type DictionnaireTraduction } from '../traductions';
@@ -547,7 +548,48 @@ export function PageAbonnement() {
     [abonnement, historique, paiements, subscriptionSummary?.trialEligibility]
   );
 
+  const FENETRE_RENOUVELLEMENT_MS = 7 * 24 * 60 * 60 * 1000;
+  const etatActionForfait = useMemo(() => {
+    const estGratuit = selectedPlanCode === 'gratuit_limite';
+    const estActif = abonnement?.status === 'actif';
+    const memeForfait = Boolean(estActif && !estGratuit && abonnement?.planCode === selectedPlanCode);
+    const memeCycle = Boolean(memeForfait && abonnement?.billingCycle === selectedCycle);
+    const changementCycleUniquement = Boolean(memeForfait && !memeCycle);
+
+    const echeanceIso = estActif && abonnement ? obtenirDateEcheanceEffective(abonnement) : null;
+    const echeanceMs = echeanceIso ? Date.parse(echeanceIso) : Number.NaN;
+    const resteMs = Number.isNaN(echeanceMs) ? Number.NaN : echeanceMs - Date.now();
+    const dansFenetreRenouvellement =
+      Number.isNaN(resteMs) ? false : resteMs <= FENETRE_RENOUVELLEMENT_MS;
+    const dejaActifPaye = Boolean(memeCycle && !dansFenetreRenouvellement);
+    const renouvellementDisponible = Boolean(memeCycle && dansFenetreRenouvellement);
+    const dateOuvertureRenouvellement =
+      !Number.isNaN(echeanceMs)
+        ? new Date(echeanceMs - FENETRE_RENOUVELLEMENT_MS).toLocaleDateString(
+            langue === 'en' ? 'en-US' : langue === 'es' ? 'es-ES' : 'fr-FR'
+          )
+        : '';
+
+    return {
+      dejaActifPaye,
+      renouvellementDisponible,
+      changementCycleUniquement,
+      dateOuvertureRenouvellement,
+      echeanceFormatee: echeanceIso ? formaterDateTimeFr(echeanceIso) : '',
+    };
+  }, [abonnement, langue, selectedCycle, selectedPlanCode]);
+
   const gererChangementForfait = async () => {
+    if (etatActionForfait.dejaActifPaye) {
+      afficherNotification({
+        title: 'Forfait déjà actif',
+        description: etatActionForfait.echeanceFormatee
+          ? `Ce forfait est déjà payé jusqu'au ${etatActionForfait.echeanceFormatee}. Le renouvellement sera ouvert 7 jours avant l'échéance.`
+          : 'Ce forfait est déjà actif et payé pour la période en cours.',
+        variant: 'info',
+      });
+      return;
+    }
     const estGratuit = selectedPlanCode === 'gratuit_limite';
     const mod: ModaliteSouscription = estGratuit ? 'gratuit' : 'achat';
     const cycle: FrequenceFacturation = estGratuit
@@ -1730,7 +1772,10 @@ export function PageAbonnement() {
                 onQuoteChange={setDevisSelection}
               />
 
-              {selectedPlanCode !== 'gratuit_limite' && selectedModality === 'achat' && (
+              {selectedPlanCode !== 'gratuit_limite' &&
+                selectedModality === 'achat' &&
+                !etatActionForfait.dejaActifPaye &&
+                !etatActionForfait.changementCycleUniquement && (
                 !blocPaiementVisible ? (
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
@@ -1794,6 +1839,23 @@ export function PageAbonnement() {
                 )
               )}
 
+              {etatActionForfait.dejaActifPaye && (
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5 flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-100">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span>
+                    Votre forfait est déjà actif et réglé
+                    {etatActionForfait.echeanceFormatee
+                      ? ` jusqu’au ${etatActionForfait.echeanceFormatee}`
+                      : ''}
+                    . Le renouvellement sera disponible 7 jours avant l’échéance
+                    {etatActionForfait.dateOuvertureRenouvellement
+                      ? ` (à partir du ${etatActionForfait.dateOuvertureRenouvellement})`
+                      : ''}
+                    .
+                  </span>
+                </div>
+              )}
+
               <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -1802,8 +1864,10 @@ export function PageAbonnement() {
                 <BoutonPrincipal
                   disabled={
                     actionEnCours ||
+                    etatActionForfait.dejaActifPaye ||
                     (selectedPlanCode === 'gratuit_limite' && !eligibiliteEssaiDossier.eligible) ||
                     (selectedPlanCode !== 'gratuit_limite' &&
+                      !etatActionForfait.changementCycleUniquement &&
                       (Boolean(devisSelection && !devisSelection.pricingConfigured) ||
                         !selectedMethodCode))
                   }
@@ -1811,9 +1875,15 @@ export function PageAbonnement() {
                 >
                   {actionEnCours
                     ? ab.traitementEnCours
-                    : selectedPlanCode === 'gratuit_limite'
-                      ? ab.passerGratuitLimite
-                      : ab.validerPasserPaiement}
+                    : etatActionForfait.dejaActifPaye
+                      ? 'Forfait déjà actif'
+                      : etatActionForfait.changementCycleUniquement
+                        ? 'Changer la fréquence'
+                        : etatActionForfait.renouvellementDisponible
+                          ? 'Renouveler mon forfait'
+                          : selectedPlanCode === 'gratuit_limite'
+                            ? ab.passerGratuitLimite
+                            : ab.validerPasserPaiement}
                 </BoutonPrincipal>
               </div>
             </div>

@@ -20093,6 +20093,26 @@ async function demarrerServeur(): Promise<void> {
         return;
       }
 
+      // Bloquer les demandes répétées sur le même forfait déjà actif et payé (> 7 jours avant échéance)
+      if (
+        subActuel &&
+        subActuel.status === 'actif' &&
+        subActuel.planCode === planCible.code &&
+        subActuel.billingCycle === billingCycle
+      ) {
+        const echeanceRaw = subActuel.currentPeriodEnd || subActuel.nextBillingAt || '';
+        const echeanceMs = echeanceRaw ? Date.parse(String(echeanceRaw)) : Number.NaN;
+        const FENETRE_RENOUVELLEMENT_MS = 7 * 24 * 60 * 60 * 1000;
+        if (!Number.isNaN(echeanceMs) && echeanceMs - Date.now() > FENETRE_RENOUVELLEMENT_MS) {
+          res.status(409).json({
+            ok: false,
+            code: 'subscription_already_active',
+            error: `Ce forfait est déjà actif et payé jusqu'au ${String(echeanceRaw).slice(0, 10)}. Le renouvellement sera disponible 7 jours avant l'échéance.`,
+          });
+          return;
+        }
+      }
+
       if (!devis.pricingConfigured) {
         res.status(400).json({
           ok: false,

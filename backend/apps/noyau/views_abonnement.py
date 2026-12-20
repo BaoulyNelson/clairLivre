@@ -1,4 +1,5 @@
 """Vues REST dédiées aux forfaits, devis serveur, abonnements, renouvellements et paiements."""
+from datetime import timedelta
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -406,6 +407,26 @@ class ChangerAbonnementView(APIView):
             return Response(
                 {"ok": True, "requiresPayment": False, "subscription": AbonnementEntrepriseSerializer(sub).data}
             )
+
+        # Bloquer les demandes répétées sur le même forfait déjà actif et payé (> 7 jours avant échéance)
+        if (
+            sub.status == AbonnementEntreprise.Statut.ACTIF
+            and sub.plan_code == plan_cible.code
+            and sub.billing_cycle == billing_cycle
+        ):
+            echeance_dt = sub.current_period_end or sub.next_billing_at
+            if echeance_dt and (echeance_dt - timezone.now()) > timedelta(days=7):
+                return Response(
+                    {
+                        "ok": False,
+                        "code": "subscription_already_active",
+                        "detail": (
+                            f"Ce forfait est déjà actif et payé jusqu'au {echeance_dt.date().isoformat()}. "
+                            "Le renouvellement sera disponible 7 jours avant l'échéance."
+                        ),
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         if not devis["pricingConfigured"]:
             return Response(
