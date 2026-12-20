@@ -229,23 +229,24 @@ export function PageBanque() {
   return (
     <div className="space-y-6">
       <EntetePage
+        layout="stacked"
         title={bq.titre}
         subtitle={bq.sousTitre}
         actions={
           <>
-            <BoutonSecondaire onClick={handleSimulatedBankSync}>
+            <BoutonSecondaire onClick={handleSimulatedBankSync} className="whitespace-nowrap shrink-0">
               <RefreshCw className="w-4 h-4" />
               {bq.syncReleve}
             </BoutonSecondaire>
-            <BoutonSecondaire onClick={() => setNewBankOpen(true)}>
+            <BoutonSecondaire onClick={() => setNewBankOpen(true)} className="whitespace-nowrap shrink-0">
               <Plus className="w-4 h-4" />
               {bq.ajouterCompteBancaire}
             </BoutonSecondaire>
-            <BoutonSecondaire onClick={() => definirModaleRapide('bank_deposit')}>
+            <BoutonSecondaire onClick={() => definirModaleRapide('bank_deposit')} className="whitespace-nowrap shrink-0">
               <Plus className="w-4 h-4" />
               {bq.depotGroupe}
             </BoutonSecondaire>
-            <BoutonPrincipal onClick={() => definirModaleRapide('transfer')}>
+            <BoutonPrincipal onClick={() => definirModaleRapide('transfer')} className="whitespace-nowrap shrink-0">
               <ArrowLeftRight className="w-4 h-4" />
               {bq.virementInterne}
             </BoutonPrincipal>
