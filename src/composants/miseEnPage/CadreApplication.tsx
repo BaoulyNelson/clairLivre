@@ -60,6 +60,7 @@ import { clientApi, obtenirUrlAdminDjango } from '../../services/clientApi';
 import { BoutonInstallerPwa } from '../pwa/ComposantsPwa';
 import { ModaleDonPlateforme } from '../paiement/ModaleDonPlateforme';
 import { CompteAReboursExpiration } from '../abonnement/CompteAReboursExpiration';
+import { SelecteurForfaitSouscription } from '../abonnement/SelecteurForfaitSouscription';
 import {
   estAbonnementVerrouille,
   obtenirAlertePreExpiration,
@@ -77,6 +78,8 @@ import type {
   AnnonceGlobalePlateforme,
   CodeDevise,
   CodeLangue,
+  FrequenceFacturation,
+  ModaliteSouscription,
   ParametresEntreprise,
   RouteApplication,
 } from '../../types/comptabilite';
@@ -162,6 +165,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     definirDemarrageOuvert,
     changerEntreprise,
     creerEntreprise,
+    chargerPlansPublics,
     marquerSauvegardeTelechargee,
     afficherNotification,
     obtenirUtilisateurConnecte,
@@ -315,6 +319,32 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
   const [villeNouvelleEnt, setVilleNouvelleEnt] = useState('');
   const [deviseNouvelleEnt, setDeviseNouvelleEnt] = useState<CodeDevise>(packInitial.primaryCurrency);
   const [nifNouvelleEnt, setNifNouvelleEnt] = useState('');
+  const [planNouvelleEnt, setPlanNouvelleEnt] = useState('gratuit_limite');
+  const [modaliteNouvelleEnt, setModaliteNouvelleEnt] = useState<ModaliteSouscription>('gratuit');
+  const [cycleNouvelleEnt, setCycleNouvelleEnt] = useState<FrequenceFacturation>('aucun');
+
+  useEffect(() => {
+    if (!newCompanyModalOpen) return;
+    setPlanNouvelleEnt('gratuit_limite');
+    setModaliteNouvelleEnt('gratuit');
+    setCycleNouvelleEnt('aucun');
+  }, [newCompanyModalOpen]);
+
+  useEffect(() => {
+    if (
+      !newCompanyModalOpen ||
+      subscriptionSummary?.plans?.length ||
+      workspace.plans?.length
+    ) {
+      return;
+    }
+    void chargerPlansPublics();
+  }, [
+    newCompanyModalOpen,
+    subscriptionSummary?.plans?.length,
+    workspace.plans?.length,
+    chargerPlansPublics,
+  ]);
 
   const appliquerPackNouvelleEnt = (codePack: CodePackPays) => {
     const pack = obtenirPackPays(codePack);
@@ -659,6 +689,9 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
       timezone: pack.defaultTimezone,
       dateFormat: pack.dateFormat,
       fiscalYearStartMonth: pack.fiscalYearStartMonth,
+      planCode: planNouvelleEnt,
+      modality: modaliteNouvelleEnt,
+      billingCycle: cycleNouvelleEnt,
     });
     setCreationEntrepriseEnCours(false);
     if (res.ok) {
@@ -2111,7 +2144,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         }}
         title={dict.cadre.modaleEntTitre}
         subtitle={dict.cadre.modaleEntSousTitre}
-        maxWidthClass="max-w-lg"
+        maxWidthClass="max-w-4xl"
       >
         <form onSubmit={gererCreationEntreprise} className="space-y-4">
           <div>
@@ -2204,6 +2237,18 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                 className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
               />
             </div>
+          </div>
+          <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
+            <SelecteurForfaitSouscription
+              mode="inscription"
+              plans={subscriptionSummary?.plans?.length ? subscriptionSummary.plans : workspace.plans || []}
+              selectedPlanCode={planNouvelleEnt}
+              selectedModality={modaliteNouvelleEnt}
+              selectedCycle={cycleNouvelleEnt}
+              onChangePlan={setPlanNouvelleEnt}
+              onChangeModality={setModaliteNouvelleEnt}
+              onChangeCycle={setCycleNouvelleEnt}
+            />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <BoutonSecondaire

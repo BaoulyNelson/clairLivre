@@ -1542,7 +1542,6 @@ class PosEnterpriseFeaturesAPITests(APITestCase):
             entreprise=self.entreprise,
             cashier_id=str(self.cashier.id),
             cashier_name=self.cashier.full_name or self.cashier.email,
-            currency="HTG",
             status=SessionCaisse.Statut.FERMEE,
         )
         # Session ouverte appartenant au caissier 1

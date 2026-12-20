@@ -168,6 +168,8 @@ Lancez ensuite le serveur frontend (`npm run dev` sur le port `3000`). Toutes le
 | `POST` | `/api/v1/auth/telephone/connexion/` | Étape 1 téléphone : vérifie téléphone vérifié + mot de passe, envoie OTP SMS et retourne `challenge_id` |
 | `POST` | `/api/v1/auth/telephone/verifier-otp/` | Étape 2 téléphone : valide le code SMS à 6 chiffres et émet les jetons JWT |
 | `POST` | `/api/v1/auth/telephone/renvoyer-otp/` | Renvoie un nouveau code OTP SMS (cooldown 60 s, invalide le précédent) |
+| `POST` | `/api/v1/auth/email/envoyer-otp-inscription/` | Envoie le code de vérification e-mail avant l'inscription (SMTP Django, cooldown et limites de débit) |
+| `POST` | `/api/v1/auth/email/verifier-otp-inscription/` | Vérifie le code et délivre la preuve à usage unique exigée pour l'inscription |
 | `POST` | `/api/v1/auth/deconnexion/` | Mise sur liste noire du refresh token |
 | `POST` | `/api/v1/auth/inscription/` | Création d'un compte et d'une nouvelle entreprise |
 | `POST` | `/api/v1/auth/invitation/` | Acceptation d'invitation par code ou e-mail (`accepter-invitation/` alias) |

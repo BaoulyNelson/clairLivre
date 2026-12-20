@@ -155,9 +155,37 @@ class InvitationSerializer(serializers.ModelSerializer):
         return (value or "").strip()
 
 
+class DemanderOtpEmailInscriptionSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    full_name = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    fullName = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    language = serializers.CharField(max_length=8, required=False, allow_blank=True, default="fr")
+
+    def validate_email(self, value: str) -> str:
+        return (value or "").strip().lower()
+
+
+class VerifierOtpEmailInscriptionSerializer(serializers.Serializer):
+    challenge_id = serializers.UUIDField(required=False)
+    challengeId = serializers.UUIDField(required=False)
+    email = serializers.EmailField(max_length=254)
+    code = serializers.CharField(max_length=12)
+
+    def validate(self, attrs: dict) -> dict:
+        challenge_id = attrs.get("challenge_id") or attrs.get("challengeId")
+        if not challenge_id:
+            raise serializers.ValidationError({"challengeId": "Identifiant de vérification manquant."})
+        attrs["challenge_id"] = str(challenge_id)
+        attrs["email"] = attrs["email"].strip().lower()
+        attrs["code"] = attrs["code"].strip()
+        return attrs
+
+
 class InscriptionEspaceSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=160)
     email = serializers.EmailField()
+    email_verification_proof = serializers.CharField(max_length=128, required=False, allow_blank=True, write_only=True)
+    email_verification_challenge_id = serializers.UUIDField(required=False, allow_null=True, write_only=True)
     username = serializers.CharField(max_length=50, required=False, allow_blank=True, default="")
     phone = serializers.CharField(max_length=40, required=False, allow_blank=True, default="")
     country_code = serializers.CharField(max_length=8, required=False, allow_blank=True, default="")

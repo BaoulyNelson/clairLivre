@@ -285,6 +285,39 @@ class JetonVerificationEmail(models.Model):
         return f"{self.email} ({etat})"
 
 
+class DefiOtpInscriptionEmail(models.Model):
+    """Défi OTP pré-inscription avec code et preuve d'inscription stockés uniquement hachés."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    challenge_id = models.UUIDField(default=uuid.uuid4, unique=True, db_index=True)
+    email = models.EmailField(db_index=True)
+    code_hash = models.CharField(max_length=64)
+    salt = models.CharField(max_length=32)
+    expires_at = models.DateTimeField(db_index=True)
+    code_used_at = models.DateTimeField(null=True, blank=True)
+    invalidated_at = models.DateTimeField(null=True, blank=True)
+    attempts_count = models.PositiveSmallIntegerField(default=0)
+    max_attempts = models.PositiveSmallIntegerField(default=5)
+    resend_available_at = models.DateTimeField()
+    request_ip = models.CharField(max_length=64, blank=True, default="")
+    verified_at = models.DateTimeField(null=True, blank=True)
+    proof_hash = models.CharField(max_length=64, blank=True, default="")
+    proof_expires_at = models.DateTimeField(null=True, blank=True)
+    proof_used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Défi OTP d'inscription par e-mail"
+        verbose_name_plural = "Défis OTP d'inscription par e-mail"
+        indexes = [
+            models.Index(fields=["email", "created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        etat = "utilisé" if self.proof_used_at else ("invalidé" if self.invalidated_at else "actif")
+        return f"{self.email} ({etat})"
+
+
 class SessionActivePlateforme(models.Model):
     """Journal des sessions actives pour supervision plateforme et révocation forcée."""
 

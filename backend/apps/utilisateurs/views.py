@@ -74,6 +74,7 @@ from .serializers import (
     ConfirmerReinitialisationMotDePasseSerializer,
     ConnexionSerializer,
     ConnexionTelephoneSerializer,
+    DemanderOtpEmailInscriptionSerializer,
     DefinirMotDePasseSerializer,
     DemanderReinitialisationMotDePasseSerializer,
     GoogleAuthSerializer,
@@ -87,6 +88,7 @@ from .serializers import (
     RepondreInvitationSerializer,
     UtilisateurSerializer,
     VerifierInvitationSerializer,
+    VerifierOtpEmailInscriptionSerializer,
     VerifierOtpTelephoneSerializer,
 )
 from .services_invitations import (
@@ -104,6 +106,15 @@ from .services_mot_de_passe import (
     revoquer_jetons_utilisateur,
     synchroniser_champs_mdp_snapshot,
     valider_defi_reinitialisation,
+)
+from .services_inscription_email import (
+    ErreurCooldownOtpEmail,
+    ErreurEmailInscriptionDejaUtilise,
+    ErreurEnvoiOtpEmail,
+    ErreurFournisseurEmailNonConfigure,
+    creer_et_envoyer_otp_email_inscription,
+    valider_otp_email_inscription,
+    verrouiller_preuve_email_inscription,
 )
 from .services_otp import (
     ErreurLimiteDebit,
@@ -1157,6 +1168,142 @@ class DeconnexionJwtView(APIView):
         return _supprimer_cookies_jwt(resp, request)
 
 
+class DemanderOtpEmailInscriptionView(APIView):
+    """Envoie un OTP e-mail à usage unique avant la création d'un compte d'entreprise."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        ip = extraire_ip_cliente(request)
+        serializer = DemanderOtpEmailInscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        email = data["email"]
+
+        try:
+            resultat = creer_et_envoyer_otp_email_inscription(
+                email=email,
+                full_name=data.get("full_name") or data.get("fullName") or "",
+                request_ip=ip,
+                language=data.get("language") or "fr",
+            )
+        except ErreurLimiteDebit as exc:
+            return Response(
+                {
+                    "ok": False,
+                    "retryAfterSeconds": exc.retry_after_seconds,
+                    "error": str(exc),
+                    "detail": str(exc),
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except ErreurEmailInscriptionDejaUtilise:
+            return Response(
+                {
+                    "ok": False,
+                    "code": "EMAIL_ALREADY_EXISTS",
+                    "error": "Un compte utilise déjà cette adresse courriel. Connectez-vous ou utilisez un autre courriel.",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        except ErreurCooldownOtpEmail as exc:
+            attente = exc.retry_after_seconds
+            return Response(
+                {
+                    "ok": False,
+                    "code": "RESEND_COOLDOWN",
+                    "challengeId": exc.challenge_id,
+                    "retryAfterSeconds": attente,
+                    "error": f"Veuillez patienter {attente} seconde(s) avant de demander un nouveau code.",
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        except ErreurFournisseurEmailNonConfigure:
+            return Response(
+                {
+                    "ok": False,
+                    "error": "L'envoi des e-mails n'est pas configuré sur le serveur.",
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except ErreurEnvoiOtpEmail:
+            return Response(
+                {
+                    "ok": False,
+                    "error": "Impossible d'envoyer le code de vérification pour le moment. Réessayez plus tard.",
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+        email_local, email_domain = email.split("@", 1)
+        masque = f"{email_local[:1]}{'*' * min(max(len(email_local) - 1, 2), 8)}@{email_domain}"
+        envoi = bool(resultat["emailSent"])
+        response_data = {
+            "ok": True,
+            **resultat,
+            "email": email,
+            "destinationMasked": masque,
+            "message": (
+                f"Un code de vérification à 6 chiffres a été envoyé à {email}."
+                if envoi
+                else "Aucun fournisseur d'e-mail n'est configuré; utilisez le code de développement affiché."
+            ),
+        }
+        return Response(response_data, status=status.HTTP_200_OK)
+
+
+class VerifierOtpEmailInscriptionView(APIView):
+    """Valide le code OTP et délivre une preuve à usage unique pour l'inscription."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        ip = extraire_ip_cliente(request)
+        serializer = VerifierOtpEmailInscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            ok, message, defi, preuve = valider_otp_email_inscription(
+                challenge_id=data["challenge_id"],
+                email=data["email"],
+                code=data["code"],
+                request_ip=ip,
+            )
+        except ErreurLimiteDebit as exc:
+            return Response(
+                {
+                    "ok": False,
+                    "retryAfterSeconds": exc.retry_after_seconds,
+                    "error": str(exc),
+                    "detail": str(exc),
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
+        if not ok or not defi or not preuve:
+            code_http = (
+                status.HTTP_429_TOO_MANY_REQUESTS
+                if defi is not None and defi.attempts_count >= defi.max_attempts
+                else status.HTTP_400_BAD_REQUEST
+            )
+            return Response({"ok": False, "error": message, "detail": message}, status=code_http)
+
+        return Response(
+            {
+                "ok": True,
+                "email": data["email"],
+                "emailVerified": True,
+                "challengeId": str(defi.challenge_id),
+                "emailVerificationProof": preuve,
+                "message": "Adresse courriel vérifiée avec succès.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 class InscriptionEspaceView(APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -1187,6 +1334,8 @@ class InscriptionEspaceView(APIView):
         data = serializer.validated_data
         email = data["email"].strip().lower()
         username = (data.get("username") or "").strip()
+        preuve_email = (data.get("email_verification_proof") or "").strip()
+        challenge_email = data.get("email_verification_challenge_id")
         phone_brut = (data.get("phone") or "").strip()
         region = (
             data.get("countryCode")
@@ -1198,6 +1347,23 @@ class InscriptionEspaceView(APIView):
         if Utilisateur.objects.filter(email__iexact=email).exists():
             return Response(
                 {"detail": "Un compte utilise déjà cette adresse courriel."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        defi_preuve_email = verrouiller_preuve_email_inscription(
+            challenge_id=str(challenge_email or ""),
+            email=email,
+            preuve=preuve_email,
+        )
+        if not defi_preuve_email:
+            message = "Vérifiez votre adresse courriel avant de créer votre entreprise."
+            return Response(
+                {
+                    "ok": False,
+                    "code": "EMAIL_VERIFICATION_REQUIRED",
+                    "error": message,
+                    "detail": message,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -1265,7 +1431,6 @@ class InscriptionEspaceView(APIView):
             email=email,
             nom_societe=data["company_name"].strip(),
         )
-        exiger_verif_email = verification_email_requise()
         maintenant_inscription = timezone.now()
         utilisateur = Utilisateur.objects.create_user(
             email=email,
@@ -1275,8 +1440,8 @@ class InscriptionEspaceView(APIView):
             phone=phone_e164 or "",
             phone_e164=phone_e164,
             phone_verified=False,
-            email_verified=not exiger_verif_email,
-            email_verified_at=None if exiger_verif_email else maintenant_inscription,
+            email_verified=True,
+            email_verified_at=maintenant_inscription,
             two_factor_enabled=data["two_factor_enabled"],
             preferred_language=entreprise.language,
             password_updated_at=maintenant_inscription,
@@ -1332,39 +1497,8 @@ class InscriptionEspaceView(APIView):
             periode=periode_initiale,
             set_active=True,
         )
-        if exiger_verif_email:
-            envoi = creer_et_envoyer_verification_email(
-                utilisateur,
-                request_ip=extraire_ip_cliente(request),
-                language=entreprise.language,
-                forcer=True,
-            )
-            message_verif = (
-                f"Compte créé ! Un lien de confirmation a été envoyé à {utilisateur.email}. "
-                "Cliquez sur ce lien avant de vous connecter."
-                if envoi.get("sent")
-                else (
-                    f"Compte créé pour {utilisateur.email}, mais l'envoi automatique de l'e-mail "
-                    "n'est pas encore configuré sur le serveur. Contactez l'administrateur ou réessayez plus tard."
-                )
-            )
-            payload_verif = {
-                "ok": True,
-                "status": "email_verification_required",
-                "requiresEmailVerification": True,
-                "email": utilisateur.email,
-                "emailSent": bool(envoi.get("sent")),
-                "resendCooldownSeconds": int(envoi.get("resendCooldownSeconds", 60)),
-                "expiresInSeconds": int(envoi.get("expiresInSeconds", 86400)),
-                "message": message_verif,
-                "subscription": AbonnementEntrepriseSerializer(abonnement).data,
-                "quote": devis_final,
-                "payment": PaiementAbonnementSerializer(paiement).data if paiement else None,
-            }
-            if envoi.get("devVerificationUrl"):
-                payload_verif["devVerificationUrl"] = envoi["devVerificationUrl"]
-            return Response(payload_verif, status=status.HTTP_201_CREATED)
-
+        defi_preuve_email.proof_used_at = timezone.now()
+        defi_preuve_email.save(update_fields=["proof_used_at"])
         return _reponse_auth_avec_cookies(
             request,
             {

@@ -257,7 +257,7 @@ export function PageCreationEntreprise() {
   };
 
   return (
-    <div className="relative min-h-[calc(100dvh-8.5rem)] w-full flex flex-col items-center justify-between overflow-x-clip py-2 sm:py-4">
+    <div className="relative min-h-[calc(100dvh-8.5rem)] w-full flex flex-col items-stretch justify-between overflow-x-clip py-2 sm:py-4">
       {/* Arrière-plan architectural discret fidèle à l'identité ClairLivre */}
       <div
         aria-hidden="true"
@@ -269,7 +269,7 @@ export function PageCreationEntreprise() {
       />
 
       {/* Barre supérieure sobre : progression + identité connectée */}
-      <header className="relative w-full max-w-3xl space-y-4">
+      <header className="relative w-full space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/20 bg-white dark:bg-slate-900 shadow-2xs text-emerald-600 dark:text-emerald-400">
@@ -361,7 +361,7 @@ export function PageCreationEntreprise() {
       </header>
 
       {/* Centre : invitation éventuelle + carte d'étape épurée */}
-      <div className="relative w-full max-w-3xl my-6 sm:my-8 space-y-4">
+      <div className="relative w-full my-6 sm:my-8 space-y-4">
         {pendingInvitations.length > 0 && (
           <section className="rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/80 dark:bg-emerald-950/35 p-4 space-y-3">
             <div className="flex items-center gap-2.5">
@@ -418,7 +418,7 @@ export function PageCreationEntreprise() {
 
         <form
           onSubmit={soumettreCreation}
-          className="rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden"
+          className="w-full rounded-3xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden"
         >
           <div className="p-6 sm:p-10 space-y-7">
             {/* En-tête de l'étape active */}
@@ -481,7 +481,7 @@ export function PageCreationEntreprise() {
 
             {/* ÉTAPE 2 : Secteur d'activité (cartes cliquables) */}
             {etape === 2 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 pt-1">
                 {SECTEURS_CONFIG.map((item) => {
                   const Icone = item.icon;
                   const actif = secteur === item.id;
@@ -843,7 +843,7 @@ export function PageCreationEntreprise() {
       </div>
 
       {/* Pied discret pour équilibrer la respiration verticale */}
-      <footer className="relative w-full max-w-3xl text-center text-[11px] text-slate-400 dark:text-slate-500 pb-1">
+      <footer className="relative w-full text-center text-[11px] text-slate-400 dark:text-slate-500 pb-1">
         Paramétrage modifiable à tout moment depuis les paramètres de votre entreprise.
       </footer>
     </div>

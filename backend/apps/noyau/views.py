@@ -17,6 +17,7 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -45,7 +46,15 @@ from .services_snapshot import (
     synchroniser_langue_utilisateur_depuis_snapshot,
     valider_avatar_data_url,
 )
-from .services_abonnement import est_abonnement_entreprise_verrouille
+from .services_abonnement import (
+    assurer_forfaits_par_defaut,
+    calculer_devis_souscription,
+    creer_abonnement_initial_entreprise,
+    est_abonnement_entreprise_verrouille,
+    evaluer_eligibilite_essai,
+    resoudre_choix_depuis_legacy,
+    verifier_absence_falsification_montant,
+)
 from .services_audit import verifier_chaine_audit
 from .validations_dates import valider_dates_snapshot
 from .views_notifications import (
@@ -53,6 +62,7 @@ from .views_notifications import (
     charger_cles_notifications_lues,
 )
 from .models import (
+    AbonnementEntreprise,
     CentreCout,
     DeclarationTaxe,
     DemandeContact,
@@ -1151,15 +1161,90 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
         from apps.utilisateurs.models import MembreEntreprise
 
         data = self._normaliser_payload_entreprise(request.data)
+        plan_code, modality, billing_cycle = resoudre_choix_depuis_legacy(
+            plan_code=data.get("plan_code") or data.get("planCode"),
+            plan_tier=data.get("plan_tier") or data.get("planTier"),
+            modality=data.get("modality"),
+            billing_cycle=data.get("billing_cycle") or data.get("billingCycle"),
+        )
+        plan = next(
+            (
+                item
+                for item in assurer_forfaits_par_defaut()
+                if item.code.lower() == plan_code.lower() and item.is_active
+            ),
+            None,
+        )
+        if plan is None:
+            return Response(
+                {"detail": "Le forfait sélectionné est introuvable ou inactif."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            devis = calculer_devis_souscription(
+                plan=plan,
+                modality=modality,
+                billing_cycle=billing_cycle,
+            )
+            verifier_absence_falsification_montant(
+                request.data, devis["immediateAmountCents"]
+            )
+            if devis["modality"] == "achat" and not devis["pricingConfigured"]:
+                raise ValueError(
+                    "Le tarif commercial de l'achat immédiat n'est pas encore configuré par l'administrateur."
+                )
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        plan_tier = (
+            MembreEntreprise.Formule.GRATUIT_LIMITE
+            if plan.is_free
+            else (
+                MembreEntreprise.Formule.ESSAI_30J
+                if devis["modality"] == "essai"
+                else MembreEntreprise.Formule.PRO
+            )
+        )
         serializer = self.get_serializer(data=data)
         serializer.is_valid(raise_exception=True)
         try:
             with transaction.atomic():
                 entreprise = serializer.save()
+                if (
+                    not request.user.is_superuser
+                    and (plan.is_free or devis["modality"] == "essai")
+                ):
+                    eligibilite = evaluer_eligibilite_essai(
+                        entreprise, None, request.user
+                    )
+                    if not eligibilite["eligible"]:
+                        raise PermissionDenied(eligibilite["message"])
+
                 MembreEntreprise.objects.get_or_create(
                     utilisateur=request.user,
                     entreprise=entreprise,
-                    defaults={"role": MembreEntreprise.Role.PROPRIETAIRE, "is_active": True},
+                    defaults={
+                        "role": MembreEntreprise.Role.PROPRIETAIRE,
+                        "plan_tier": plan_tier,
+                        "is_active": True,
+                    },
+                )
+                idempotency_key = (
+                    data.get("idempotency_key")
+                    or data.get("idempotencyKey")
+                    or request.headers.get("X-Idempotency-Key")
+                    or ""
+                ).strip() or None
+                abonnement, paiement, _ = creer_abonnement_initial_entreprise(
+                    entreprise=entreprise,
+                    plan=plan,
+                    modality=devis["modality"],
+                    billing_cycle=devis["billingCycle"],
+                    actor_user_id=str(request.user.id),
+                    actor_name=getattr(request.user, "full_name", "")
+                    or getattr(request.user, "username", ""),
+                    customer_email=getattr(request.user, "email", "") or "",
+                    idempotency_key=idempotency_key,
                 )
                 request.user.last_active_company = entreprise
                 request.user.save(update_fields=["last_active_company"])
@@ -1167,6 +1252,9 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
                     entreprise,
                     request.user,
                     role=MembreEntreprise.Role.PROPRIETAIRE,
+                    plan_tier=plan_tier,
+                    abonnement=abonnement,
+                    paiement=paiement,
                     set_active=True,
                 )
         except DatabaseError as exc:
@@ -1196,13 +1284,19 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
             )
         nb_dossiers = request.user.appartenances.filter(is_active=True).count()
         headers = self.get_success_headers(serializer.data)
+        next_route = (
+            "abonnement"
+            if abonnement.status
+            == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT
+            else "tableau-de-bord"
+        )
         return Response(
             {
                 **serializer.data,
                 "ok": True,
                 "companyId": str(entreprise.id),
                 "attachedCompaniesCount": nb_dossiers,
-                "nextRoute": "tableau-de-bord",
+                "nextRoute": next_route,
                 "workspace": workspace,
             },
             status=status.HTTP_201_CREATED,

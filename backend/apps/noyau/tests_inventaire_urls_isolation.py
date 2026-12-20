@@ -22,7 +22,7 @@ from rest_framework.generics import GenericAPIView
 from rest_framework.test import APIClient, APIRequestFactory, APITestCase
 
 from apps.noyau.isolation import MixinIsolationEntreprise
-from apps.noyau.models import Entreprise
+from apps.noyau.models import Entreprise, EspaceSnapshot
 from apps.noyau.permissions import (
     EstMembreEntreprise,
     EstStaffPlateforme,
@@ -134,6 +134,8 @@ ALLOWLIST_AUTH_UTILISATEUR = frozenset(
         "api/v1/noyau/entreprise-active/",
         "api/v1/noyau/notifications/",
         "api/v1/noyau/notifications/lues/",
+        # Réinitialisation globale réservée au super-administrateur (contrôle dans la vue)
+        "api/v1/noyau/espace/reinitialiser/",
         # Assistant IA (vérifie l'appartenance au tenant explicitement dans la vue)
         "api/v1/assistant/question/",
         # Abonnements & régularisation de paiement (accessibles même si le dossier est expiré/bloqué,
@@ -167,7 +169,7 @@ ALLOWLIST_GET_PERMISSIONS_OVERRIDE = {
 
 def _normaliser_motif(motif: str) -> str:
     """Nettoie les ancres regex/DRF pour comparer proprement les motifs d'URL."""
-    propre = motif.lstrip("^").rstrip("$")
+    propre = motif.lstrip("^").replace("/^", "/").rstrip("$")
     if propre.endswith("(?P<format>[a-z0-9]+)/?"):
         return ""
     propre = propre.replace("\\.(?P<format>[a-z0-9]+)/?", "")
@@ -379,6 +381,23 @@ class IsolationDynamiqueRoutesTests(APITestCase):
                 (403, 404, 405),
                 f"GET cross-tenant (X-Company-Id=B) sur {url} a renvoyé HTTP {res_cross.status_code}",
             )
+
+    def test_reinitialiser_espace_est_reserve_au_superadministrateur(self):
+        snapshot = EspaceSnapshot.objects.create(
+            id=1,
+            payload={"companies": {"sentinel": {"settings": {"name": "à préserver"}}}},
+        )
+        client = APIClient()
+        client.force_authenticate(user=self.user_a)
+
+        response = client.post("/api/v1/noyau/espace/reinitialiser/", {}, format="json")
+
+        self.assertEqual(response.status_code, 403)
+        snapshot.refresh_from_db()
+        self.assertEqual(
+            snapshot.payload,
+            {"companies": {"sentinel": {"settings": {"name": "à préserver"}}}},
+        )
 
     def test_mixin_isolation_entreprise_est_fail_closed(self):
         """Même si une future vue oublie EstMembreEntreprise, le mixin refuse l'accès."""

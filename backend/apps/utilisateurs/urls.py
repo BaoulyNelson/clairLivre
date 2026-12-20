@@ -9,6 +9,7 @@ from .views import (
     ConnexionJwtView,
     ConnexionRapideView,
     ConnexionTelephoneView,
+    DemanderOtpEmailInscriptionView,
     DeconnexionJwtView,
     DefinirMotDePasseView,
     GoogleOAuthCallbackView,
@@ -28,6 +29,7 @@ from .views import (
     RepondreInvitationView,
     VerifierEmailView,
     VerifierInvitationView,
+    VerifierOtpEmailInscriptionView,
     VerifierOtpTelephoneView,
 )
 
@@ -41,6 +43,16 @@ urlpatterns = [
     path("telephone/connexion/", ConnexionTelephoneView.as_view(), name="auth-telephone-connexion"),
     path("telephone/verifier-otp/", VerifierOtpTelephoneView.as_view(), name="auth-telephone-verifier-otp"),
     path("telephone/renvoyer-otp/", RenvoyerOtpTelephoneView.as_view(), name="auth-telephone-renvoyer-otp"),
+    path(
+        "email/envoyer-otp-inscription/",
+        DemanderOtpEmailInscriptionView.as_view(),
+        name="auth-email-envoyer-otp-inscription",
+    ),
+    path(
+        "email/verifier-otp-inscription/",
+        VerifierOtpEmailInscriptionView.as_view(),
+        name="auth-email-verifier-otp-inscription",
+    ),
     path("deconnexion/", DeconnexionJwtView.as_view(), name="auth-deconnexion"),
     path("inscription/", InscriptionEspaceView.as_view(), name="auth-inscription"),
     path("email/verifier/", VerifierEmailView.as_view(), name="auth-email-verifier"),
