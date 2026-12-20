@@ -186,7 +186,8 @@ function EditeurPlanPlateforme({
       /^Essai gratuit \d+ jours aux fonctionnalités réduites$/.test(plan.tagline))
       ? t('abonnementSelecteur.plansDefaults.gratuitTagline', undefined, { duree: dureeEssai })
       : plan.tagline;
-  const [currency, setCurrency] = useState<CodeDevise>(plan.currency);
+  const currency: CodeDevise = platformDefaultCurrency;
+  const deviseDifferente = plan.currency !== platformDefaultCurrency;
   const decimales = obtenirDecimalesDevise(currency);
   const stepInput = decimales === 0 ? '1' : decimales === 3 ? '0.001' : '0.01';
   const [monthlyUnits, setMonthlyUnits] = useState(
@@ -222,7 +223,6 @@ function EditeurPlanPlateforme({
   const [enCours, setEnCours] = useState(false);
 
   useEffect(() => {
-    setCurrency(plan.currency);
     setMonthlyUnits(String(depuisCentimes(plan.monthlyPriceCents || 0, plan.currency)));
     setAnnualUnits(String(depuisCentimes(plan.annualPriceCents || 0, plan.currency)));
     setTrialDays(String(estForfaitEssai ? joursEssaiConfigure : 0));
@@ -257,13 +257,6 @@ function EditeurPlanPlateforme({
     const a = Math.max(0, parseFloat(annualUnits) || 0) * rate;
     setMonthlyUnits(m.toFixed(dec));
     setAnnualUnits(a.toFixed(dec));
-  };
-
-  const changerDevisePlan = (nouvelleDevise: CodeDevise) => {
-    if (utiliserConversion && nouvelleDevise !== currency) {
-      appliquerConversionMontants(nouvelleDevise);
-    }
-    setCurrency(nouvelleDevise);
   };
 
   const soumettre = async (e: React.FormEvent) => {
@@ -316,29 +309,23 @@ function EditeurPlanPlateforme({
             <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
               {ap.deviseForfaitLabel}
             </label>
-            <div className="flex items-center gap-2">
-              <select
-                value={currency}
-                disabled={!canEdit}
-                onChange={(e) => changerDevisePlan(e.target.value as CodeDevise)}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 disabled:opacity-60"
-              >
-                {listerDevises().map((d) => (
-                  <option key={d.code} value={d.code}>
-                    {libelleDeviseSelonLangue(d.code, langue)}
-                  </option>
-                ))}
-              </select>
-              {canEdit && currency !== platformDefaultCurrency && (
-                <BoutonSecondaire onClick={() => changerDevisePlan(platformDefaultCurrency)}>
-                  {t(ap.alignerDevisePlateforme, { dev: platformDefaultCurrency })}
-                </BoutonSecondaire>
-              )}
-            </div>
+            <input
+              type="text"
+              readOnly
+              value={libelleDeviseSelonLangue(currency, langue)}
+              aria-readonly="true"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-300 font-medium cursor-not-allowed"
+            />
+            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              Synchronisée avec la devise par défaut de « Config & Santé ».
+            </p>
           </div>
 
-          {!plan.isFree && canEdit && (
+          {!plan.isFree && canEdit && deviseDifferente && (
             <div className="space-y-1.5">
+              <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                Montants enregistrés actuellement en <span className="font-mono">{plan.currency}</span> — enregistrez pour aligner sur <span className="font-mono">{currency}</span>.
+              </p>
               <label className="inline-flex items-center gap-2 cursor-pointer text-slate-700 dark:text-slate-300 font-semibold">
                 <input
                   type="checkbox"
@@ -543,7 +530,7 @@ function EditeurPlanPlateforme({
 }
 
 export function PageAdminPlateforme() {
-  const { dict, t } = utiliserTraduction();
+  const { langue, dict, t } = utiliserTraduction();
   const ap = dict.adminPlateformePage;
   const up = dict.utilisateursPage;
   const cm = dict.couleursMarque;
@@ -3346,11 +3333,11 @@ export function PageAdminPlateforme() {
                         onChange={(e) => setDefaultCurrency(e.target.value as CodeDevise)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                       >
-                        <option value="HTG">HTG</option>
-                        <option value="USD">USD</option>
-                        <option value="EUR">EUR</option>
-                        <option value="CAD">CAD</option>
-                        <option value="XOF">XOF</option>
+                        {listerDevises().map((d) => (
+                          <option key={d.code} value={d.code}>
+                            {libelleDeviseSelonLangue(d.code, langue)}
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
