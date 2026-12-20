@@ -1842,11 +1842,15 @@ function ModaleNouveauFournisseur({ onClose }: { onClose: () => void }) {
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const defaultTaxId = resoudreTaxRateIdDisponible(entreprise.taxRates, undefined, 'ventes');
+  const compteChargeInitial =
+    entreprise.accounts.find((account) => account.nature === 'charges' && account.isActive)?.id ||
+    entreprise.accounts.find((account) => account.nature === 'charges')?.id ||
+    '';
 
   const [nom, setNom] = useState('');
   const [ville, setVille] = useState(entreprise.settings.city || '');
   const [devise, setDevise] = useState<CodeDevise>(baseCurrency);
-  const [cptCharge, setCptCharge] = useState('acc_6140');
+  const [cptCharge, setCptCharge] = useState(compteChargeInitial);
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1893,7 +1897,8 @@ function ModaleNouveauFournisseur({ onClose }: { onClose: () => void }) {
         </div>
         <div>
           <label className="block text-xs font-semibold mb-1">{dict.modalesTx.fournisseur.compteChargeDefaut}</label>
-          <select value={cptCharge} onChange={(e) => setCptCharge(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+          <select required value={cptCharge} onChange={(e) => setCptCharge(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
+            <option value="">—</option>
             {entreprise.accounts.filter((a) => a.nature === 'charges').map((a) => (
               <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
             ))}

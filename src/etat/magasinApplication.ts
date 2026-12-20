@@ -3015,6 +3015,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         if (get().platformAdminOverview) {
           void get().chargerApercuPlateformeAdmin();
         }
+        void get().initialiserDepuisApi();
         get().afficherNotification({
           title: obtenirDictionnaire().notifications.parametresEntEnregistres,
           variant: 'succes',

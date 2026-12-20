@@ -609,6 +609,7 @@ export function creerActionsBanqueEtTaxes(ctx: ContexteActionsMagasin): ActionsB
           },
         };
       });
+      await ctx.lireEtat().initialiserDepuisApi();
       ctx.lireEtat().afficherNotification({
         title: traduire('notifications.taxeEnregistree', { nom: taxRateEnregistre.name }),
         variant: 'succes',

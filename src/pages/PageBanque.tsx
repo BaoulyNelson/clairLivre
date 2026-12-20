@@ -28,6 +28,7 @@ import {
 } from '../composants/interface/ComposantsCommuns';
 import { obtenirDecimalesDevise } from '../configuration/devises';
 import { utiliserMagasinApplication } from '../etat/magasinApplication';
+import { clientApi } from '../services/clientApi';
 import { calculerEtatRapprochementDetaille } from '../moteur/moteurAvance';
 import {
   calculerEcartRapprochement,
@@ -35,7 +36,7 @@ import {
   identifiantSuivantMoteur,
 } from '../moteur/moteurComptable';
 import { utiliserTraduction } from '../traductions';
-import type { TransactionBancaire } from '../types/comptabilite';
+import type { CompteBancaire, TransactionBancaire } from '../types/comptabilite';
 import { analyserTableurImporte, genererPdfRapportSimple } from '../utilitaires/exportations';
 import { dateDuJourDansFuseau, depuisCentimes, formaterDateFr, formaterMontant, formaterMontantCompact, versCentimes } from '../utilitaires/monnaie';
 
@@ -58,6 +59,7 @@ export function PageBanque() {
     importerTransactionsBancaires,
     emettreCheque,
     afficherNotification,
+    initialiserDepuisApi,
   } = utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const bq = dict.banque;
@@ -75,6 +77,16 @@ export function PageBanque() {
     { id: string; accountId: string; description: string; amount: string; taxRateId: string }[]
   >([]);
   const [newRecOpen, setNewRecOpen] = useState(false);
+  const [newBankOpen, setNewBankOpen] = useState(false);
+  const [bankAccountName, setBankAccountName] = useState('');
+  const [bankInstitutionName, setBankInstitutionName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountType, setBankAccountType] = useState<CompteBancaire['type']>('courant');
+  const [bankAccountCurrency, setBankAccountCurrency] = useState(baseCurrency);
+  const [bankLedgerAccountId, setBankLedgerAccountId] = useState(
+    company.accounts.find((account) => account.type === 'banque_caisse')?.id || ''
+  );
+  const [bankOpeningBalance, setBankOpeningBalance] = useState('0');
   const [newRecDate, setNewRecDate] = useState(todayIso);
   const [newRecEnding, setNewRecEnding] = useState('0');
   const [activeRecId, setActiveRecId] = useState(
@@ -147,6 +159,13 @@ export function PageBanque() {
   const pendingCount = company.bankTransactions.filter((t) => t.status === 'à_catégoriser').length;
 
   const handleSimulatedBankSync = async () => {
+    if (!selectedBank) {
+      afficherNotification({
+        title: dict.modalesTx.encaissement.aucunCompteTresorerieConfigure,
+        variant: 'erreur',
+      });
+      return;
+    }
     const debitAmt = versCentimes(185, bankCurrency);
     const creditAmt = versCentimes(450, bankCurrency);
     await importerTransactionsBancaires(selectedBank.id, [
@@ -217,6 +236,10 @@ export function PageBanque() {
             <BoutonSecondaire onClick={handleSimulatedBankSync}>
               <RefreshCw className="w-4 h-4" />
               {bq.syncReleve}
+            </BoutonSecondaire>
+            <BoutonSecondaire onClick={() => setNewBankOpen(true)}>
+              <Plus className="w-4 h-4" />
+              {bq.ajouterCompteBancaire}
             </BoutonSecondaire>
             <BoutonSecondaire onClick={() => definirModaleRapide('bank_deposit')}>
               <Plus className="w-4 h-4" />
@@ -1067,6 +1090,138 @@ export function PageBanque() {
             <div className="flex justify-end gap-2 pt-2">
               <BoutonSecondaire onClick={() => setNewRecOpen(false)}>{bq.annuler}</BoutonSecondaire>
               <BoutonPrincipal type="submit">{bq.ouvrirSession}</BoutonPrincipal>
+            </div>
+          </form>
+        </Modale>
+      )}
+      {newBankOpen && (
+        <Modale
+          open={true}
+          onClose={() => setNewBankOpen(false)}
+          title={bq.ajouterCompteBancaire}
+          maxWidthClass="max-w-md"
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const compte: Omit<CompteBancaire, 'id' | 'lastSyncedAt'> = {
+                name: bankAccountName.trim(),
+                bankName: bankInstitutionName.trim(),
+                accountNumberMasked: bankAccountNumber.trim(),
+                type: bankAccountType,
+                currency: bankAccountCurrency,
+                glAccountId: bankLedgerAccountId,
+                openingBalanceCents: versCentimes(
+                  Number.parseFloat(bankOpeningBalance) || 0,
+                  bankAccountCurrency
+                ),
+                isSimulatedConnected: false,
+              };
+              const resultat = await clientApi.creerCompteBancaireServeur(compte);
+              if (!resultat.ok) {
+                afficherNotification({
+                  title: dict.notifications.enregistrementRefuse,
+                  description: resultat.error || dict.notifications.erreurGenerique,
+                  variant: 'erreur',
+                });
+                return;
+              }
+              await initialiserDepuisApi();
+              if (resultat.id) setSelectedBankId(resultat.id);
+              setNewBankOpen(false);
+              setBankAccountName('');
+              setBankInstitutionName('');
+              setBankAccountNumber('');
+              setBankOpeningBalance('0');
+              afficherNotification({
+                title: bq.compteBancaireEnregistre,
+                variant: 'succes',
+              });
+            }}
+            className="space-y-3 text-xs"
+          >
+            <div>
+              <label className="block font-semibold mb-1">{bq.nomCompteBancaire}</label>
+              <input
+                required
+                value={bankAccountName}
+                onChange={(e) => setBankAccountName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">{bq.nomBanque}</label>
+              <input
+                required
+                value={bankInstitutionName}
+                onChange={(e) => setBankInstitutionName(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">{bq.numeroCompteMasque}</label>
+                <input
+                  required
+                  value={bankAccountNumber}
+                  onChange={(e) => setBankAccountNumber(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{bq.typeCompteBancaire}</label>
+                <select
+                  value={bankAccountType}
+                  onChange={(e) => setBankAccountType(e.target.value as CompteBancaire['type'])}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="courant">{bq.compteCourant}</option>
+                  <option value="epargne">{bq.compteEpargne}</option>
+                  <option value="caisse">{bq.caisse}</option>
+                  <option value="mobile_money">{bq.portefeuilleMobile}</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1">{bq.deviseCompte}</label>
+                <input
+                  required
+                  value={bankAccountCurrency}
+                  onChange={(e) => setBankAccountCurrency(e.target.value.trim().toUpperCase())}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">{bq.compteGrandLivre}</label>
+                <select
+                  required
+                  value={bankLedgerAccountId}
+                  onChange={(e) => setBankLedgerAccountId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+                >
+                  <option value="">{bq.selectionnerCompte}</option>
+                  {company.accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.code} — {account.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1">{bq.soldeInitial}</label>
+              <input
+                type="number"
+                step={obtenirDecimalesDevise(bankAccountCurrency) === 0 ? '1' : '0.01'}
+                value={bankOpeningBalance}
+                onChange={(e) => setBankOpeningBalance(e.target.value)}
+                className="w-full px-3 py-2 font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <BoutonSecondaire onClick={() => setNewBankOpen(false)}>{bq.annuler}</BoutonSecondaire>
+              <BoutonPrincipal type="submit">{bq.creerCompteBancaire}</BoutonPrincipal>
             </div>
           </form>
         </Modale>

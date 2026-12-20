@@ -14,6 +14,7 @@ import type {
   AvisClient,
   BonCommandeAchat,
   CampagneInventaire,
+  CompteBancaire,
   ChequeEmis,
   Client,
   CodeDevise,
@@ -5387,6 +5388,22 @@ export const clientApi = {
       };
     }
     return { ok: true };
+  },
+
+  async creerCompteBancaireServeur(
+    compte: Omit<CompteBancaire, 'id' | 'lastSyncedAt'>
+  ): Promise<{ ok: boolean; id?: string; error?: string }> {
+    const res = await appelApi<{ id?: string; detail?: string }>(
+      '/api/v1/banque/comptes/',
+      { method: 'POST', body: JSON.stringify(compte) }
+    );
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, "Impossible d'enregistrer ce compte bancaire."),
+      };
+    }
+    return { ok: true, id: res.data.id };
   },
 
   async comptabiliserDepotBancaireServeur(payload: {
