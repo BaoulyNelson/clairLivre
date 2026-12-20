@@ -527,7 +527,7 @@ export function AppSplashLoader() {
           <p className="text-xs font-semibold uppercase tracking-[0.22em] text-emerald-600">
             {t('application.splash.eyebrow')}
           </p>
-          <h1 className="mx-auto mt-3 max-w-3xl text-balance text-3xl font-extrabold uppercase tracking-tight text-slate-900 sm:text-5xl">
+          <h1 className="cl-splash-title-kinetic mx-auto mt-3 max-w-3xl text-balance text-3xl font-extrabold uppercase tracking-tight text-slate-900 sm:text-5xl">
             {titreAccueil}
           </h1>
           <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-slate-500 sm:text-base">
