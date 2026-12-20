@@ -301,6 +301,21 @@ export function PageAccueilPublique({
   const [etapeInscription, setEtapeInscription] = useState<1 | 2 | 3 | 4>(1);
   const [etapeMaxInscription, setEtapeMaxInscription] = useState<1 | 2 | 3 | 4>(1);
   const [optionsRegionalesOuvertes, setOptionsRegionalesOuvertes] = useState(false);
+  // Vérification OTP e-mail obligatoire (inscription manuelle étape 2)
+  const [insEmailOtpChallengeId, setInsEmailOtpChallengeId] = useState<string | null>(null);
+  const [insEmailOtpCode, setInsEmailOtpCode] = useState('');
+  const [insEmailOtpEmailEnvoye, setInsEmailOtpEmailEnvoye] = useState<string | null>(null);
+  const [insEmailOtpEnvoiEnCours, setInsEmailOtpEnvoiEnCours] = useState(false);
+  const [insEmailOtpVerifEnCours, setInsEmailOtpVerifEnCours] = useState(false);
+  const [insEmailOtpCooldown, setInsEmailOtpCooldown] = useState(0);
+  const [insEmailOtpExpiresIn, setInsEmailOtpExpiresIn] = useState(0);
+  const [insEmailOtpErreur, setInsEmailOtpErreur] = useState<string | null>(null);
+  const [insEmailOtpSucces, setInsEmailOtpSucces] = useState<string | null>(null);
+  const [insEmailOtpProviderConfigured, setInsEmailOtpProviderConfigured] = useState(true);
+  const [insEmailOtpDevCode, setInsEmailOtpDevCode] = useState<string | null>(null);
+  const [insEmailVerified, setInsEmailVerified] = useState(false);
+  const [insEmailVerifiedFor, setInsEmailVerifiedFor] = useState<string | null>(null);
+  const [insEmailVerificationProof, setInsEmailVerificationProof] = useState<string | null>(null);
   const [attenteVerifEmailInscription, setAttenteVerifEmailInscription] = useState<{
     email: string;
     message?: string;
@@ -308,6 +323,21 @@ export function PageAccueilPublique({
     cooldown?: number;
     devVerificationUrl?: string;
   } | null>(null);
+
+  const reinitialiserOtpEmailInscription = () => {
+    setInsEmailOtpChallengeId(null);
+    setInsEmailOtpCode('');
+    setInsEmailOtpEmailEnvoye(null);
+    setInsEmailOtpCooldown(0);
+    setInsEmailOtpExpiresIn(0);
+    setInsEmailOtpErreur(null);
+    setInsEmailOtpSucces(null);
+    setInsEmailOtpProviderConfigured(true);
+    setInsEmailOtpDevCode(null);
+    setInsEmailVerified(false);
+    setInsEmailVerifiedFor(null);
+    setInsEmailVerificationProof(null);
+  };
 
   useEffect(() => {
     if (!initialVerifiedEmail) return;
@@ -357,6 +387,28 @@ export function PageAccueilPublique({
     googleEmail: string;
   } | null>(null);
 
+  const estEmailInscriptionVerifie =
+    Boolean(googleOnboarding) ||
+    (insEmailVerified &&
+      Boolean(insEmailVerificationProof) &&
+      insEmailVerifiedFor === insCourriel.trim().toLowerCase());
+
+  useEffect(() => {
+    if (insEmailOtpCooldown <= 0) return undefined;
+    const timer = window.setInterval(() => {
+      setInsEmailOtpCooldown((s) => (s <= 1 ? 0 : s - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [insEmailOtpCooldown]);
+
+  useEffect(() => {
+    if (insEmailOtpExpiresIn <= 0 || estEmailInscriptionVerifie) return undefined;
+    const timer = window.setInterval(() => {
+      setInsEmailOtpExpiresIn((s) => (s <= 1 ? 0 : s - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [insEmailOtpExpiresIn, estEmailInscriptionVerifie]);
+
   useEffect(() => {
     if (googleOnboarding && etapeInscription === 2) {
       setEtapeInscription(3);
@@ -369,6 +421,7 @@ export function PageAccueilPublique({
       setEtapeInscription(1);
       setEtapeMaxInscription(1);
       setOptionsRegionalesOuvertes(false);
+      reinitialiserOtpEmailInscription();
     }
   }, [modaleInscriptionOuverte, attenteVerifEmailInscription]);
 
@@ -528,6 +581,7 @@ export function PageAccueilPublique({
     setErreurGoogle(null);
 
     if (flow === 'register') {
+      const emailGoogle = identite.email.trim().toLowerCase();
       setGoogleOnboarding({
         email: identite.email,
         name: identite.name,
@@ -538,7 +592,14 @@ export function PageAccueilPublique({
       setInsCourriel(identite.email);
       setInsMotDePasse('');
       setInsConfirmation('');
+      setInsEmailVerified(true);
+      setInsEmailVerifiedFor(emailGoogle);
+      setInsEmailOtpErreur(null);
+      setInsEmailOtpSucces(null);
+      setInsEmailOtpDevCode(null);
       setErreurInscription(null);
+      setEtapeInscription(3);
+      setEtapeMaxInscription((m) => (m < 3 ? 3 : m));
       setModaleGoogleOuverte(false);
       afficherNotification({
         title: tr.modaleGoogle.notifVerifTitre,
@@ -575,6 +636,10 @@ export function PageAccueilPublique({
         setInsCourriel(emailVerifie);
         setInsMotDePasse('');
         setInsConfirmation('');
+        setInsEmailVerified(true);
+        setInsEmailVerifiedFor(emailVerifie.trim().toLowerCase());
+        setEtapeInscription(3);
+        setEtapeMaxInscription((m) => (m < 3 ? 3 : m));
         setErreurInscription(null);
         setModaleGoogleOuverte(false);
         setModaleConnexionOuverte(false);
@@ -1073,6 +1138,104 @@ export function PageAccueilPublique({
     }
   };
 
+  const envoyerOtpEmailInscription = async (force = false) => {
+    const emailNorm = insCourriel.trim().toLowerCase();
+    if (!emailNorm || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNorm)) return;
+    if (insEmailOtpEnvoiEnCours) return;
+    if (!force && insEmailOtpEmailEnvoye === emailNorm && insEmailOtpChallengeId && insEmailOtpExpiresIn > 0) {
+      return;
+    }
+    if (force && insEmailOtpCooldown > 0) return;
+
+    setInsEmailOtpEnvoiEnCours(true);
+    setInsEmailOtpErreur(null);
+    setInsEmailOtpSucces(null);
+    try {
+      const res = await clientApi.envoyerOtpEmailInscription({
+        email: emailNorm,
+        fullName: insNom.trim(),
+        language: langue || 'fr',
+      });
+      if (!res.ok) {
+        if (res.challengeId) setInsEmailOtpChallengeId(res.challengeId);
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          setInsEmailOtpCooldown(res.retryAfterSeconds);
+        }
+        setInsEmailOtpErreur(res.error || "Impossible d'envoyer le code de vérification.");
+        return;
+      }
+      setInsEmailOtpChallengeId(res.challengeId || null);
+      setInsEmailOtpEmailEnvoye(emailNorm);
+      setInsEmailOtpCode('');
+      setInsEmailOtpExpiresIn(res.expiresInSeconds ?? 900);
+      setInsEmailOtpCooldown(res.resendCooldownSeconds ?? 60);
+      setInsEmailOtpProviderConfigured(Boolean(res.providerConfigured));
+      setInsEmailOtpDevCode(res.devCode || null);
+      setInsEmailOtpSucces(
+        res.emailSent
+          ? `Un code à 6 chiffres a été envoyé à ${emailNorm}.`
+          : null
+      );
+    } finally {
+      setInsEmailOtpEnvoiEnCours(false);
+    }
+  };
+
+  const verifierOtpEmailInscriptionAction = async () => {
+    const emailNorm = insCourriel.trim().toLowerCase();
+    const codeNet = insEmailOtpCode.replace(/\D+/g, '');
+    if (!insEmailOtpChallengeId) {
+      setInsEmailOtpErreur('Cliquez d’abord sur « Renvoyer le code » pour recevoir un code à 6 chiffres.');
+      return;
+    }
+    if (codeNet.length !== 6) {
+      setInsEmailOtpErreur('Saisissez les 6 chiffres du code de vérification.');
+      return;
+    }
+    setInsEmailOtpVerifEnCours(true);
+    setInsEmailOtpErreur(null);
+    setInsEmailOtpSucces(null);
+    try {
+      const res = await clientApi.verifierOtpEmailInscription({
+        challengeId: insEmailOtpChallengeId,
+        email: emailNorm,
+        code: codeNet,
+      });
+      if (!res.ok || !res.emailVerificationProof) {
+        setInsEmailOtpErreur(res.error || 'Code de vérification invalide ou expiré.');
+        return;
+      }
+      setInsEmailVerified(true);
+      setInsEmailVerifiedFor(emailNorm);
+      setInsEmailVerificationProof(res.emailVerificationProof);
+      setInsEmailOtpDevCode(null);
+      setInsEmailOtpCode('');
+      setInsEmailOtpSucces('Adresse courriel vérifiée avec succès.');
+      setErreurInscription(null);
+    } finally {
+      setInsEmailOtpVerifEnCours(false);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      modaleInscriptionOuverte &&
+      etapeInscription === 2 &&
+      !googleOnboarding &&
+      !estEmailInscriptionVerifie
+    ) {
+      void envoyerOtpEmailInscription(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modaleInscriptionOuverte, etapeInscription, googleOnboarding, insCourriel]);
+
+  const formaterCompteReboursOtp = (secondes: number): string => {
+    const s = Math.max(0, secondes);
+    const min = Math.floor(s / 60);
+    const sec = s % 60;
+    return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  };
+
   const validerEtapeInscription = (cible: 1 | 2 | 3 | 4): boolean => {
     if (cible === 1) {
       if (insNom.trim().length < 2) {
@@ -1092,6 +1255,12 @@ export function PageAccueilPublique({
         }
       }
     } else if (cible === 2 && !googleOnboarding) {
+      if (!estEmailInscriptionVerifie) {
+        setErreurInscription(
+          'Veuillez vérifier votre adresse courriel avec le code à 6 chiffres avant de passer à l’étape Entreprise.'
+        );
+        return false;
+      }
       if (insUsername.trim()) {
         const verifUser = validerNomUtilisateur(insUsername);
         if (!verifUser.ok) {
@@ -1113,6 +1282,13 @@ export function PageAccueilPublique({
         return false;
       }
     } else if (cible === 3) {
+      if (!googleOnboarding && !estEmailInscriptionVerifie) {
+        setEtapeInscription(2);
+        setErreurInscription(
+          'Veuillez vérifier votre adresse courriel avec le code à 6 chiffres avant de créer votre entreprise.'
+        );
+        return false;
+      }
       if (insSociete.trim().length < 2) {
         setErreurInscription('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
         return false;
@@ -1149,6 +1325,12 @@ export function PageAccueilPublique({
 
   const allerEtapeInscription = (cible: 1 | 2 | 3 | 4) => {
     if (cible === 2 && googleOnboarding) return;
+    if (cible >= 3 && !googleOnboarding && !estEmailInscriptionVerifie) {
+      setErreurInscription(
+        'Veuillez vérifier votre adresse courriel à l’étape 2 avant d’accéder à l’étape Entreprise.'
+      );
+      return;
+    }
     if (cible > etapeInscription) {
       if (!validerEtapeInscription(etapeInscription)) return;
       if (cible > etapeMaxInscription) return;
@@ -1260,6 +1442,13 @@ export function PageAccueilPublique({
         setErreurInscription(tr.acces.insErrMdpCorrespondance);
         return;
       }
+      if (!estEmailInscriptionVerifie || !insEmailVerificationProof || !insEmailOtpChallengeId) {
+        setEtapeInscription(2);
+        setErreurInscription(
+          'Veuillez vérifier votre adresse courriel avec le code à 6 chiffres avant de créer votre entreprise.'
+        );
+        return;
+      }
       const res = await inscrireNouvelEspace({
         fullName: insNom,
         email: insCourriel,
@@ -1289,6 +1478,8 @@ export function PageAccueilPublique({
         billingCycle: frequenceEnvoi,
         idempotencyKey,
         twoFactorEnabled: ins2FA,
+        emailVerificationProof: insEmailVerificationProof,
+        emailVerificationChallengeId: insEmailOtpChallengeId,
       });
       if (!res.ok) {
         setErreurInscription(res.error || tr.acces.insErrCreation);
@@ -2532,6 +2723,8 @@ export function PageAccueilPublique({
                                               setGoogleOnboarding(null);
                                               setInsNom('');
                                               setInsCourriel('');
+                                              reinitialiserOtpEmailInscription();
+                                              setEtapeMaxInscription(1);
                                             }}
                                             className="font-medium text-slate-600 dark:text-slate-300 hover:underline cursor-pointer"
                                           >
@@ -2574,7 +2767,12 @@ export function PageAccueilPublique({
                                           readOnly={Boolean(googleOnboarding)}
                                           value={insCourriel}
                                           onChange={(e) => {
-                                            setInsCourriel(e.target.value);
+                                            const val = e.target.value;
+                                            setInsCourriel(val);
+                                            if (insEmailVerifiedFor && val.trim().toLowerCase() !== insEmailVerifiedFor) {
+                                              reinitialiserOtpEmailInscription();
+                                              setEtapeMaxInscription((m) => (m > 2 ? 2 : m));
+                                            }
                                             if (erreurInscription) setErreurInscription(null);
                                           }}
                                           placeholder={tr.acces.insPlaceholderCourriel}
@@ -2600,7 +2798,7 @@ export function PageAccueilPublique({
                                   </div>
                                 )}
 
-                                {/* ÉTAPE 2 : Sécurité du compte */}
+                                {/* ÉTAPE 2 : Sécurité du compte & vérification e-mail obligatoire */}
                                 {etapeInscription === 2 && !googleOnboarding && (
                                   <div className="space-y-4">
                                     <div className="space-y-1">
@@ -2608,8 +2806,152 @@ export function PageAccueilPublique({
                                         Sécurisez votre compte
                                       </h3>
                                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                                        Choisissez un mot de passe robuste pour protéger vos données comptables.
+                                        Vérifiez votre adresse courriel et choisissez un mot de passe robuste avant de créer votre entreprise.
                                       </p>
+                                    </div>
+
+                                    {/* Carte obligatoire de vérification OTP de l'adresse courriel */}
+                                    <div
+                                      className={`rounded-xl border p-4 space-y-3 ${
+                                        estEmailInscriptionVerifie
+                                          ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30'
+                                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-900/60'
+                                      }`}
+                                    >
+                                      <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <div className="flex items-start gap-2.5 min-w-0">
+                                          <div
+                                            className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                              estEmailInscriptionVerifie
+                                                ? 'bg-emerald-600 text-white'
+                                                : 'bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 text-emerald-700 dark:text-emerald-400'
+                                            }`}
+                                          >
+                                            {estEmailInscriptionVerifie ? (
+                                              <CheckCircle2 className="w-4 h-4" />
+                                            ) : (
+                                              <Mail className="w-4 h-4" />
+                                            )}
+                                          </div>
+                                          <div className="min-w-0">
+                                            <p className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                                              {estEmailInscriptionVerifie
+                                                ? 'Adresse courriel vérifiée'
+                                                : 'Vérification obligatoire du courriel'}
+                                            </p>
+                                            <p className="text-xs text-slate-600 dark:text-slate-300 font-mono truncate">
+                                              {insCourriel.trim()}
+                                            </p>
+                                          </div>
+                                        </div>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setErreurInscription(null);
+                                            setEtapeInscription(1);
+                                          }}
+                                          className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                                        >
+                                          Modifier l&apos;adresse courriel
+                                        </button>
+                                      </div>
+
+                                      {!estEmailInscriptionVerifie && (
+                                        <div className="space-y-2.5 pt-1">
+                                          <div className="flex flex-col sm:flex-row gap-2">
+                                            <input
+                                              id="ins-email-otp"
+                                              type="text"
+                                              inputMode="numeric"
+                                              autoComplete="one-time-code"
+                                              maxLength={6}
+                                              value={insEmailOtpCode}
+                                              onChange={(e) => {
+                                                setInsEmailOtpCode(
+                                                  e.target.value.replace(/\D+/g, '').slice(0, 6)
+                                                );
+                                                if (insEmailOtpErreur) setInsEmailOtpErreur(null);
+                                              }}
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Enter') {
+                                                  e.preventDefault();
+                                                  void verifierOtpEmailInscriptionAction();
+                                                }
+                                              }}
+                                              placeholder="Code à 6 chiffres"
+                                              aria-label="Code de vérification e-mail à 6 chiffres"
+                                              className="flex-1 min-w-0 px-3.5 py-2.5 text-sm font-mono tabular-nums tracking-[0.28em] text-center font-semibold rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-600"
+                                            />
+                                            <button
+                                              type="button"
+                                              disabled={
+                                                insEmailOtpVerifEnCours ||
+                                                insEmailOtpCode.replace(/\D+/g, '').length !== 6
+                                              }
+                                              onClick={() => void verifierOtpEmailInscriptionAction()}
+                                              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                                            >
+                                              <CheckCircle2 className="w-3.5 h-3.5" />
+                                              <span>
+                                                {insEmailOtpVerifEnCours
+                                                  ? 'Vérification…'
+                                                  : 'Vérifier le code'}
+                                              </span>
+                                            </button>
+                                          </div>
+
+                                          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                            <button
+                                              type="button"
+                                              disabled={insEmailOtpEnvoiEnCours || insEmailOtpCooldown > 0}
+                                              onClick={() => void envoyerOtpEmailInscription(true)}
+                                              className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                                            >
+                                              <RefreshCw
+                                                className={`w-3 h-3 ${insEmailOtpEnvoiEnCours ? 'animate-spin' : ''}`}
+                                              />
+                                              <span>
+                                                {insEmailOtpEnvoiEnCours
+                                                  ? 'Envoi en cours…'
+                                                  : insEmailOtpCooldown > 0
+                                                    ? `Renvoyer le code (${insEmailOtpCooldown} s)`
+                                                    : 'Renvoyer le code'}
+                                              </span>
+                                            </button>
+                                            {insEmailOtpExpiresIn > 0 && (
+                                              <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                                Valable encore {formaterCompteReboursOtp(insEmailOtpExpiresIn)}
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          {!insEmailOtpProviderConfigured && (
+                                            <div className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
+                                              <p className="font-medium">
+                                                Service d&apos;envoi d&apos;e-mail non configuré : ajoutez{' '}
+                                                <span className="font-mono">RESEND_API_KEY</span> ou{' '}
+                                                <span className="font-mono">EMAIL_WEBHOOK_URL</span> côté serveur.
+                                              </p>
+                                              {insEmailOtpDevCode && (
+                                                <p className="font-mono tabular-nums">
+                                                  Code de test (mode aperçu) : <strong>{insEmailOtpDevCode}</strong>
+                                                </p>
+                                              )}
+                                            </div>
+                                          )}
+
+                                          {insEmailOtpSucces && (
+                                            <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                                              {insEmailOtpSucces}
+                                            </p>
+                                          )}
+                                          {insEmailOtpErreur && (
+                                            <p className="text-[11px] font-medium text-red-700 dark:text-red-300">
+                                              {insEmailOtpErreur}
+                                            </p>
+                                          )}
+                                        </div>
+                                      )}
                                     </div>
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2927,7 +3269,12 @@ export function PageAccueilPublique({
                                   {etapeInscription < 4 ? (
                                     <BoutonPrincipal
                                       type="button"
-                                      disabled={inscriptionEnCours}
+                                      disabled={
+                                        inscriptionEnCours ||
+                                        (etapeInscription === 2 &&
+                                          !googleOnboarding &&
+                                          !estEmailInscriptionVerifie)
+                                      }
                                       onClick={avancerEtapeInscription}
                                     >
                                       <span>Continuer</span>

@@ -262,6 +262,10 @@ const CHEMINS_SANS_AUTO_REFRESH = [
   '/api/v1/auth/inscription/',
   '/api/v1/auth/email/verifier/',
   '/api/v1/auth/email/renvoyer/',
+  '/api/v1/auth/email/envoyer-otp-inscription/',
+  '/api/v1/auth/email/verifier-otp-inscription/',
+  '/api/v1/auth/email/envoyer-otp-compte/',
+  '/api/v1/auth/email/verifier-code/',
   '/api/v1/auth/jeton/rafraichir/',
   '/api/v1/auth/deconnexion/',
   '/api/v1/auth/google/',
@@ -1637,6 +1641,8 @@ export const clientApi = {
     billingCycle?: FrequenceFacturation;
     idempotencyKey?: string;
     twoFactorEnabled?: boolean;
+    emailVerificationProof?: string;
+    emailVerificationChallengeId?: string;
   }): Promise<ReponseAuthApi> {
     const corps = {
       ...parametres,
@@ -1657,6 +1663,8 @@ export const clientApi = {
       billing_cycle: parametres.billingCycle,
       idempotency_key: parametres.idempotencyKey,
       two_factor_enabled: parametres.twoFactorEnabled,
+      email_verification_proof: parametres.emailVerificationProof,
+      email_verification_challenge_id: parametres.emailVerificationChallengeId,
     };
     const res = await appelApi<ReponseAuthApi & { detail?: string }>('/api/v1/auth/inscription/', {
       method: 'POST',
@@ -1757,6 +1765,220 @@ export const clientApi = {
       emailSent: res.data.emailSent,
       resendCooldownSeconds: res.data.resendCooldownSeconds,
       devVerificationUrl: res.data.devVerificationUrl,
+      message: res.data.message,
+    };
+  },
+
+  async envoyerOtpEmailInscription(parametres: {
+    email: string;
+    fullName?: string;
+    language?: CodeLangue;
+  }): Promise<{
+    ok: boolean;
+    challengeId?: string;
+    email?: string;
+    destinationMasked?: string;
+    expiresInSeconds?: number;
+    resendCooldownSeconds?: number;
+    retryAfterSeconds?: number;
+    emailSent?: boolean;
+    providerConfigured?: boolean;
+    devCode?: string;
+    code?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      challengeId?: string;
+      email?: string;
+      destinationMasked?: string;
+      expiresInSeconds?: number;
+      resendCooldownSeconds?: number;
+      retryAfterSeconds?: number;
+      emailSent?: boolean;
+      providerConfigured?: boolean;
+      devCode?: string;
+      code?: string;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/envoyer-otp-inscription/', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: parametres.email.trim().toLowerCase(),
+        fullName: parametres.fullName?.trim() || '',
+        language: parametres.language || 'fr',
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: res.data.code,
+        challengeId: res.data.challengeId,
+        retryAfterSeconds: res.data.retryAfterSeconds,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'envoyer le code de vérification par courriel."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      challengeId: res.data.challengeId,
+      email: res.data.email,
+      destinationMasked: res.data.destinationMasked,
+      expiresInSeconds: res.data.expiresInSeconds,
+      resendCooldownSeconds: res.data.resendCooldownSeconds,
+      emailSent: res.data.emailSent,
+      providerConfigured: res.data.providerConfigured,
+      devCode: res.data.devCode,
+      message: res.data.message,
+    };
+  },
+
+  async verifierOtpEmailInscription(parametres: {
+    challengeId: string;
+    email: string;
+    code: string;
+  }): Promise<{
+    ok: boolean;
+    email?: string;
+    emailVerified?: boolean;
+    challengeId?: string;
+    emailVerificationProof?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      email?: string;
+      emailVerified?: boolean;
+      challengeId?: string;
+      emailVerificationProof?: string;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/verifier-otp-inscription/', {
+      method: 'POST',
+      body: JSON.stringify({
+        challengeId: parametres.challengeId.trim(),
+        email: parametres.email.trim().toLowerCase(),
+        code: parametres.code.replace(/\D+/g, ''),
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(
+          res.data,
+          'Code de vérification invalide ou expiré.'
+        ),
+      };
+    }
+    return {
+      ok: true,
+      email: res.data.email,
+      emailVerified: Boolean(res.data.emailVerified),
+      challengeId: res.data.challengeId,
+      emailVerificationProof: res.data.emailVerificationProof,
+      message: res.data.message,
+    };
+  },
+
+  async envoyerOtpEmailCompte(parametres: {
+    email: string;
+    language?: CodeLangue;
+  }): Promise<{
+    ok: boolean;
+    challengeId?: string;
+    expiresInSeconds?: number;
+    resendCooldownSeconds?: number;
+    retryAfterSeconds?: number;
+    emailSent?: boolean;
+    providerConfigured?: boolean;
+    devCode?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      challengeId?: string;
+      expiresInSeconds?: number;
+      resendCooldownSeconds?: number;
+      retryAfterSeconds?: number;
+      emailSent?: boolean;
+      providerConfigured?: boolean;
+      devCode?: string;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/envoyer-otp-compte/', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: parametres.email.trim().toLowerCase(),
+        language: parametres.language || 'fr',
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        challengeId: res.data.challengeId,
+        retryAfterSeconds: res.data.retryAfterSeconds,
+        error: extraireMessageErreurApi(
+          res.data,
+          "Impossible d'envoyer le code de vérification."
+        ),
+      };
+    }
+    return {
+      ok: true,
+      challengeId: res.data.challengeId,
+      expiresInSeconds: res.data.expiresInSeconds,
+      resendCooldownSeconds: res.data.resendCooldownSeconds,
+      emailSent: res.data.emailSent,
+      providerConfigured: res.data.providerConfigured,
+      devCode: res.data.devCode,
+      message: res.data.message,
+    };
+  },
+
+  async verifierOtpEmailCompte(parametres: {
+    challengeId: string;
+    email: string;
+    code: string;
+  }): Promise<{
+    ok: boolean;
+    email?: string;
+    emailVerified?: boolean;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await appelApi<{
+      ok?: boolean;
+      email?: string;
+      emailVerified?: boolean;
+      message?: string;
+      error?: string;
+      detail?: string;
+    }>('/api/v1/auth/email/verifier-code/', {
+      method: 'POST',
+      body: JSON.stringify({
+        challengeId: parametres.challengeId.trim(),
+        email: parametres.email.trim().toLowerCase(),
+        code: parametres.code.replace(/\D+/g, ''),
+      }),
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: extraireMessageErreurApi(res.data, 'Code de vérification invalide ou expiré.'),
+      };
+    }
+    return {
+      ok: true,
+      email: res.data.email,
+      emailVerified: Boolean(res.data.emailVerified),
       message: res.data.message,
     };
   },

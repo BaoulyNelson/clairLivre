@@ -120,6 +120,60 @@ export function CarteConfirmationEmailEnAttente({
     }
   };
 
+  const [challengeOtpId, setChallengeOtpId] = useState<string | null>(null);
+  const [codeOtp, setCodeOtp] = useState('');
+  const [verifOtpEnCours, setVerifOtpEnCours] = useState(false);
+  const [devCodeOtp, setDevCodeOtp] = useState<string | null>(null);
+
+  const gererEnvoiOtpCompte = async () => {
+    const cible = email.trim().toLowerCase();
+    if (!cible || envoiEnCours || cooldown > 0) return;
+    setEnvoiEnCours(true);
+    setRetourErreur(null);
+    setRetourSucces(null);
+    try {
+      const res = await clientApi.envoyerOtpEmailCompte({ email: cible });
+      if (!res.ok) {
+        if (res.challengeId) setChallengeOtpId(res.challengeId);
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) setCooldown(res.retryAfterSeconds);
+        setRetourErreur(res.error || "Impossible d'envoyer le code de vérification.");
+        return;
+      }
+      if (res.challengeId) setChallengeOtpId(res.challengeId);
+      setDevCodeOtp(res.devCode || null);
+      setCooldown(res.resendCooldownSeconds ?? 60);
+      setRetourSucces(res.message || `Un code à 6 chiffres a été envoyé à ${cible}.`);
+    } finally {
+      setEnvoiEnCours(false);
+    }
+  };
+
+  const gererVerifOtpCompte = async () => {
+    const cible = email.trim().toLowerCase();
+    const codeNet = codeOtp.replace(/\D+/g, '');
+    if (!challengeOtpId || codeNet.length !== 6 || verifOtpEnCours) return;
+    setVerifOtpEnCours(true);
+    setRetourErreur(null);
+    setRetourSucces(null);
+    try {
+      const res = await clientApi.verifierOtpEmailCompte({
+        challengeId: challengeOtpId,
+        email: cible,
+        code: codeNet,
+      });
+      if (!res.ok) {
+        setRetourErreur(res.error || 'Code de vérification invalide ou expiré.');
+        return;
+      }
+      setDevCodeOtp(null);
+      setCodeOtp('');
+      setRetourSucces(res.message || 'Adresse e-mail vérifiée ! Vous pouvez maintenant vous connecter.');
+      onAllerConnexion?.(cible);
+    } finally {
+      setVerifOtpEnCours(false);
+    }
+  };
+
   if (variante === 'inline') {
     return (
       <div className="mt-2 pt-2 border-t border-red-200/80 dark:border-red-900/60 space-y-2">
@@ -127,15 +181,17 @@ export function CarteConfirmationEmailEnAttente({
           <button
             type="button"
             disabled={envoiEnCours || cooldown > 0 || !email.trim()}
-            onClick={() => void gererRenvoi()}
+            onClick={() => void gererEnvoiOtpCompte()}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-red-300 dark:border-red-800 text-red-800 dark:text-red-200 hover:bg-red-100/70 dark:hover:bg-red-950/60 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${envoiEnCours ? 'animate-spin' : ''}`} />
             {envoiEnCours
               ? 'Envoi en cours…'
               : cooldown > 0
-                ? `Renvoyer dans ${cooldown} s`
-                : "Renvoyer l'e-mail de confirmation"}
+                ? `Renvoyer le code (${cooldown} s)`
+                : challengeOtpId
+                  ? 'Renvoyer le code'
+                  : 'Recevoir un code à 6 chiffres'}
           </button>
           {estUrlHttpValide(lienDev) && (
             <button
@@ -147,6 +203,33 @@ export function CarteConfirmationEmailEnAttente({
             </button>
           )}
         </div>
+        {challengeOtpId && (
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              value={codeOtp}
+              onChange={(e) => setCodeOtp(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+              placeholder="000000"
+              aria-label="Code de vérification à 6 chiffres"
+              className="w-28 px-2.5 py-1.5 text-center font-mono tabular-nums tracking-[0.2em] text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+            />
+            <button
+              type="button"
+              disabled={verifOtpEnCours || codeOtp.replace(/\D+/g, '').length !== 6}
+              onClick={() => void gererVerifOtpCompte()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              {verifOtpEnCours ? 'Vérification…' : 'Valider le code'}
+            </button>
+          </div>
+        )}
+        {devCodeOtp && (
+          <p className="text-[11px] text-amber-800 dark:text-amber-300 font-mono tabular-nums">
+            Mode aperçu (sans fournisseur e-mail) — code : <strong>{devCodeOtp}</strong>
+          </p>
+        )}
         {retourSucces && (
           <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
             {retourSucces}

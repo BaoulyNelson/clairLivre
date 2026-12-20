@@ -258,6 +258,8 @@ export interface EtatMagasinApplication {
     billingCycle?: FrequenceFacturation;
     idempotencyKey?: string;
     twoFactorEnabled?: boolean;
+    emailVerificationProof?: string;
+    emailVerificationChallengeId?: string;
   }) => Promise<{
     ok: boolean;
     error?: string;

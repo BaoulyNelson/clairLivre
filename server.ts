@@ -68,6 +68,10 @@ const AUTH_RATE_LIMIT_IP_15M = Math.max(1, Number(process.env.AUTH_RATE_LIMIT_IP
 const AUTH_RATE_LIMIT_IDENT_15M = Math.max(1, Number(process.env.AUTH_RATE_LIMIT_IDENT_15M || 10));
 const CONTACT_RATE_LIMIT_IP_15M = Math.max(1, Number(process.env.CONTACT_RATE_LIMIT_IP_15M || 10));
 const PASSWORD_RESET_TTL_SECONDS = Math.max(120, Number(process.env.PASSWORD_RESET_TTL_SECONDS || 900));
+const SIGNUP_EMAIL_OTP_TTL_SECONDS = 900; // 15 minutes
+const SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS = OTP_RESEND_COOLDOWN_SECONDS;
+const SIGNUP_EMAIL_OTP_RATE_LIMIT_EMAIL_15M = 6;
+const SIGNUP_EMAIL_PROOF_TTL_MS = 60 * 60 * 1000; // 1 heure pour terminer les étapes 3-4
 
 interface SessionServeur {
   id: string;
@@ -88,8 +92,9 @@ interface SessionServeur {
 interface DefiOtpServeur {
   challengeId: string;
   userId: string;
-  purpose: 'login' | 'verify_phone' | 'password_reset';
+  purpose: 'login' | 'verify_phone' | 'password_reset' | 'signup_email' | 'verify_email_account';
   phoneE164: string;
+  email?: string;
   channel?: 'email' | 'sms';
   destinationMasked?: string;
   codeHash: string;
@@ -97,6 +102,9 @@ interface DefiOtpServeur {
   expiresAtMs: number;
   usedAtMs?: number;
   invalidatedAtMs?: number;
+  verifiedAtMs?: number;
+  verifiedProofHash?: string;
+  proofConsumedAtMs?: number;
   attemptsCount: number;
   maxAttempts: number;
   resendAvailableAtMs: number;
@@ -1580,6 +1588,169 @@ async function envoyerEmailReinitialisationServeur(
   );
 }
 
+function hasherPreuveVerificationEmail(proof: string): string {
+  return crypto.createHash('sha256').update(proof).digest('hex');
+}
+
+function comparerHashesConstant(aHex: string, bHex: string): boolean {
+  try {
+    const a = Buffer.from(aHex, 'hex');
+    const b = Buffer.from(bHex, 'hex');
+    if (a.length !== b.length || a.length === 0) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+async function envoyerEmailOtpVerificationServeur(params: {
+  to: string;
+  recipientName?: string;
+  code: string;
+  ttlMinutes: number;
+  language?: LangueServeur;
+}): Promise<{
+  emailSent: boolean;
+  providerConfigured: boolean;
+  provider: 'resend' | 'webhook' | 'none';
+  error?: string;
+}> {
+  const destinataire = (params.to || '').trim().toLowerCase();
+  const langue: LangueServeur = params.language || 'fr';
+  const nom = (params.recipientName || destinataire).trim();
+  const code = params.code;
+  const ttlMin = params.ttlMinutes;
+
+  let sujet = 'ClairLivre — Votre code de vérification e-mail';
+  let titre = 'Confirmez votre adresse courriel';
+  let intro = `Bonjour ${nom}, voici votre code de vérification à 6 chiffres pour activer votre inscription sur ClairLivre :`;
+  let note = `Ce code est valable pendant ${ttlMin} minutes et ne peut être utilisé qu'une seule fois. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.`;
+
+  if (langue === 'en') {
+    sujet = 'ClairLivre — Your email verification code';
+    titre = 'Confirm your email address';
+    intro = `Hello ${nom}, here is your 6-digit verification code to continue your ClairLivre signup:`;
+    note = `This code is valid for ${ttlMin} minutes and can only be used once. If you did not request this, you can safely ignore this email.`;
+  } else if (langue === 'ht') {
+    sujet = 'ClairLivre — Kòd verifikasyon imèl ou';
+    titre = 'Konfime adrès imèl ou';
+    intro = `Bonjou ${nom}, men kòd verifikasyon 6 chif ou pou kontinye enskripsyon ou sou ClairLivre :`;
+    note = `Kòd sa a valab pandan ${ttlMin} minit epi ou ka itilize li yon sèl fwa sèlman. Si se pa ou ki fè demann lan, inyore mesaj sa a.`;
+  } else if (langue === 'es') {
+    sujet = 'ClairLivre — Tu código de verificación de correo';
+    titre = 'Confirma tu correo electrónico';
+    intro = `Hola ${nom}, aquí tienes tu código de verificación de 6 dígitos para continuar tu registro en ClairLivre:`;
+    note = `Este código es válido durante ${ttlMin} minutos y solo puede utilizarse una vez. Si no solicitaste este correo, ignóralo.`;
+  }
+
+  const texte = `${intro}\n\n${code}\n\n${note}`;
+  const html = `
+    <div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:0 auto;padding:24px;background:#f8fafc;color:#0f172a;">
+      <div style="background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;padding:28px;">
+        <div style="font-size:12px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#059669;margin-bottom:8px;">ClairLivre</div>
+        <h1 style="font-size:20px;margin:0 0 12px;color:#0f172a;">${echapperHtmlEmail(titre)}</h1>
+        <p style="font-size:14px;line-height:1.6;color:#475569;margin:0 0 20px;">${echapperHtmlEmail(intro)}</p>
+        <div style="text-align:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:16px 20px;margin:0 0 20px;">
+          <span style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:0.28em;color:#047857;">${echapperHtmlEmail(code)}</span>
+        </div>
+        <p style="font-size:12px;line-height:1.5;color:#64748b;margin:0;">${echapperHtmlEmail(note)}</p>
+      </div>
+    </div>
+  `.trim();
+
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const emailFrom = (process.env.EMAIL_FROM || 'ClairLivre <onboarding@resend.dev>').trim();
+  if (resendKey) {
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: emailFrom,
+          to: [destinataire],
+          subject: sujet,
+          text: texte,
+          html,
+        }),
+      });
+      if (!resp.ok) {
+        return {
+          emailSent: false,
+          providerConfigured: true,
+          provider: 'resend',
+          error: `Échec d'envoi Resend (HTTP ${resp.status}).`,
+        };
+      }
+      return { emailSent: true, providerConfigured: true, provider: 'resend' };
+    } catch {
+      return {
+        emailSent: false,
+        providerConfigured: true,
+        provider: 'resend',
+        error: "Impossible de joindre le service d'envoi Resend.",
+      };
+    }
+  }
+
+  const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+  if (webhookUrl) {
+    const estLocalDev = !IS_PRODUCTION && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(webhookUrl);
+    if (!webhookUrl.startsWith('https://') && !estLocalDev) {
+      return {
+        emailSent: false,
+        providerConfigured: true,
+        provider: 'webhook',
+        error: 'EMAIL_WEBHOOK_URL doit utiliser HTTPS en production.',
+      };
+    }
+    try {
+      const bearer = (process.env.EMAIL_WEBHOOK_BEARER_TOKEN || '').trim();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (bearer) headers.Authorization = `Bearer ${bearer}`;
+      const resp = await fetch(webhookUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          to: destinataire,
+          subject: sujet,
+          text: texte,
+          html,
+          code,
+          language: langue,
+          purpose: 'email_verification_otp',
+          app: 'ClairLivre',
+        }),
+      });
+      if (!resp.ok) {
+        return {
+          emailSent: false,
+          providerConfigured: true,
+          provider: 'webhook',
+          error: `Échec passerelle courriel HTTP ${resp.status}.`,
+        };
+      }
+      return { emailSent: true, providerConfigured: true, provider: 'webhook' };
+    } catch {
+      return {
+        emailSent: false,
+        providerConfigured: true,
+        provider: 'webhook',
+        error: "Impossible de joindre la passerelle d'envoi courriel.",
+      };
+    }
+  }
+
+  if (!IS_PRODUCTION) {
+    console.info(
+      `[SIGNUP-EMAIL-OTP-DEV ${destinataire} (${langue})] Code=${code} (valable ${ttlMin} min)`
+    );
+  }
+  return { emailSent: false, providerConfigured: false, provider: 'none' };
+}
+
 function echapperHtmlEmail(texte: string): string {
   return String(texte || '')
     .replace(/&/g, '&amp;')
@@ -2089,7 +2260,7 @@ async function creerEtEnvoyerDefiReinitialisationServeur(parametres: {
 function validerDefiOtpServeur(parametres: {
   challengeId: string;
   code: string;
-  purpose: 'login' | 'verify_phone' | 'password_reset';
+  purpose: 'login' | 'verify_phone' | 'password_reset' | 'signup_email' | 'verify_email_account';
   userIdRequis?: string;
 }):
   | { ok: true; defi: DefiOtpServeur }
@@ -7586,18 +7757,14 @@ async function demarrerServeur(): Promise<void> {
         }
       }
 
-      if (
-        REQUIRE_EMAIL_VERIFICATION &&
-        !utilisateurTrouve.isSuperuser &&
-        utilisateurTrouve.emailVerified === false
-      ) {
+      if (!utilisateurTrouve.isSuperuser && utilisateurTrouve.emailVerified === false) {
         res.status(403).json({
           ok: false,
           code: 'EMAIL_NOT_VERIFIED',
           requiresEmailVerification: true,
           email: utilisateurTrouve.email,
           error:
-            "Votre adresse e-mail n'est pas encore confirmée. Cliquez sur le lien reçu par e-mail ou demandez un nouvel envoi.",
+            "Votre adresse e-mail n'est pas encore vérifiée. Saisissez le code à 6 chiffres reçu par e-mail ou demandez un nouvel envoi.",
         });
         return;
       }
@@ -8418,6 +8585,39 @@ async function demarrerServeur(): Promise<void> {
         return;
       }
 
+      // Vérification obligatoire du code OTP e-mail avant toute création de compte / entreprise
+      const otpProofBrut = String(
+        p.emailVerificationProof || p.email_verification_proof || ''
+      ).trim();
+      const otpChallengeBrut = String(
+        p.emailVerificationChallengeId || p.email_verification_challenge_id || ''
+      ).trim();
+      const defisPourInsc = chargerDefisOtp();
+      const defiPreuve = otpChallengeBrut ? defisPourInsc[otpChallengeBrut] : undefined;
+      const maintenantPreuve = Date.now();
+      const preuveValide =
+        Boolean(otpProofBrut && otpChallengeBrut && defiPreuve) &&
+        defiPreuve!.purpose === 'signup_email' &&
+        String(defiPreuve!.email || '').trim().toLowerCase() === email &&
+        Boolean(defiPreuve!.verifiedAtMs) &&
+        Boolean(defiPreuve!.verifiedProofHash) &&
+        !defiPreuve!.proofConsumedAtMs &&
+        maintenantPreuve - Number(defiPreuve!.verifiedAtMs) <= SIGNUP_EMAIL_PROOF_TTL_MS &&
+        comparerHashesConstant(
+          hasherPreuveVerificationEmail(otpProofBrut),
+          String(defiPreuve!.verifiedProofHash)
+        );
+      if (!preuveValide) {
+        res.status(403).json({
+          ok: false,
+          code: 'EMAIL_OTP_REQUIRED',
+          requiresEmailVerification: true,
+          error:
+            "Veuillez d'abord vérifier votre adresse courriel avec le code à 6 chiffres à l'étape Sécurité avant de créer votre entreprise.",
+        });
+        return;
+      }
+
       let usernamePropre: string | undefined;
       if (p.username && String(p.username).trim() !== '') {
         const verifUser = seed.validerNomUtilisateur(String(p.username));
@@ -8681,38 +8881,19 @@ async function demarrerServeur(): Promise<void> {
         jeuDonnees.users = jeuDonnees.users.map((u: any) => ({
           ...u,
           createdAt: nowIso,
-          ...(REQUIRE_EMAIL_VERIFICATION && u.id === ownerId
-            ? { emailVerified: false, emailVerifiedAt: null }
+          ...(u.id === ownerId
+            ? { emailVerified: true, emailVerifiedAt: nowIso }
             : {}),
         }));
+      }
+      // Consomme la preuve OTP à usage unique une fois le compte et le dossier créés
+      if (otpChallengeBrut && defisPourInsc[otpChallengeBrut]) {
+        defisPourInsc[otpChallengeBrut].proofConsumedAtMs = Date.now();
+        sauvegarderDefisOtp(defisPourInsc);
       }
       ws.activeCompanyId = compId;
       ws.companies[compId] = jeuDonnees;
       sauvegarderEspaceServeur(ws);
-
-      if (REQUIRE_EMAIL_VERIFICATION) {
-        const envoi = emettreJetonVerifEmailExpress(ownerId, email, true);
-        const corpsVerif = {
-          ok: true,
-          status: 'email_verification_required',
-          requiresEmailVerification: true,
-          email,
-          emailSent: Boolean(envoi.devVerificationUrl),
-          resendCooldownSeconds: envoi.resendCooldownSeconds,
-          expiresInSeconds: envoi.expiresInSeconds,
-          message: `Compte créé ! Un lien de confirmation a été préparé pour ${email}. Confirmez votre adresse avant de vous connecter.`,
-          subscription,
-          pendingPayment,
-          gatewayResponse,
-          quote: devis,
-          ...(envoi.devVerificationUrl ? { devVerificationUrl: envoi.devVerificationUrl } : {}),
-        };
-        if (idempotencyKey) {
-          enregistrerIdempotency(`signup:${idempotencyKey}`, 201, corpsVerif);
-        }
-        res.status(201).json(corpsVerif);
-        return;
-      }
 
       const session = creerSession(req, res, {
         userId: ownerId,
@@ -8862,6 +9043,360 @@ async function demarrerServeur(): Promise<void> {
         resendCooldownSeconds: envoi.resendCooldownSeconds,
         message: msgGenerique,
         ...(envoi.devVerificationUrl ? { devVerificationUrl: envoi.devVerificationUrl } : {}),
+      });
+    });
+
+    // Envoi d'un code OTP à 6 chiffres (valable 15 min) pour l'inscription manuelle (étape 2)
+    app.post('/api/v1/auth/email/envoyer-otp-inscription/', async (req: Request, res: Response) => {
+      const ip = extraireIpCliente(req);
+      const emailNorm = String(req.body?.email || '').trim().toLowerCase();
+      const fullName = String(req.body?.fullName || req.body?.full_name || '').trim().slice(0, 120);
+      const langue = normaliserLangueServeur(req.body?.language);
+
+      if (!emailNorm || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNorm) || emailNorm.length > 254) {
+        res.status(400).json({ ok: false, error: 'Veuillez saisir une adresse courriel valide.' });
+        return;
+      }
+
+      const limIp = verifierLimiteDebit('signup_email_ip', ip, AUTH_RATE_LIMIT_IP_15M);
+      if (!limIp.ok) {
+        res.status(429).json({
+          ok: false,
+          retryAfterSeconds: limIp.retryAfterSeconds,
+          error: 'Trop de demandes depuis cette adresse. Patientez quelques minutes.',
+        });
+        return;
+      }
+      const limEmail = verifierLimiteDebit(
+        'signup_email_addr',
+        emailNorm,
+        SIGNUP_EMAIL_OTP_RATE_LIMIT_EMAIL_15M
+      );
+      if (!limEmail.ok) {
+        res.status(429).json({
+          ok: false,
+          retryAfterSeconds: limEmail.retryAfterSeconds,
+          error: "Trop d'envois pour cette adresse courriel. Patientez quelques minutes.",
+        });
+        return;
+      }
+
+      const ws = await chargerEspaceServeur();
+      const dejaPris = (Object.values(ws.companies || {}) as any[]).some((c) =>
+        (c?.users || []).some((u: any) => String(u.email || '').trim().toLowerCase() === emailNorm)
+      );
+      if (dejaPris) {
+        res.status(409).json({
+          ok: false,
+          code: 'EMAIL_ALREADY_EXISTS',
+          error: 'Un compte utilise déjà cette adresse courriel. Connectez-vous ou utilisez un autre courriel.',
+        });
+        return;
+      }
+
+      const maintenant = Date.now();
+      const defis = chargerDefisOtp();
+      const defiExistant = Object.values(defis).find(
+        (d) =>
+          d.purpose === 'signup_email' &&
+          String(d.email || '').toLowerCase() === emailNorm &&
+          !d.invalidatedAtMs &&
+          !d.usedAtMs &&
+          d.resendAvailableAtMs > maintenant
+      );
+      if (defiExistant) {
+        const restant = Math.max(1, Math.ceil((defiExistant.resendAvailableAtMs - maintenant) / 1000));
+        res.status(429).json({
+          ok: false,
+          code: 'RESEND_COOLDOWN',
+          retryAfterSeconds: restant,
+          challengeId: defiExistant.challengeId,
+          error: `Veuillez patienter ${restant} seconde(s) avant de demander un nouveau code.`,
+        });
+        return;
+      }
+
+      for (const d of Object.values(defis)) {
+        if (
+          d.purpose === 'signup_email' &&
+          String(d.email || '').toLowerCase() === emailNorm &&
+          !d.usedAtMs &&
+          !d.invalidatedAtMs
+        ) {
+          d.invalidatedAtMs = maintenant;
+        }
+      }
+
+      const codeClair = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+      const challengeId = crypto.randomUUID();
+      const salt = crypto.randomBytes(16).toString('hex');
+      const codeHash = hacherCodeOtp(challengeId, salt, codeClair);
+
+      defis[challengeId] = {
+        challengeId,
+        userId: `signup:${emailNorm}`,
+        purpose: 'signup_email',
+        phoneE164: '',
+        email: emailNorm,
+        channel: 'email',
+        destinationMasked: masquerEmailServeur(emailNorm),
+        codeHash,
+        salt,
+        expiresAtMs: maintenant + SIGNUP_EMAIL_OTP_TTL_SECONDS * 1000,
+        attemptsCount: 0,
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        resendAvailableAtMs: maintenant + SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS * 1000,
+        requestIp: ip,
+        createdAtMs: maintenant,
+      };
+      sauvegarderDefisOtp(defis);
+
+      const envoi = await envoyerEmailOtpVerificationServeur({
+        to: emailNorm,
+        recipientName: fullName,
+        code: codeClair,
+        ttlMinutes: Math.floor(SIGNUP_EMAIL_OTP_TTL_SECONDS / 60),
+        language: langue,
+      });
+
+      if (envoi.providerConfigured && !envoi.emailSent) {
+        const maj = chargerDefisOtp();
+        if (maj[challengeId]) {
+          maj[challengeId].invalidatedAtMs = Date.now();
+          sauvegarderDefisOtp(maj);
+        }
+        res.status(502).json({
+          ok: false,
+          error: envoi.error || "Échec de l'envoi du code de vérification.",
+        });
+        return;
+      }
+
+      enregistrerEvenementLimite('signup_email_ip', ip);
+      enregistrerEvenementLimite('signup_email_addr', emailNorm);
+
+      res.json({
+        ok: true,
+        challengeId,
+        email: emailNorm,
+        destinationMasked: masquerEmailServeur(emailNorm),
+        expiresInSeconds: SIGNUP_EMAIL_OTP_TTL_SECONDS,
+        resendCooldownSeconds: SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS,
+        emailSent: envoi.emailSent,
+        providerConfigured: envoi.providerConfigured,
+        message: envoi.emailSent
+          ? `Un code de vérification à 6 chiffres a été envoyé à ${emailNorm}.`
+          : "Aucun fournisseur d'e-mail n'est encore configuré (ajoutez RESEND_API_KEY ou EMAIL_WEBHOOK_URL dans les variables serveur).",
+        ...(!IS_PRODUCTION && !envoi.providerConfigured ? { devCode: codeClair } : {}),
+      });
+    });
+
+    // Validation du code OTP e-mail pour l'inscription manuelle (délivre une preuve à usage unique)
+    app.post('/api/v1/auth/email/verifier-otp-inscription/', async (req: Request, res: Response) => {
+      const challengeId = String(req.body?.challengeId || '').trim();
+      const emailNorm = String(req.body?.email || '').trim().toLowerCase();
+      const code = String(req.body?.code || '').trim();
+
+      if (!challengeId || !emailNorm) {
+        res.status(400).json({ ok: false, error: 'Demande de vérification incomplète.' });
+        return;
+      }
+
+      const defisPre = chargerDefisOtp();
+      const defiPre = defisPre[challengeId];
+      if (
+        !defiPre ||
+        defiPre.purpose !== 'signup_email' ||
+        String(defiPre.email || '').trim().toLowerCase() !== emailNorm
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: 'Code de vérification introuvable pour cette adresse courriel.',
+        });
+        return;
+      }
+
+      const verif = validerDefiOtpServeur({
+        challengeId,
+        code,
+        purpose: 'signup_email',
+      });
+      if (!verif.ok) {
+        res.status(verif.status).json({ ok: false, error: verif.error });
+        return;
+      }
+
+      const proof = crypto.randomBytes(24).toString('base64url');
+      const nowMs = Date.now();
+      const defisMaj = chargerDefisOtp();
+      if (defisMaj[challengeId]) {
+        defisMaj[challengeId].verifiedAtMs = nowMs;
+        defisMaj[challengeId].verifiedProofHash = hasherPreuveVerificationEmail(proof);
+        sauvegarderDefisOtp(defisMaj);
+      }
+
+      res.json({
+        ok: true,
+        email: emailNorm,
+        emailVerified: true,
+        challengeId,
+        emailVerificationProof: proof,
+        message: 'Adresse courriel vérifiée avec succès.',
+      });
+    });
+
+    // Envoi et validation OTP à 6 chiffres pour un compte existant bloqué (emailVerified === false)
+    app.post('/api/v1/auth/email/envoyer-otp-compte/', async (req: Request, res: Response) => {
+      const ip = extraireIpCliente(req);
+      const emailNorm = String(req.body?.email || '').trim().toLowerCase();
+      const langue = normaliserLangueServeur(req.body?.language);
+      if (!emailNorm || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNorm)) {
+        res.status(400).json({ ok: false, error: 'Veuillez saisir une adresse courriel valide.' });
+        return;
+      }
+      const limIp = verifierLimiteDebit('verify_email_ip', ip, AUTH_RATE_LIMIT_IP_15M);
+      if (!limIp.ok) {
+        res.status(429).json({
+          ok: false,
+          retryAfterSeconds: limIp.retryAfterSeconds,
+          error: 'Trop de demandes. Patientez quelques minutes.',
+        });
+        return;
+      }
+      const ws = await chargerEspaceServeur();
+      let cible: any = null;
+      for (const comp of Object.values<any>(ws.companies || {})) {
+        const match = (comp?.users || []).find(
+          (u: any) => String(u.email || '').trim().toLowerCase() === emailNorm && u.active !== false
+        );
+        if (match) {
+          cible = match;
+          break;
+        }
+      }
+      if (!cible || cible.emailVerified !== false) {
+        res.json({
+          ok: true,
+          resendCooldownSeconds: SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS,
+          message:
+            "Si un compte en attente de vérification correspond à cette adresse, un code à 6 chiffres vient d'être envoyé.",
+        });
+        return;
+      }
+
+      const maintenant = Date.now();
+      const defis = chargerDefisOtp();
+      const defiExistant = Object.values(defis).find(
+        (d) =>
+          d.purpose === 'verify_email_account' &&
+          d.userId === cible.id &&
+          !d.invalidatedAtMs &&
+          !d.usedAtMs &&
+          d.resendAvailableAtMs > maintenant
+      );
+      if (defiExistant) {
+        const restant = Math.max(1, Math.ceil((defiExistant.resendAvailableAtMs - maintenant) / 1000));
+        res.status(429).json({
+          ok: false,
+          retryAfterSeconds: restant,
+          challengeId: defiExistant.challengeId,
+          error: `Veuillez patienter ${restant} seconde(s) avant de demander un nouveau code.`,
+        });
+        return;
+      }
+
+      const codeClair = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+      const challengeId = crypto.randomUUID();
+      const salt = crypto.randomBytes(16).toString('hex');
+      const codeHash = hacherCodeOtp(challengeId, salt, codeClair);
+
+      defis[challengeId] = {
+        challengeId,
+        userId: cible.id,
+        purpose: 'verify_email_account',
+        phoneE164: '',
+        email: emailNorm,
+        channel: 'email',
+        destinationMasked: masquerEmailServeur(emailNorm),
+        codeHash,
+        salt,
+        expiresAtMs: maintenant + SIGNUP_EMAIL_OTP_TTL_SECONDS * 1000,
+        attemptsCount: 0,
+        maxAttempts: OTP_MAX_ATTEMPTS,
+        resendAvailableAtMs: maintenant + SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS * 1000,
+        requestIp: ip,
+        createdAtMs: maintenant,
+      };
+      sauvegarderDefisOtp(defis);
+
+      const envoi = await envoyerEmailOtpVerificationServeur({
+        to: emailNorm,
+        recipientName: String(cible.name || ''),
+        code: codeClair,
+        ttlMinutes: Math.floor(SIGNUP_EMAIL_OTP_TTL_SECONDS / 60),
+        language: langue,
+      });
+
+      enregistrerEvenementLimite('verify_email_ip', ip);
+      res.json({
+        ok: true,
+        challengeId,
+        email: emailNorm,
+        expiresInSeconds: SIGNUP_EMAIL_OTP_TTL_SECONDS,
+        resendCooldownSeconds: SIGNUP_EMAIL_OTP_COOLDOWN_SECONDS,
+        emailSent: envoi.emailSent,
+        providerConfigured: envoi.providerConfigured,
+        message: envoi.emailSent
+          ? `Un code à 6 chiffres a été envoyé à ${emailNorm}.`
+          : "Aucun fournisseur d'e-mail n'est encore configuré (ajoutez RESEND_API_KEY ou EMAIL_WEBHOOK_URL).",
+        ...(!IS_PRODUCTION && !envoi.providerConfigured ? { devCode: codeClair } : {}),
+      });
+    });
+
+    app.post('/api/v1/auth/email/verifier-code/', async (req: Request, res: Response) => {
+      const challengeId = String(req.body?.challengeId || '').trim();
+      const emailNorm = String(req.body?.email || '').trim().toLowerCase();
+      const code = String(req.body?.code || '').trim();
+
+      const defisPre = chargerDefisOtp();
+      const defiPre = defisPre[challengeId];
+      if (
+        !defiPre ||
+        defiPre.purpose !== 'verify_email_account' ||
+        String(defiPre.email || '').trim().toLowerCase() !== emailNorm
+      ) {
+        res.status(400).json({ ok: false, error: 'Code de vérification introuvable.' });
+        return;
+      }
+
+      const verif = validerDefiOtpServeur({
+        challengeId,
+        code,
+        purpose: 'verify_email_account',
+      });
+      if (!verif.ok) {
+        res.status(verif.status).json({ ok: false, error: verif.error });
+        return;
+      }
+
+      const ws = await chargerEspaceServeur();
+      const nowIso = new Date().toISOString();
+      for (const comp of Object.values<any>(ws.companies || {})) {
+        if (Array.isArray(comp?.users)) {
+          comp.users = comp.users.map((u: any) =>
+            u.id === verif.defi.userId || String(u.email || '').toLowerCase() === emailNorm
+              ? { ...u, emailVerified: true, emailVerifiedAt: nowIso }
+              : u
+          );
+        }
+      }
+      sauvegarderEspaceServeur(ws);
+
+      res.json({
+        ok: true,
+        email: emailNorm,
+        emailVerified: true,
+        message: 'Adresse courriel vérifiée ! Vous pouvez maintenant vous connecter.',
       });
     });
 
