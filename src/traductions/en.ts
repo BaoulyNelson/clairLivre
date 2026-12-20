@@ -539,7 +539,7 @@ export const EN: DictionnaireTraduction = {
     expirée: 'Expired',
     actif: 'Active',
     clôturé: 'Closed',
-    gratuit: 'Free',
+    gratuit: 'Free (legacy)',
     essai: 'Free trial',
     en_attente_paiement: 'Awaiting payment',
     expire: 'Expired',

@@ -83,7 +83,6 @@ from .utils_timezone import resoudre_langue_requete
 logger = logging.getLogger("clairlivre.auth")
 
 STATUTS_ADMIN_AUTORISES = {
-    AbonnementEntreprise.Statut.GRATUIT,
     AbonnementEntreprise.Statut.ESSAI,
     AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT,
     AbonnementEntreprise.Statut.ACTIF,
@@ -546,11 +545,15 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
                 has_paid = sub.paiements.filter(status=PaiementAbonnement.Statut.REUSSI).exists()
                 prev_st = sub.status
                 if sub.plan_code == "gratuit_limite":
-                    sub.status = AbonnementEntreprise.Statut.GRATUIT
-                elif sub.trial_end_at and sub.trial_end_at > maintenant:
-                    sub.status = AbonnementEntreprise.Statut.ESSAI
+                    sub.status = (
+                        AbonnementEntreprise.Statut.ESSAI
+                        if sub.trial_end_at and sub.trial_end_at > maintenant
+                        else AbonnementEntreprise.Statut.EXPIRE
+                    )
                 elif has_paid and sub.current_period_end and sub.current_period_end > maintenant:
                     sub.status = AbonnementEntreprise.Statut.ACTIF
+                elif sub.trial_end_at and sub.trial_end_at > maintenant:
+                    sub.status = AbonnementEntreprise.Statut.ESSAI
                 else:
                     sub.status = AbonnementEntreprise.Statut.EXPIRE
                 sub.save(update_fields=["status", "updated_at"])
@@ -782,7 +785,11 @@ class PlateformeAdminEntrepriseAbonnementView(APIView):
 
         nouveau_statut = (body.get("status") or "").strip()
         if nouveau_statut:
-            if nouveau_statut not in STATUTS_ADMIN_AUTORISES:
+            statut_gratuit_historique_inaltere = (
+                nouveau_statut == AbonnementEntreprise.Statut.GRATUIT
+                and abonnement.status == AbonnementEntreprise.Statut.GRATUIT
+            )
+            if nouveau_statut not in STATUTS_ADMIN_AUTORISES and not statut_gratuit_historique_inaltere:
                 return Response({"detail": "Statut d'abonnement invalide."}, status=status.HTTP_400_BAD_REQUEST)
             if (
                 nouveau_statut == AbonnementEntreprise.Statut.ESSAI

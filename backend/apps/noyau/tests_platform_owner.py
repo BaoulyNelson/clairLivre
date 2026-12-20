@@ -305,6 +305,13 @@ class PlatformConsoleGovernanceTests(APITestCase):
         res_no_reason = self.client.patch(url, {"status": "gratuit", "reason": ""}, format="json")
         self.assertEqual(res_no_reason.status_code, 400)
 
+        res_gratuit_non_autorise = self.client.patch(
+            url,
+            {"status": "gratuit", "reason": "Attribution gratuite"},
+            format="json",
+        )
+        self.assertEqual(res_gratuit_non_autorise.status_code, 400)
+
         # Prolongation d'essai interdite hors statut essai
         res_bad_trial = self.client.patch(url, {"extendTrialDays": 14, "reason": "Extension test"}, format="json")
         self.assertEqual(res_bad_trial.status_code, 400)
@@ -334,6 +341,56 @@ class PlatformConsoleGovernanceTests(APITestCase):
         self.assertEqual(res_ok.status_code, 200)
         self.assertEqual(res_ok.data["company"]["subscription"]["status"], "actif")
         self.assertTrue(AuditPlateforme.objects.filter(company_id=str(self.entreprise.id)).exists())
+
+    def test_reactivating_limited_trial_uses_its_saved_expiry(self):
+        from apps.noyau.models import AbonnementEntreprise
+        from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
+
+        plan = next(plan for plan in assurer_forfaits_par_defaut() if plan.code == "gratuit_limite")
+        now = timezone.now()
+        trial_end = now + timedelta(days=1)
+        subscription = AbonnementEntreprise.objects.create(
+            entreprise=self.entreprise,
+            plan=plan,
+            plan_code=plan.code,
+            plan_name_snapshot=plan.name,
+            status=AbonnementEntreprise.Statut.SUSPENDU,
+            modality=AbonnementEntreprise.Modalite.GRATUIT,
+            billing_cycle=AbonnementEntreprise.Frequence.AUCUN,
+            trial_days_snapshot=7,
+            trial_start_at=now - timedelta(days=6),
+            trial_end_at=trial_end,
+            current_period_end=trial_end,
+        )
+        url = f"/api/v1/noyau/plateforme-admin/entreprises/{self.entreprise.id}/abonnement/"
+
+        response_active_trial = self.client.patch(
+            url,
+            {"action": "reactivate", "reason": "Réactivation de l'essai"},
+            format="json",
+        )
+        self.assertEqual(response_active_trial.status_code, 200)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.status, AbonnementEntreprise.Statut.ESSAI)
+
+        response_suspend = self.client.patch(
+            url,
+            {"action": "suspend", "reason": "Suspension de contrôle"},
+            format="json",
+        )
+        self.assertEqual(response_suspend.status_code, 200)
+        subscription.trial_end_at = timezone.now() - timedelta(minutes=1)
+        subscription.current_period_end = subscription.trial_end_at
+        subscription.save(update_fields=["trial_end_at", "current_period_end"])
+
+        response_expired_trial = self.client.patch(
+            url,
+            {"action": "reactivate", "reason": "Réactivation après échéance"},
+            format="json",
+        )
+        self.assertEqual(response_expired_trial.status_code, 200)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.status, AbonnementEntreprise.Statut.EXPIRE)
 
     def test_platform_subscription_initialization_uses_configured_free_trial(self):
         from apps.noyau.models import AbonnementEntreprise

@@ -540,7 +540,7 @@ export const FR = {
     expirée: 'Expirée',
     actif: 'Actif',
     clôturé: 'Clôturé',
-    gratuit: 'Gratuit',
+    gratuit: 'Gratuit (historique)',
     essai: 'Essai gratuit',
     en_attente_paiement: 'En attente de paiement',
     expire: 'Expiré',

@@ -907,7 +907,12 @@ def _restaurer_statut_apres_annulation_attente(abonnement: AbonnementEntreprise,
     abonnement.pending_upgrade_plan_code = ""
     abonnement.pending_upgrade_cycle = ""
     if abonnement.status == AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT:
-        if _est_forfait_gratuit(abonnement):
+        if abonnement.plan_code == "gratuit_limite":
+            if abonnement.trial_end_at and abonnement.trial_end_at > now:
+                abonnement.status = AbonnementEntreprise.Statut.ESSAI
+            else:
+                abonnement.status = AbonnementEntreprise.Statut.EXPIRE
+        elif _est_forfait_gratuit(abonnement):
             abonnement.status = AbonnementEntreprise.Statut.GRATUIT
         elif abonnement.trial_end_at and abonnement.trial_end_at > now:
             abonnement.status = AbonnementEntreprise.Statut.ESSAI

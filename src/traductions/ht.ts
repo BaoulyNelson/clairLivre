@@ -539,7 +539,7 @@ export const HT: DictionnaireTraduction = {
     expirée: 'Ekspire',
     actif: 'Aktif',
     clôturé: 'Fèmen',
-    gratuit: 'Gratis',
+    gratuit: 'Gratis (ansyen)',
     essai: 'Esè gratis',
     en_attente_paiement: 'Ap tann peman',
     expire: 'Ekspire',

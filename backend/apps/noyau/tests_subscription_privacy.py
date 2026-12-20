@@ -17,6 +17,7 @@ from apps.noyau.services_abonnement import (
     est_abonnement_entreprise_verrouille,
     envoyer_email_bienvenue_entreprise,
     obtenir_alerte_pre_expiration,
+    _restaurer_statut_apres_annulation_attente,
 )
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
@@ -206,6 +207,21 @@ class MonAbonnementPrivacyTests(APITestCase):
             action="essai_expire",
         )
         self.assertIn("1 jour expirée", history.reason)
+
+    def test_restoring_free_limited_without_trial_deadline_expires_instead_of_granting_free_access(self):
+        self.abonnement.plan_code = "gratuit_limite"
+        self.abonnement.status = AbonnementEntreprise.Statut.EN_ATTENTE_PAIEMENT
+        self.abonnement.modality = AbonnementEntreprise.Modalite.GRATUIT
+        self.abonnement.trial_end_at = None
+        self.abonnement.current_period_end = None
+        self.abonnement.save()
+        self.paiement.status = PaiementAbonnement.Statut.ECHOUE
+        self.paiement.save(update_fields=["status"])
+
+        _restaurer_statut_apres_annulation_attente(self.abonnement, timezone.now())
+
+        self.abonnement.refresh_from_db()
+        self.assertEqual(self.abonnement.status, AbonnementEntreprise.Statut.EXPIRE)
 
     @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
     def test_company_welcome_email_includes_expiry_and_is_sent_once(self):

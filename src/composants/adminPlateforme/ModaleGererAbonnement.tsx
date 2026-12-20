@@ -381,7 +381,9 @@ export function ModaleGererAbonnement({
                     >
                       <option value="essai">Essai gratuit</option>
                       <option value="actif">Actif payant</option>
-                      <option value="gratuit">Gratuit limité</option>
+                      {status === 'gratuit' && (
+                        <option value="gratuit" disabled>Gratuit (historique)</option>
+                      )}
                       <option value="en_attente_paiement">En attente paiement</option>
                       <option value="expire">Expiré</option>
                       <option value="annule">Annulé</option>
