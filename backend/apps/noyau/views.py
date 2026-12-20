@@ -69,6 +69,7 @@ from .models import (
     TauxChange,
     TauxTaxe,
 )
+from .isolation import MixinIsolationEntreprise
 from .permissions import (
     ROLES_ADMINISTRATION,
     ROLES_COMPTABILITE,
@@ -369,16 +370,15 @@ class DemandeContactView(APIView):
         )
 
 
-class BaseEntrepriseViewSet(viewsets.ModelViewSet):
+class BaseEntrepriseViewSet(MixinIsolationEntreprise, viewsets.ModelViewSet):
     """Isole systématiquement les requêtes et créations sur l'entreprise active."""
 
     permission_classes = [EstMembreEntreprise]
 
-    def get_queryset(self):
-        return super().get_queryset().filter(entreprise=self.request.membre_entreprise.entreprise)
-
     def perform_create(self, serializer):
-        instance = serializer.save(entreprise=self.request.membre_entreprise.entreprise)
+        self._verifier_permission_isolation()
+        entreprise = self.obtenir_entreprise_active()
+        instance = serializer.save(entreprise=entreprise)
         self._journaliser_piece("création", instance)
 
     def perform_update(self, serializer):
@@ -2191,14 +2191,11 @@ class DeclarationTaxeViewSet(BaseEntrepriseViewSet):
         synchroniser_entreprise_snapshot_depuis_sql(entreprise, supprimer_cles={"taxDeclarations": {id_suppr}})
 
 
-class JournalAuditViewSet(viewsets.ReadOnlyModelViewSet):
+class JournalAuditViewSet(MixinIsolationEntreprise, viewsets.ReadOnlyModelViewSet):
     queryset = JournalAudit.objects.all()
     serializer_class = JournalAuditSerializer
     permission_classes = [EstMembreEntreprise]
     roles_autorises = ROLES_COMPTABILITE_ET_EXTERNE
-
-    def get_queryset(self):
-        return super().get_queryset().filter(entreprise=self.request.membre_entreprise.entreprise)
 
     @action(detail=False, methods=["get"], url_path="verifier-integrite")
     def verifier_integrite(self, request):

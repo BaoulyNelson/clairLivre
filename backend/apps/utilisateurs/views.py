@@ -31,6 +31,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.noyau.compat_schema import message_erreur_schema_mysql
 from apps.noyau.devises import normaliser_code_devise
+from apps.noyau.isolation import MixinIsolationEntreprise
 from apps.noyau.models import Entreprise, EspaceSnapshot, JournalAudit, PeriodeFiscale, PlateformeConfig
 from apps.noyau.packs_pays import resoudre_geo_depuis_requete, resoudre_pack_pays
 from apps.noyau.serializers import AbonnementEntrepriseSerializer, PaiementAbonnementSerializer
@@ -3192,7 +3193,7 @@ def _verifier_limite_utilisateurs_entreprise(entreprise: Entreprise) -> None:
                 )
 
 
-class MembreEntrepriseViewSet(viewsets.ModelViewSet):
+class MembreEntrepriseViewSet(MixinIsolationEntreprise, viewsets.ModelViewSet):
     queryset = MembreEntreprise.objects.select_related("utilisateur")
     serializer_class = MembreEntrepriseSerializer
     permission_classes = [PeutGererEquipe]
@@ -3201,10 +3202,7 @@ class MembreEntrepriseViewSet(viewsets.ModelViewSet):
         return (
             super()
             .get_queryset()
-            .filter(
-                entreprise=self.request.membre_entreprise.entreprise,
-                is_active=True,
-            )
+            .filter(is_active=True)
             .order_by("joined_at", "id")
         )
 
@@ -3458,13 +3456,10 @@ class AdminReinitialiserMotDePasseMembreView(APIView):
         )
 
 
-class InvitationViewSet(viewsets.ModelViewSet):
+class InvitationViewSet(MixinIsolationEntreprise, viewsets.ModelViewSet):
     queryset = InvitationUtilisateur.objects.all()
     serializer_class = InvitationSerializer
     permission_classes = [PeutGererEquipe]
-
-    def get_queryset(self):
-        return super().get_queryset().filter(entreprise=self.request.membre_entreprise.entreprise)
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
