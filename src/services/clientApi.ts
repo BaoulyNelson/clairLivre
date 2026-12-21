@@ -454,6 +454,7 @@ async function appelApi<T>(
   if (
     !reponse.ok &&
     typeof window !== 'undefined' &&
+    !chemin.includes('/api/v1/abonnements/mon-espace') &&
     (reponse.status === 402 ||
       (data &&
         typeof data === 'object' &&

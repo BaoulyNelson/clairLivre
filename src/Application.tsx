@@ -131,12 +131,15 @@ export default function Application() {
     });
   }, [plateforme.logoDataUrl]);
 
-  // Réagir immédiatement à un refus serveur HTTP 402 (échéance J+0)
+  // Réagir immédiatement à un refus serveur HTTP 402 (échéance J+0), avec anti-rafale
   useEffect(() => {
+    let dernierRefreshMs = 0;
     const onSubExpired = () => {
-      if (isAuthenticated && !estSuperuserSansDossier) {
-        void rafraichirMonAbonnement();
-      }
+      if (!isAuthenticated || estSuperuserSansDossier) return;
+      const maintenant = Date.now();
+      if (maintenant - dernierRefreshMs < 3000) return;
+      dernierRefreshMs = maintenant;
+      void rafraichirMonAbonnement();
     };
     window.addEventListener('clairlivre:subscription-expired', onSubExpired);
     return () => window.removeEventListener('clairlivre:subscription-expired', onSubExpired);

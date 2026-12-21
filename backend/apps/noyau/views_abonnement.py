@@ -179,6 +179,7 @@ class MonAbonnementView(APIView):
     """Lecture complète de l'abonnement actif, alerte pré-expiration, paiements et historique."""
 
     permission_classes = [EstMembreEntreprise]
+    autoriser_si_abonnement_expire = True
 
     def get(self, request):
         entreprise, membre = _resoudre_entreprise_et_membre(request)

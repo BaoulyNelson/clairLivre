@@ -6,7 +6,7 @@
 
 import { create } from 'zustand';
 import { ajouterJournalAuditScelle, identifiantSuivantMoteur } from '../moteur/moteurComptable';
-import { clientApi, definirContexteApi } from '../services/clientApi';
+import { clientApi, definirContexteApi, type ReponseMonAbonnementApi } from '../services/clientApi';
 import {
   CONFIG_PLATEFORME_DEFAUT,
   creerEspaceVide,
@@ -59,6 +59,8 @@ function obtenirEmailUtilisateurDansEspace(ws: InstantaneEspace, userId: string)
   const sansEntreprise = (ws.unattachedUsers || []).find((u) => u.id === userId);
   return sansEntreprise?.email ? sansEntreprise.email.trim().toLowerCase() : '';
 }
+
+let promesseRafraichirAbonnementEnCours: Promise<ReponseMonAbonnementApi | null> | null = null;
 
 function trouverMembreDansEntreprise(
   comp: DossierEntreprise | undefined,
@@ -1486,36 +1488,45 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
 
     rafraichirMonAbonnement: async () => {
       if (get().mustChangePassword) return null;
-      try {
-        const res = await clientApi.chargerMonAbonnement();
-        if (res.ok) {
-          set((s) => {
-            const comp = s.workspace.companies[s.workspace.activeCompanyId];
-            if (!comp) return { subscriptionSummary: res };
-            const compMaj = {
-              ...comp,
-              ...(res.subscription ? { subscription: res.subscription } : {}),
-              payments: res.payments || comp.payments || [],
-              subscriptionHistory: res.history || comp.subscriptionHistory || [],
-            };
-            return {
-              subscriptionSummary: res,
-              workspace: {
-                ...s.workspace,
-                plans: res.plans && res.plans.length > 0 ? res.plans : s.workspace.plans,
-                companies: {
-                  ...s.workspace.companies,
-                  [s.workspace.activeCompanyId]: compMaj,
-                },
-              },
-            };
-          });
-          return res;
-        }
-      } catch {
-        // Ignorer en cas d'erreur réseau transitoire
+      if (promesseRafraichirAbonnementEnCours) {
+        return promesseRafraichirAbonnementEnCours;
       }
-      return null;
+      const promesse = (async () => {
+        try {
+          const res = await clientApi.chargerMonAbonnement();
+          if (res.ok) {
+            set((s) => {
+              const comp = s.workspace.companies[s.workspace.activeCompanyId];
+              if (!comp) return { subscriptionSummary: res };
+              const compMaj = {
+                ...comp,
+                ...(res.subscription ? { subscription: res.subscription } : {}),
+                payments: res.payments || comp.payments || [],
+                subscriptionHistory: res.history || comp.subscriptionHistory || [],
+              };
+              return {
+                subscriptionSummary: res,
+                workspace: {
+                  ...s.workspace,
+                  plans: res.plans && res.plans.length > 0 ? res.plans : s.workspace.plans,
+                  companies: {
+                    ...s.workspace.companies,
+                    [s.workspace.activeCompanyId]: compMaj,
+                  },
+                },
+              };
+            });
+            return res;
+          }
+        } catch {
+          // Ignorer en cas d'erreur réseau transitoire
+        } finally {
+          promesseRafraichirAbonnementEnCours = null;
+        }
+        return null;
+      })();
+      promesseRafraichirAbonnementEnCours = promesse;
+      return promesse;
     },
 
     rafraichirMesInvitations: async () => {
