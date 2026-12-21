@@ -888,11 +888,20 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                 className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 ${
                   enModeConsolePlateforme
                     ? 'bg-emerald-600 text-white'
-                    : 'bg-slate-900 dark:bg-slate-700 text-white'
+                    : entreprise?.settings.logoDataUrl
+                      ? 'bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600'
+                      : 'bg-slate-900 dark:bg-slate-700 text-white'
                 }`}
               >
                 {enModeConsolePlateforme ? (
                   <ShieldCheck className="w-4 h-4" />
+                ) : entreprise?.settings.logoDataUrl ? (
+                  <img
+                    src={entreprise.settings.logoDataUrl}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full rounded-md object-contain p-0.5"
+                  />
                 ) : (
                   <Building2 className="w-4 h-4" />
                 )}
@@ -961,7 +970,16 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                                   : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                               }`}
                             >
-                              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              {comp.settings.logoDataUrl ? (
+                                <img
+                                  src={comp.settings.logoDataUrl}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className="w-4 h-4 rounded object-contain bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 shrink-0"
+                                />
+                              ) : (
+                                <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              )}
                               <span className="truncate flex-1">{comp.settings.name}</span>
                               {estActive && <Check className="w-3.5 h-3.5 shrink-0" />}
                             </button>
