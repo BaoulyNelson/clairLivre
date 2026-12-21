@@ -1,3 +1,5 @@
+import io
+import urllib.error
 from unittest.mock import patch
 
 from django.test import override_settings
@@ -55,3 +57,28 @@ class GeminiRuntimeAssistantTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["answer"], "Repons an kreyòl")
         self.assertIn("kreyòl ayisyen", mock_call.call_args.kwargs["system_instruction"])
+
+    def test_upstream_unavailable_error_explains_temporary_gemini_failure(self):
+        upstream_error = urllib.error.HTTPError(
+            "https://generativelanguage.googleapis.com/",
+            503,
+            "Service Unavailable",
+            None,
+            io.BytesIO(
+                b'{"error":{"status":"UNAVAILABLE","message":"This model is currently experiencing high demand."}}'
+            ),
+        )
+        with (
+            patch("apps.noyau.views_assistant._appeler_gemini_rest", side_effect=upstream_error),
+            patch("apps.noyau.views_assistant.time.sleep"),
+        ):
+            response = self.client.post(
+                "/api/v1/assistant/question/",
+                {"question": "Quels clients me doivent le plus ?", "history": []},
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data["code"], "GEMINI_TEMPORARILY_UNAVAILABLE")
+        self.assertIn("temporairement saturé", response.data["error"])
+        self.assertEqual(response["Retry-After"], "60")

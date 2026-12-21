@@ -686,6 +686,19 @@ class AssistantComptableView(APIView):
                 },
                 status=status.HTTP_502_BAD_GATEWAY,
             )
+        if last_status in {500, 502, 503, 504} or "UNAVAILABLE" in last_body:
+            return Response(
+                {
+                    "ok": False,
+                    "code": "GEMINI_TEMPORARILY_UNAVAILABLE",
+                    "error": (
+                        "Gemini est temporairement saturé ou indisponible. Réessayez dans quelques minutes. "
+                        "Si le problème persiste, vérifiez le quota et l’état du service dans Google AI Studio."
+                    ),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                headers={"Retry-After": "60"},
+            )
         return Response(
             {
                 "ok": False,
