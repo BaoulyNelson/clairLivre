@@ -79,6 +79,8 @@ class Utilisateur(AbstractUser):
     must_change_password = models.BooleanField(default=False)
     credential_version = models.PositiveIntegerField(default=0)
     preferred_language = models.CharField(max_length=8, blank=True, default="")
+    has_used_free_trial = models.BooleanField(default=False, db_index=True)
+    free_trial_used_at = models.DateTimeField(null=True, blank=True)
     last_active_company = models.ForeignKey(Entreprise, null=True, blank=True, on_delete=models.SET_NULL)
 
     USERNAME_FIELD = "email"

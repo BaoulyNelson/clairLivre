@@ -941,4 +941,32 @@ class DonPlateforme(models.Model):
         return f"{self.transaction_reference} — {self.amount_cents} {self.currency} ({self.status})"
 
 
+class RegistreEmpreinteEssai(models.Model):
+    """Registre permanent d'empreintes hachées empêchant de relancer un essai gratuit après suppression ou transfert."""
+
+    class TypeEmpreinte(models.TextChoices):
+        ENTREPRISE = "company", "Entreprise"
+        PROPRIETAIRE = "owner_user", "Compte propriétaire"
+        EMAIL = "email", "Adresse e-mail canonique"
+        TELEPHONE = "phone", "Téléphone E.164"
+        GOOGLE_SUB = "google_sub", "Identifiant Google"
+        NIF = "nif", "Identifiant fiscal (NIF)"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    fingerprint_hash = models.CharField(max_length=64, unique=True, db_index=True)
+    fingerprint_type = models.CharField(max_length=24, choices=TypeEmpreinte.choices, db_index=True)
+    first_trial_at = models.DateTimeField(default=timezone.now)
+    source_company_id = models.CharField(max_length=64, blank=True, default="")
+    source_user_id = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Empreinte d'essai gratuit"
+        verbose_name_plural = "Registre des empreintes d'essai gratuit"
+        ordering = ["-first_trial_at"]
+
+    def __str__(self) -> str:
+        return f"{self.fingerprint_type}:{self.fingerprint_hash[:12]}"
+
+
 

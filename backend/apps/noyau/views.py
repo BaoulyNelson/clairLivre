@@ -1245,6 +1245,7 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
                     or getattr(request.user, "username", ""),
                     customer_email=getattr(request.user, "email", "") or "",
                     idempotency_key=idempotency_key,
+                    utilisateur=request.user,
                 )
                 request.user.last_active_company = entreprise
                 request.user.save(update_fields=["last_active_company"])

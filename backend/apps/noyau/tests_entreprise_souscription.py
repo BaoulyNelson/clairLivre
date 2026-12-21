@@ -103,3 +103,101 @@ class CreationEntrepriseSouscriptionTests(APITestCase):
         self.assertFalse(
             Entreprise.objects.filter(name="Entreprise sans second essai").exists()
         )
+
+    def test_owner_remains_blocked_after_deleting_first_trial_company(self):
+        first = self._creer_entreprise(
+            "Première entreprise essai",
+            nif="123-456-789-0",
+            planCode="gratuit_limite",
+            modality="gratuit",
+            billingCycle="aucun",
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.has_used_free_trial)
+        self.assertIsNotNone(self.owner.free_trial_used_at)
+
+        Entreprise.objects.filter(pk=first.data["companyId"]).delete()
+
+        second = self._creer_entreprise(
+            "Deuxième entreprise après suppression",
+            planCode="gratuit_limite",
+            modality="gratuit",
+            billingCycle="aucun",
+        )
+        self.assertEqual(second.status_code, 403)
+        self.assertFalse(
+            Entreprise.objects.filter(name="Deuxième entreprise après suppression").exists()
+        )
+
+    def test_other_user_with_same_nif_cannot_reuse_free_trial(self):
+        first = self._creer_entreprise(
+            "Société NIF Unique",
+            nif="HT-998877-66",
+            planCode="gratuit_limite",
+            modality="gratuit",
+            billingCycle="aucun",
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+
+        other_user = Utilisateur.objects.create_user(
+            email="other.owner@audit.test",
+            password="OtherOwner!2026",
+            full_name="Other Owner",
+        )
+        other_client = APIClient()
+        other_client.force_authenticate(user=other_user)
+        second = other_client.post(
+            "/api/v1/noyau/entreprises/",
+            {
+                "name": "Clone NIF",
+                "primaryCurrency": "USD",
+                "nif": "ht 99887766",
+                "planCode": "gratuit_limite",
+                "modality": "gratuit",
+                "billingCycle": "aucun",
+            },
+            format="json",
+        )
+        self.assertEqual(second.status_code, 403)
+
+    def test_invited_collaborator_keeps_own_free_trial(self):
+        first = self._creer_entreprise(
+            "Entreprise Cliente",
+            planCode="gratuit_limite",
+            modality="gratuit",
+            billingCycle="aucun",
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+
+        accountant = Utilisateur.objects.create_user(
+            email="accountant.invited@audit.test",
+            password="Accountant!2026",
+            full_name="Accountant Invited",
+        )
+        MembreEntreprise.objects.create(
+            utilisateur=accountant,
+            entreprise_id=first.data["companyId"],
+            role=MembreEntreprise.Role.COMPTABLE_EXTERNE,
+            is_active=True,
+        )
+        accountant.refresh_from_db()
+        self.assertFalse(accountant.has_used_free_trial)
+
+        acc_client = APIClient()
+        acc_client.force_authenticate(user=accountant)
+        own = acc_client.post(
+            "/api/v1/noyau/entreprises/",
+            {
+                "name": "Cabinet du Comptable",
+                "primaryCurrency": "USD",
+                "planCode": "gratuit_limite",
+                "modality": "gratuit",
+                "billingCycle": "aucun",
+            },
+            format="json",
+        )
+        self.assertEqual(own.status_code, 201, own.data)
+        accountant.refresh_from_db()
+        self.assertTrue(accountant.has_used_free_trial)
+

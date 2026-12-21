@@ -48,6 +48,7 @@ from .services_abonnement import (
     assurer_forfaits_par_defaut,
     calculer_devis_souscription,
     capturer_commande_paypal_abonnement,
+    enregistrer_consommation_essai,
     evaluer_eligibilite_essai,
     initialiser_abonnement_gratuit,
     creer_paiement_abonnement_serveur,
@@ -362,6 +363,7 @@ class ChangerAbonnementView(APIView):
             sub.pending_upgrade_plan_code = ""
             sub.pending_upgrade_cycle = ""
             sub.save()
+            enregistrer_consommation_essai(entreprise, utilisateur=request.user, moment=now)
             entreprise.membres.filter(role=MembreEntreprise.Role.PROPRIETAIRE).update(plan_tier="gratuit_limite")
             HistoriqueAbonnement.objects.create(
                 entreprise=entreprise,

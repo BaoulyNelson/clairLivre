@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 import calendar
 import hashlib
+import re
 import secrets
 from typing import Any
 from django.conf import settings
@@ -10,7 +11,7 @@ from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from apps.utilisateurs.models import MembreEntreprise
+from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 from .models import (
     AbonnementEntreprise,
     AuditPlateforme,
@@ -22,6 +23,7 @@ from .models import (
     PaiementAbonnement,
     PlanAbonnement,
     PlateformeConfig,
+    RegistreEmpreinteEssai,
 )
 from .moyens_paiement import obtenir_moyen_paiement
 from .passerelles_paiement import (
@@ -141,12 +143,119 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
     return list(PlanAbonnement.objects.all().order_by("display_order", "code"))
 
 
+def normaliser_email_canonique(email: str | None) -> str:
+    brut = (email or "").strip().lower()
+    if "@" not in brut:
+        return brut
+    local, domaine = brut.split("@", 1)
+    if domaine in {"gmail.com", "googlemail.com"}:
+        local = local.split("+", 1)[0].replace(".", "")
+        domaine = "gmail.com"
+    return f"{local}@{domaine}"
+
+
+def normaliser_nif_comparaison(nif: str | None) -> str:
+    nettoye = re.sub(r"[^A-Z0-9]", "", (nif or "").strip().upper())
+    return nettoye if len(nettoye) >= 5 else ""
+
+
+def _hasher_empreinte_essai(kind: str, valeur: str) -> str:
+    return hashlib.sha256(f"clairlivre:trial:v1:{kind}:{valeur}".encode("utf-8")).hexdigest()
+
+
+def _construire_empreintes_essai(entreprise: Entreprise | None, utilisateur=None) -> list[tuple[str, str]]:
+    empreintes: list[tuple[str, str]] = []
+    if entreprise is not None:
+        if getattr(entreprise, "id", None):
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.ENTREPRISE, _hasher_empreinte_essai("company", str(entreprise.id)))
+            )
+        nif_norm = normaliser_nif_comparaison(getattr(entreprise, "nif", ""))
+        if nif_norm:
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.NIF, _hasher_empreinte_essai("nif", nif_norm))
+            )
+    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
+        if getattr(utilisateur, "id", None):
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.PROPRIETAIRE, _hasher_empreinte_essai("owner_user", str(utilisateur.id)))
+            )
+        email_canon = normaliser_email_canonique(getattr(utilisateur, "email", ""))
+        if email_canon:
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.EMAIL, _hasher_empreinte_essai("email", email_canon))
+            )
+        phone_e164 = (getattr(utilisateur, "phone_e164", "") or "").strip()
+        if phone_e164:
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.TELEPHONE, _hasher_empreinte_essai("phone", phone_e164))
+            )
+        google_sub = (getattr(utilisateur, "google_sub", "") or "").strip()
+        if google_sub:
+            empreintes.append(
+                (RegistreEmpreinteEssai.TypeEmpreinte.GOOGLE_SUB, _hasher_empreinte_essai("google_sub", google_sub))
+            )
+    return empreintes
+
+
+def enregistrer_consommation_essai(
+    entreprise: Entreprise,
+    utilisateur=None,
+    moment=None,
+) -> None:
+    """Marque définitivement le compte propriétaire et le registre d'empreintes hachées."""
+    horodatage = moment or timezone.now()
+    proprietaires: dict[str, Any] = {}
+    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False) and getattr(utilisateur, "id", None):
+        proprietaires[str(utilisateur.id)] = utilisateur
+    if getattr(entreprise, "id", None):
+        for membre in MembreEntreprise.objects.filter(
+            entreprise=entreprise,
+            role=MembreEntreprise.Role.PROPRIETAIRE,
+        ).select_related("utilisateur"):
+            if membre.utilisateur_id and membre.utilisateur is not None:
+                proprietaires[str(membre.utilisateur_id)] = membre.utilisateur
+
+    source_company_id = str(entreprise.id) if getattr(entreprise, "id", None) else ""
+    utilisateurs_liste = list(proprietaires.values())
+    source_user_id = str(utilisateurs_liste[0].id) if utilisateurs_liste else ""
+
+    for prop in utilisateurs_liste:
+        if not getattr(prop, "has_used_free_trial", False):
+            Utilisateur.objects.filter(pk=prop.pk, has_used_free_trial=False).update(
+                has_used_free_trial=True,
+                free_trial_used_at=getattr(prop, "free_trial_used_at", None) or horodatage,
+            )
+            prop.has_used_free_trial = True
+            if not getattr(prop, "free_trial_used_at", None):
+                prop.free_trial_used_at = horodatage
+
+    empreintes = _construire_empreintes_essai(entreprise, None)
+    for prop in utilisateurs_liste:
+        empreintes.extend(_construire_empreintes_essai(None, prop))
+
+    vus: set[str] = set()
+    for fp_type, fp_hash in empreintes:
+        if fp_hash in vus:
+            continue
+        vus.add(fp_hash)
+        RegistreEmpreinteEssai.objects.get_or_create(
+            fingerprint_hash=fp_hash,
+            defaults={
+                "fingerprint_type": fp_type,
+                "first_trial_at": horodatage,
+                "source_company_id": source_company_id,
+                "source_user_id": source_user_id,
+            },
+        )
+
+
 def evaluer_eligibilite_essai(
     entreprise: Entreprise,
     abonnement: AbonnementEntreprise | None,
     utilisateur=None,
 ) -> dict[str, Any]:
-    """Vérifie l'unicité de l'essai pour l'entreprise et le compte propriétaire."""
+    """Vérifie l'unicité de l'essai pour l'entreprise, le NIF et le compte propriétaire."""
     if abonnement is not None and (
         abonnement.trial_start_at is not None
         or abonnement.trial_end_at is not None
@@ -207,6 +316,57 @@ def evaluer_eligibilite_essai(
             "usedAt": used_at.isoformat() if used_at else None,
             "message": "Ce dossier dispose déjà d'un paiement validé et n'est plus éligible à l'essai gratuit.",
         }
+
+    if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
+        if getattr(utilisateur, "has_used_free_trial", False):
+            used_at = getattr(utilisateur, "free_trial_used_at", None)
+            return {
+                "eligible": False,
+                "alreadyUsed": True,
+                "reason": "owner_account_used",
+                "scope": "account",
+                "usedAt": used_at.isoformat() if used_at else None,
+                "message": "Votre compte a déjà utilisé sa période d'essai gratuit unique.",
+            }
+
+    empreintes = _construire_empreintes_essai(entreprise, utilisateur)
+    if empreintes:
+        hashes = [h for _, h in empreintes]
+        entrees_par_hash = {
+            e.fingerprint_hash: e
+            for e in RegistreEmpreinteEssai.objects.filter(fingerprint_hash__in=hashes)
+        }
+        for fp_type, fp_hash in empreintes:
+            entree = entrees_par_hash.get(fp_hash)
+            if not entree:
+                continue
+            used_at = entree.first_trial_at
+            if fp_type == RegistreEmpreinteEssai.TypeEmpreinte.ENTREPRISE:
+                return {
+                    "eligible": False,
+                    "alreadyUsed": True,
+                    "reason": "company_used",
+                    "scope": "company",
+                    "usedAt": used_at.isoformat() if used_at else None,
+                    "message": "Cette entreprise a déjà consommé sa période d'essai gratuit unique.",
+                }
+            if fp_type == RegistreEmpreinteEssai.TypeEmpreinte.NIF:
+                return {
+                    "eligible": False,
+                    "alreadyUsed": True,
+                    "reason": "tax_id_used",
+                    "scope": "account",
+                    "usedAt": used_at.isoformat() if used_at else None,
+                    "message": "Cet identifiant fiscal (NIF) a déjà bénéficié d'un essai gratuit. Souscrivez directement à un forfait payant.",
+                }
+            return {
+                "eligible": False,
+                "alreadyUsed": True,
+                "reason": "owner_account_used",
+                "scope": "account",
+                "usedAt": used_at.isoformat() if used_at else None,
+                "message": "Votre compte a déjà utilisé sa période d'essai gratuit unique. Il est impossible de relancer un nouvel essai gratuit.",
+            }
 
     if utilisateur is not None and getattr(utilisateur, "is_authenticated", False):
         autres_ids = (
@@ -296,6 +456,8 @@ def initialiser_abonnement_gratuit(
     entreprise.membres.filter(role=MembreEntreprise.Role.PROPRIETAIRE).update(
         plan_tier=MembreEntreprise.Formule.GRATUIT_LIMITE
     )
+    if statut == AbonnementEntreprise.Statut.ESSAI:
+        enregistrer_consommation_essai(entreprise, utilisateur=utilisateur, moment=now)
     return abonnement
 
 
@@ -491,6 +653,7 @@ def creer_abonnement_initial_entreprise(
     actor_name: str,
     customer_email: str,
     idempotency_key: str | None = None,
+    utilisateur=None,
 ) -> tuple[AbonnementEntreprise, PaiementAbonnement | None, dict[str, Any]]:
     now = timezone.now()
     devis = calculer_devis_souscription(
@@ -568,6 +731,9 @@ def creer_abonnement_initial_entreprise(
             target_action=PaiementAbonnement.CibleAction.INITIAL,
             idempotency_key=idempotency_key,
         )
+
+    if est_essai:
+        enregistrer_consommation_essai(entreprise, utilisateur=utilisateur, moment=now)
 
     return abonnement, paiement, devis
 
