@@ -9,6 +9,7 @@ from apps.noyau.models import (
     Entreprise,
     HistoriqueAbonnement,
     PaiementAbonnement,
+    PlateformeConfig,
     PlanAbonnement,
 )
 from apps.noyau.services_abonnement import (
@@ -120,10 +121,9 @@ class MonAbonnementPrivacyTests(APITestCase):
             self.assertIn(field, payment)
 
     def test_missing_subscription_starts_the_configured_free_trial(self):
+        PlateformeConfig.objects.create(default_trial_days=1)
         plans = assurer_forfaits_par_defaut()
         plan_gratuit = next(plan for plan in plans if plan.code == "gratuit_limite")
-        plan_gratuit.trial_duration_days = 1
-        plan_gratuit.save(update_fields=["trial_duration_days"])
         company = Entreprise.objects.create(name="Nouvelle entreprise", primary_currency="USD")
         MembreEntreprise.objects.create(
             utilisateur=self.owner,

@@ -75,6 +75,7 @@ from .models import (
     PeriodeFiscale,
     PieceJointe,
     PlateformeConfig,
+    PlanAbonnement,
     RegleAutomatisation,
     TauxChange,
     TauxTaxe,
@@ -481,14 +482,25 @@ class PlateformeConfigView(APIView):
         cfg, _ = PlateformeConfig.objects.get_or_create(id=1)
         serializer = PlateformeConfigSerializer(cfg, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        donnees = serializer.data
-        snap = EspaceSnapshot.objects.filter(id=1).first()
-        if snap and isinstance(snap.payload, dict) and snap.payload:
-            payload_maj = dict(snap.payload)
-            payload_maj["platform"] = donnees
-            snap.payload = payload_maj
-            snap.save(update_fields=["payload", "updated_at"])
+        with transaction.atomic():
+            serializer.save()
+            if "default_currency" in serializer.validated_data:
+                PlanAbonnement.objects.exclude(currency=cfg.default_currency).update(
+                    currency=cfg.default_currency,
+                    updated_at=timezone.now(),
+                )
+            if "default_trial_days" in serializer.validated_data:
+                plan_gratuit = PlanAbonnement.objects.filter(code="gratuit_limite").first()
+                if plan_gratuit and plan_gratuit.trial_duration_days != cfg.default_trial_days:
+                    plan_gratuit.trial_duration_days = cfg.default_trial_days
+                    plan_gratuit.save(update_fields=["trial_duration_days", "updated_at"])
+            donnees = serializer.data
+            snap = EspaceSnapshot.objects.filter(id=1).first()
+            if snap and isinstance(snap.payload, dict) and snap.payload:
+                payload_maj = dict(snap.payload)
+                payload_maj["platform"] = donnees
+                snap.payload = payload_maj
+                snap.save(update_fields=["payload", "updated_at"])
         return Response(donnees)
 
     def patch(self, request):

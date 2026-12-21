@@ -633,8 +633,9 @@ const fr = {
     tauxConversionManuel: 'Taux (1 {{src}} = ? {{dst}})',
     appliquerConversionBtn: 'Appliquer la conversion',
     noteDeviseForfaits:
-      'La devise par défaut définie dans « Identité, logo & Django Admin » s’applique uniquement comme devise initiale suggérée pour les nouveaux dossiers. Chaque forfait gère sa propre devise commerciale afin d’éviter un changement de symbole sans conversion de change et de préserver l’historique (currencySnapshot) des abonnements existants.',
+      'La devise par défaut de « Config & Santé » s’applique aux forfaits du catalogue sans modifier leurs montants numériques. Les abonnements déjà souscrits conservent leur devise et leur tarif enregistrés (currencySnapshot).',
     dureeEssaiJours: "Durée d'essai (jours)",
+    noteDureeEssai: 'Synchronisée avec la durée d’essai par défaut définie dans « Config & Santé ».',
     facturationMensuelle: 'Facturation mensuelle',
     facturationAnnuelle: 'Facturation annuelle',
     essaiGratuitEligible: 'Essai gratuit éligible',
@@ -1438,8 +1439,9 @@ const en: typeof fr = {
     tauxConversionManuel: 'Rate (1 {{src}} = ? {{dst}})',
     appliquerConversionBtn: 'Apply conversion',
     noteDeviseForfaits:
-      'The platform default currency under "Branding, logo & Django Admin" only sets the default suggested currency when creating new companies. Each plan keeps its own commercial currency so prices never silently change symbol without FX conversion and existing subscriptions preserve their currencySnapshot.',
+      'The default currency in "Config & Health" applies to catalog plans without changing their numeric amounts. Existing subscriptions retain their recorded currency and price (currencySnapshot).',
     dureeEssaiJours: 'Trial duration (days)',
+    noteDureeEssai: 'Synced with the default trial duration set in "Config & Health".',
     facturationMensuelle: 'Monthly billing',
     facturationAnnuelle: 'Annual billing',
     essaiGratuitEligible: 'Free trial eligible',
@@ -2243,8 +2245,9 @@ const ht: typeof fr = {
     tauxConversionManuel: 'To (1 {{src}} = ? {{dst}})',
     appliquerConversionBtn: 'Aplike konvèsyon an',
     noteDeviseForfaits:
-      'Deviz pa defo nan « Idantite, logo ak Django Admin » sèvi sèlman kòm deviz sijere lè w ap kreye nouvo antrepriz. Chak fòfè kenbe pwòp deviz pa l pou evite yon chanjman senbòl san konvèsyon chanj epi pou pwoteje currencySnapshot abònman ki egziste deja yo.',
+      'Deviz pa defo nan « Konfigirasyon ak Sante » aplike pou fòfè yo san li pa chanje kantite nimerik yo. Abònman ki deja fèt yo kenbe deviz ak pri ki te anrejistre yo (currencySnapshot).',
     dureeEssaiJours: 'Dire esè a (jou)',
+    noteDureeEssai: 'Li senkronize ak dire esè pa defo ki nan « Konfigirasyon ak Sante ».',
     facturationMensuelle: 'Faktirasyon chak mwa',
     facturationAnnuelle: 'Faktirasyon chak ane',
     essaiGratuitEligible: 'Elijib pou esè gratis',
@@ -3048,8 +3051,9 @@ const es: typeof fr = {
     tauxConversionManuel: 'Tasa (1 {{src}} = ? {{dst}})',
     appliquerConversionBtn: 'Aplicar conversión',
     noteDeviseForfaits:
-      'La moneda predeterminada en «Identidad, logo y Django Admin» solo define la moneda sugerida al crear nuevas empresas. Cada plan conserva su propia moneda comercial para evitar cambios de símbolo sin conversión cambiaria y preservar el currencySnapshot de las suscripciones existentes.',
+      'La moneda predeterminada de « Configuración y salud » se aplica a los planes del catálogo sin cambiar sus importes numéricos. Las suscripciones existentes conservan la moneda y el precio registrados (currencySnapshot).',
     dureeEssaiJours: 'Duración de prueba (días)',
+    noteDureeEssai: 'Sincronizada con la duración de prueba predeterminada definida en « Configuración y salud ».',
     facturationMensuelle: 'Facturación mensual',
     facturationAnnuelle: 'Facturación anual',
     essaiGratuitEligible: 'Elegible para prueba gratuita',

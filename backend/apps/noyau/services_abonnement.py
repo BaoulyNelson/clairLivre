@@ -47,10 +47,19 @@ def _ajouter_mois_calendaires(dt, mois: int):
 
 
 def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
-    """Crée les forfaits initiaux si absents sans jamais écraser les tarifs modifiés en Admin."""
+    """Crée les forfaits initiaux et synchronise leurs réglages globaux sans écraser les tarifs."""
     pro_mensuel = max(0, int(getattr(settings, "CLAIRLIVRE_PRO_MONTHLY_PRICE_CENTS", 0) or 0))
     pro_annuel = max(0, int(getattr(settings, "CLAIRLIVRE_PRO_ANNUAL_PRICE_CENTS", 0) or 0))
-    devise_defaut = (getattr(settings, "DEFAULT_PLATFORM_CURRENCY", "USD") or "USD").strip().upper()
+    config_plateforme = PlateformeConfig.objects.filter(id=1).only(
+        "default_currency", "default_trial_days"
+    ).first()
+    devise_defaut = (
+        config_plateforme.default_currency
+        if config_plateforme
+        else getattr(settings, "DEFAULT_PLATFORM_CURRENCY", "USD")
+    )
+    devise_defaut = (devise_defaut or "USD").strip().upper()
+    duree_essai_defaut = max(1, int(config_plateforme.default_trial_days if config_plateforme else 30))
 
     gratuit = PlanAbonnement.objects.filter(code="gratuit_limite").first()
     if not gratuit:
@@ -65,7 +74,7 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
             allows_monthly=False,
             allows_annual=False,
             trial_eligible=True,
-            trial_duration_days=30,
+            trial_duration_days=duree_essai_defaut,
             is_free=True,
             is_active=True,
             display_order=1,
@@ -87,12 +96,17 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
                 "inventoryAdvanced": False,
             },
         )
-    elif not gratuit.trial_eligible or (gratuit.trial_duration_days or 0) <= 0:
-        gratuit.trial_eligible = True
-        gratuit.trial_duration_days = max(1, int(gratuit.trial_duration_days or 30))
+    else:
+        champs_modifies = []
+        if not gratuit.trial_eligible or (gratuit.trial_duration_days or 0) != duree_essai_defaut:
+            gratuit.trial_eligible = True
+            gratuit.trial_duration_days = duree_essai_defaut
+            champs_modifies.extend(["trial_eligible", "trial_duration_days"])
         if gratuit.tagline == "Démarrage simplifié sans facturation":
             gratuit.tagline = "Fonctionnalités réduites pendant l'essai gratuit"
-        gratuit.save(update_fields=["trial_eligible", "trial_duration_days", "tagline"])
+            champs_modifies.append("tagline")
+        if champs_modifies:
+            gratuit.save(update_fields=[*champs_modifies, "updated_at"])
 
     pro = PlanAbonnement.objects.filter(code="pro").first()
     if not pro:
@@ -135,11 +149,19 @@ def assurer_forfaits_par_defaut() -> list[PlanAbonnement]:
                 "inventoryAdvanced": True,
             },
         )
-    elif pro.trial_eligible or (pro.trial_duration_days or 0) != 0:
-        pro.trial_eligible = False
-        pro.trial_duration_days = 0
-        pro.save(update_fields=["trial_eligible", "trial_duration_days"])
+    else:
+        champs_modifies = []
+        if pro.trial_eligible or (pro.trial_duration_days or 0) != 0:
+            pro.trial_eligible = False
+            pro.trial_duration_days = 0
+            champs_modifies.extend(["trial_eligible", "trial_duration_days"])
+        if champs_modifies:
+            pro.save(update_fields=[*champs_modifies, "updated_at"])
 
+    PlanAbonnement.objects.exclude(currency=devise_defaut).update(
+        currency=devise_defaut,
+        updated_at=timezone.now(),
+    )
     return list(PlanAbonnement.objects.all().order_by("display_order", "code"))
 
 

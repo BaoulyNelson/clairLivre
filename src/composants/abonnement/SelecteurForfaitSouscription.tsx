@@ -32,6 +32,7 @@ export interface PropsSelecteurForfait {
   currentHistory?: HistoriqueAbonnement[];
   currentPayments?: PaiementAbonnement[];
   trialEligibility?: EligibiliteEssai;
+  dejaActifPaye?: boolean;
   selectedPlanCode: string;
   selectedModality: ModaliteSouscription;
   selectedCycle: FrequenceFacturation;
@@ -67,6 +68,7 @@ export function SelecteurForfaitSouscription({
   currentHistory,
   currentPayments,
   trialEligibility,
+  dejaActifPaye = false,
   selectedPlanCode,
   selectedModality,
   selectedCycle,
@@ -604,7 +606,7 @@ export function SelecteurForfaitSouscription({
       )}
 
       {/* ÉTAPE 4 : RÉCAPITULATIF AVANT CONFIRMATION */}
-      {devisAffiche && (
+      {devisAffiche && !dejaActifPaye && (
         <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">

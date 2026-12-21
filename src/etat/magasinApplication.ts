@@ -23,7 +23,13 @@ import {
   obtenirDictionnaire,
   traduire,
 } from '../traductions';
-import type { CodeLangue, ConfigPlateforme, DossierEntreprise, TypeRole } from '../types/comptabilite';
+import type {
+  CodeLangue,
+  ConfigPlateforme,
+  DossierEntreprise,
+  PlanAbonnement,
+  TypeRole,
+} from '../types/comptabilite';
 import { definirContexteFormatageActif } from '../utilitaires/monnaie';
 import {
   analyserNavigationUrl,
@@ -3067,11 +3073,40 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       const ws = get().workspace;
       const actuelle = { ...CONFIG_PLATEFORME_DEFAUT, ...(ws.platform || {}) };
       const maj: ConfigPlateforme = { ...actuelle, ...partiel };
-      const suivant: InstantaneEspace = { ...ws, platform: maj };
+      const deviseParDefautModifiee = partiel.defaultCurrency !== undefined;
+      const synchroniserDevisePlans = (plans?: PlanAbonnement[]) =>
+        plans?.map((plan) => ({ ...plan, currency: maj.defaultCurrency }));
+      const suivant: InstantaneEspace = {
+        ...ws,
+        platform: maj,
+        ...(deviseParDefautModifiee ? { plans: synchroniserDevisePlans(ws.plans) } : {}),
+      };
       const apercuActuel = get().platformAdminOverview;
+      const abonnementActuel = get().subscriptionSummary;
       set({
         workspace: suivant,
-        ...(apercuActuel ? { platformAdminOverview: { ...apercuActuel, platform: maj } } : {}),
+        ...(apercuActuel
+          ? {
+              platformAdminOverview: {
+                ...apercuActuel,
+                platform: maj,
+                ...(deviseParDefautModifiee
+                  ? { plans: synchroniserDevisePlans(apercuActuel.plans) || [] }
+                  : {}),
+              },
+            }
+          : {}),
+        ...(deviseParDefautModifiee && abonnementActuel?.plans
+          ? {
+              subscriptionSummary: {
+                ...abonnementActuel,
+                plans: abonnementActuel.plans.map((plan) => ({
+                  ...plan,
+                  currency: maj.defaultCurrency,
+                })),
+              },
+            }
+          : {}),
       });
       void clientApi.mettreAJourPlateforme(partiel);
       const activeComp = ws.companies[ws.activeCompanyId];

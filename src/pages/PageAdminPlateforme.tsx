@@ -93,6 +93,11 @@ function formaterDateCourte(iso?: string | null): string {
   return formaterDateLongue(iso);
 }
 
+function formaterDateEcheance(iso?: string | null): string {
+  if (!iso) return '—';
+  return formaterDateLongue(iso, { timeZone: 'UTC' });
+}
+
 function horodatageChrono(iso?: string | null): number | null {
   if (!iso) return null;
   const ts = Date.parse(iso);
@@ -162,18 +167,23 @@ function LogoEntreprisePlateforme({
 function EditeurPlanPlateforme({
   plan,
   platformDefaultCurrency,
+  platformDefaultTrialDays,
   canEdit,
   onSave,
 }: {
   plan: PlanAbonnement;
   platformDefaultCurrency: CodeDevise;
+  platformDefaultTrialDays: number;
   canEdit: boolean;
   onSave: (code: string, partiel: Partial<PlanAbonnement>) => Promise<{ ok: boolean; error?: string }>;
 }) {
   const { langue, dict, t } = utiliserTraduction();
   const ap = dict.adminPlateformePage;
   const estForfaitEssai = plan.code === 'gratuit_limite';
-  const joursEssaiConfigure = Math.max(1, plan.trialDurationDays || 1);
+  const joursEssaiConfigure = estForfaitEssai
+    ? Math.max(1, platformDefaultTrialDays || 1)
+    : Math.max(1, plan.trialDurationDays || 1);
+  const joursEssaiChamp = estForfaitEssai ? joursEssaiConfigure : 0;
   const dureeEssai = `${joursEssaiConfigure} ${
     joursEssaiConfigure === 1
       ? dict.abonnementSelecteur.jourSingulier
@@ -198,9 +208,7 @@ function EditeurPlanPlateforme({
   );
   const [utiliserConversion, setUtiliserConversion] = useState(false);
   const [tauxChange, setTauxChange] = useState('1');
-  const [trialDays, setTrialDays] = useState(
-    String(estForfaitEssai ? joursEssaiConfigure : 0)
-  );
+  const [trialDays, setTrialDays] = useState(String(joursEssaiChamp));
   const [allowsMonthly, setAllowsMonthly] = useState(plan.allowsMonthly);
   const [allowsAnnual, setAllowsAnnual] = useState(plan.allowsAnnual);
   const [isActive, setIsActive] = useState(plan.isActive);
@@ -225,7 +233,6 @@ function EditeurPlanPlateforme({
   useEffect(() => {
     setMonthlyUnits(String(depuisCentimes(plan.monthlyPriceCents || 0, plan.currency)));
     setAnnualUnits(String(depuisCentimes(plan.annualPriceCents || 0, plan.currency)));
-    setTrialDays(String(estForfaitEssai ? joursEssaiConfigure : 0));
     setAllowsMonthly(plan.allowsMonthly);
     setAllowsAnnual(plan.allowsAnnual);
     setIsActive(plan.isActive);
@@ -248,6 +255,10 @@ function EditeurPlanPlateforme({
     setUtiliserConversion(false);
     setTauxChange('1');
   }, [plan]);
+
+  useEffect(() => {
+    setTrialDays(String(joursEssaiChamp));
+  }, [joursEssaiChamp]);
 
   const appliquerConversionMontants = (deviseCible: CodeDevise) => {
     const rate = parseFloat(tauxChange);
@@ -394,10 +405,19 @@ function EditeurPlanPlateforme({
               min={estForfaitEssai ? 1 : 0}
               max={365}
               disabled={!canEdit || !estForfaitEssai}
+              readOnly={estForfaitEssai}
+              aria-readonly={estForfaitEssai}
               value={trialDays}
               onChange={(e) => setTrialDays(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums disabled:opacity-50"
+              className={`w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono tabular-nums disabled:opacity-50 ${
+                estForfaitEssai ? 'bg-slate-50 dark:bg-slate-900/70 cursor-not-allowed' : ''
+              }`}
             />
+            {estForfaitEssai && (
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {ap.noteDureeEssai}
+              </p>
+            )}
           </div>
         </div>
 
@@ -1164,7 +1184,7 @@ export function PageAdminPlateforme() {
                           <div className="min-w-0">
                             <div className="font-semibold truncate">{item.companyName}</div>
                             <div className="text-[11px] text-slate-500 font-mono tabular-nums">
-                              J-{item.daysRemaining} · {formaterDateCourte(item.trialEndAt)}
+                              J-{item.daysRemaining} · {formaterDateEcheance(item.trialEndAt)}
                             </div>
                           </div>
                           <BoutonSecondaire
@@ -1671,8 +1691,8 @@ export function PageAdminPlateforme() {
 
                                 <td className="py-3 pr-3 align-top font-mono tabular-nums text-[11px] text-slate-500">
                                   {sub?.status === 'essai'
-                                    ? formaterDateCourte(sub.trialEndAt)
-                                    : formaterDateCourte(sub?.currentPeriodEnd)}
+                                    ? formaterDateEcheance(sub.trialEndAt)
+                                    : formaterDateEcheance(sub?.currentPeriodEnd)}
                                 </td>
 
                                 <td className="py-3 align-top text-right">
@@ -1726,8 +1746,8 @@ export function PageAdminPlateforme() {
                               <span>
                                 Éch. :{' '}
                                 {sub?.status === 'essai'
-                                  ? formaterDateCourte(sub.trialEndAt)
-                                  : formaterDateCourte(sub?.currentPeriodEnd)}
+                                  ? formaterDateEcheance(sub.trialEndAt)
+                                  : formaterDateEcheance(sub?.currentPeriodEnd)}
                               </span>
                             </div>
                             <div className="flex justify-end">
@@ -1935,6 +1955,7 @@ export function PageAdminPlateforme() {
                     key={plan.code}
                     plan={plan}
                     platformDefaultCurrency={plateforme.defaultCurrency || 'HTG'}
+                    platformDefaultTrialDays={plateforme.defaultTrialDays ?? 30}
                     canEdit={actorRole === 'superutilisateur'}
                     onSave={mettreAJourTarifPlanAction}
                   />

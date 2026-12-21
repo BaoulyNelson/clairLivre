@@ -83,6 +83,13 @@ function formaterDateTimeFr(iso?: string | null): string {
   return formaterDateLongue(iso);
 }
 
+function formaterDateEcheance(iso?: string | null): string {
+  if (!iso) return '—';
+  return formaterDateLongue(iso, { timeZone: 'UTC' });
+}
+
+const FENETRE_RENOUVELLEMENT_MS = 7 * 24 * 60 * 60 * 1000;
+
 async function compresserImagePreuve(fichier: File): Promise<string> {
   if (!fichier.type.startsWith('image/')) {
     throw new Error('Veuillez sélectionner une image valide (JPG, PNG, WebP).');
@@ -346,14 +353,40 @@ export function PageAbonnement() {
     );
   }, [abonnement?.pendingUpgradePlanCode, plansCatalogue, dict.abonnementSelecteur.plansDefaults]);
 
-  // Paiement en attente : sélection parmi les 7 moyens + preuve
-  const paiementEnAttente = useMemo(
-    () => paiements.find((p) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'),
+  const paiementsRecents = useMemo(
+    () =>
+      [...paiements].sort((a, b) => {
+        const dateA = Date.parse(a.createdAt);
+        const dateB = Date.parse(b.createdAt);
+        return (Number.isNaN(dateB) ? 0 : dateB) - (Number.isNaN(dateA) ? 0 : dateA);
+      }),
     [paiements]
   );
+  // Paiement en attente : sélection parmi les 7 moyens + preuve
+  const paiementEnAttente = useMemo(
+    () => paiementsRecents.find((p) => p.status === 'EN_ATTENTE' || p.status === 'EN_VERIFICATION'),
+    [paiementsRecents]
+  );
   const dernierPaiementRefuse = useMemo(
-    () => (!paiementEnAttente ? paiements.find((p) => p.status === 'ECHOUE') : undefined),
-    [paiementEnAttente, paiements]
+    () => {
+      if (paiementEnAttente || paiementsRecents[0]?.status !== 'ECHOUE') return undefined;
+      const dernier = paiementsRecents[0];
+      const planPaiement = dernier.planCode || abonnement?.planCode;
+      const cyclePaiement =
+        dernier.billingCycle === 'aucun' ? abonnement?.billingCycle : dernier.billingCycle;
+      const echeanceAbonnement = obtenirDateEcheanceEffective(abonnement);
+      const echeanceMs = echeanceAbonnement ? Date.parse(echeanceAbonnement) : Number.NaN;
+      const abonnementDejaPayePourCetteTentative = Boolean(
+        abonnement?.status === 'actif' &&
+          !abonnement.pendingUpgradePlanCode &&
+          planPaiement === abonnement.planCode &&
+          cyclePaiement === abonnement.billingCycle &&
+          !Number.isNaN(echeanceMs) &&
+          echeanceMs - Date.now() > FENETRE_RENOUVELLEMENT_MS
+      );
+      return abonnementDejaPayePourCetteTentative ? undefined : dernier;
+    },
+    [abonnement, paiementEnAttente, paiementsRecents]
   );
 
   const [selectedMethodCode, setSelectedMethodCode] = useState<CodeMoyenPaiement | ''>('');
@@ -548,7 +581,6 @@ export function PageAbonnement() {
     [abonnement, historique, paiements, subscriptionSummary?.trialEligibility]
   );
 
-  const FENETRE_RENOUVELLEMENT_MS = 7 * 24 * 60 * 60 * 1000;
   const etatActionForfait = useMemo(() => {
     const estGratuit = selectedPlanCode === 'gratuit_limite';
     const estActif = abonnement?.status === 'actif';
@@ -563,19 +595,19 @@ export function PageAbonnement() {
       Number.isNaN(resteMs) ? false : resteMs <= FENETRE_RENOUVELLEMENT_MS;
     const dejaActifPaye = Boolean(memeCycle && !dansFenetreRenouvellement);
     const renouvellementDisponible = Boolean(memeCycle && dansFenetreRenouvellement);
-    const dateOuvertureRenouvellement =
-      !Number.isNaN(echeanceMs)
-        ? new Date(echeanceMs - FENETRE_RENOUVELLEMENT_MS).toLocaleDateString(
-            langue === 'en' ? 'en-US' : langue === 'es' ? 'es-ES' : 'fr-FR'
-          )
-        : '';
+    const dateOuvertureRenouvellement = !Number.isNaN(echeanceMs)
+      ? new Date(echeanceMs - FENETRE_RENOUVELLEMENT_MS).toLocaleDateString(
+          langue === 'en' ? 'en-US' : langue === 'es' ? 'es-ES' : 'fr-FR',
+          { timeZone: 'UTC' }
+        )
+      : '';
 
     return {
       dejaActifPaye,
       renouvellementDisponible,
       changementCycleUniquement,
       dateOuvertureRenouvellement,
-      echeanceFormatee: echeanceIso ? formaterDateTimeFr(echeanceIso) : '',
+      echeanceFormatee: echeanceIso ? formaterDateEcheance(echeanceIso) : '',
     };
   }, [abonnement, langue, selectedCycle, selectedPlanCode]);
 
@@ -900,8 +932,8 @@ export function PageAbonnement() {
           }
           value={
             abonnement?.status === 'essai'
-              ? formaterDateTimeFr(abonnement.trialEndAt)
-              : formaterDateTimeFr(
+              ? formaterDateEcheance(abonnement.trialEndAt)
+              : formaterDateEcheance(
                   abonnement?.currentPeriodEnd || abonnement?.nextBillingAt
                 )
           }
@@ -1763,6 +1795,7 @@ export function PageAbonnement() {
                 currentHistory={historique}
                 currentPayments={paiements}
                 trialEligibility={eligibiliteEssaiDossier}
+                dejaActifPaye={etatActionForfait.dejaActifPaye}
                 selectedPlanCode={selectedPlanCode}
                 selectedModality={selectedModality}
                 selectedCycle={selectedCycle}

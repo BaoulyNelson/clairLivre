@@ -3,7 +3,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APITestCase, APIClient
 
-from apps.noyau.models import Entreprise, EspaceSnapshot
+from apps.noyau.models import Entreprise, EspaceSnapshot, PlateformeConfig, PlanAbonnement
 from apps.utilisateurs.models import MembreEntreprise, Utilisateur
 
 
@@ -37,6 +37,95 @@ class PlatformOwnerColumnTests(APITestCase):
         self.assertEqual(company["ownerId"], str(self.owner.id))
         self.assertEqual(company["ownerName"], "Owner Platform")
         self.assertEqual(company["ownerEmail"], "owner.platform@audit.test")
+
+    def test_platform_default_trial_days_updates_free_plan(self):
+        plan = PlanAbonnement.objects.create(
+            code="gratuit_limite",
+            name="Gratuit limité",
+            currency="USD",
+            trial_eligible=True,
+            trial_duration_days=30,
+            is_free=True,
+        )
+
+        response = self.client.patch(
+            "/api/v1/noyau/plateforme/",
+            {"defaultTrialDays": 45},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["defaultTrialDays"], 45)
+        plan.refresh_from_db()
+        self.assertEqual(plan.trial_duration_days, 45)
+
+    def test_existing_plans_sync_to_platform_defaults(self):
+        PlateformeConfig.objects.create(default_currency="HTG", default_trial_days=7)
+        plan_free = PlanAbonnement.objects.create(
+            code="gratuit_limite",
+            name="Gratuit limité",
+            currency="USD",
+            trial_eligible=True,
+            trial_duration_days=30,
+            is_free=True,
+        )
+        plan_pro = PlanAbonnement.objects.create(
+            code="pro",
+            name="Pro",
+            currency="USD",
+            monthly_price_cents=337500,
+            annual_price_cents=4050000,
+            trial_eligible=False,
+            trial_duration_days=0,
+            is_free=False,
+        )
+
+        from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
+
+        assurer_forfaits_par_defaut()
+
+        plan_free.refresh_from_db()
+        plan_pro.refresh_from_db()
+        self.assertEqual(plan_free.trial_duration_days, 7)
+        self.assertEqual(plan_free.currency, "HTG")
+        self.assertEqual(plan_pro.currency, "HTG")
+        self.assertEqual(plan_pro.monthly_price_cents, 337500)
+
+    def test_platform_default_currency_updates_plan_currency_without_changing_paid_snapshots(self):
+        from apps.noyau.models import AbonnementEntreprise
+
+        plan = PlanAbonnement.objects.create(
+            code="pro",
+            name="Pro",
+            currency="USD",
+            monthly_price_cents=337500,
+            annual_price_cents=4050000,
+        )
+        subscription = AbonnementEntreprise.objects.create(
+            entreprise=self.entreprise,
+            plan=plan,
+            plan_code=plan.code,
+            plan_name_snapshot=plan.name,
+            status=AbonnementEntreprise.Statut.ACTIF,
+            modality=AbonnementEntreprise.Modalite.ACHAT,
+            billing_cycle=AbonnementEntreprise.Frequence.MENSUEL,
+            unit_price_cents_snapshot=337500,
+            currency_snapshot="USD",
+        )
+
+        response = self.client.patch(
+            "/api/v1/noyau/plateforme/",
+            {"defaultCurrency": "HTG"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        plan.refresh_from_db()
+        subscription.refresh_from_db()
+        self.assertEqual(plan.currency, "HTG")
+        self.assertEqual(plan.monthly_price_cents, 337500)
+        self.assertEqual(subscription.currency_snapshot, "USD")
+        self.assertEqual(subscription.unit_price_cents_snapshot, 337500)
 
     def test_overview_exposes_company_logo(self):
         logo_data_url = "data:image/png;base64,dGVzdA=="
@@ -393,14 +482,13 @@ class PlatformConsoleGovernanceTests(APITestCase):
         self.assertEqual(subscription.status, AbonnementEntreprise.Statut.EXPIRE)
 
     def test_platform_subscription_initialization_uses_configured_free_trial(self):
-        from apps.noyau.models import AbonnementEntreprise
+        from apps.noyau.models import AbonnementEntreprise, PlateformeConfig
         from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
 
+        PlateformeConfig.objects.create(default_trial_days=1)
         plan_gratuit = next(
             plan for plan in assurer_forfaits_par_defaut() if plan.code == "gratuit_limite"
         )
-        plan_gratuit.trial_duration_days = 1
-        plan_gratuit.save(update_fields=["trial_duration_days"])
 
         response = self.client.patch(
             f"/api/v1/noyau/plateforme-admin/entreprises/{self.entreprise.id}/abonnement/",
@@ -418,6 +506,7 @@ class PlatformConsoleGovernanceTests(APITestCase):
         )
 
     def test_platform_plan_api_rejects_a_pro_trial(self):
+        PlateformeConfig.objects.create(default_trial_days=1)
         from apps.noyau.services_abonnement import assurer_forfaits_par_defaut
 
         assurer_forfaits_par_defaut()
