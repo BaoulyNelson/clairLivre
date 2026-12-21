@@ -205,6 +205,9 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
   const abonnementVerrouille = Boolean(
     !estSuperuserSansDossier && entreprise && estAbonnementVerrouille(abonnementActif)
   );
+  const afficherEcranAbonnementExpire =
+    abonnementVerrouille &&
+    !estRouteAutoriseeSiAbonnementExpire(activeRoute, currentUserRole, aAccesPlateforme);
   const alerteEssai =
     !estSuperuserSansDossier && abonnementActif
       ? subscriptionSummary?.trialAlert || obtenirAlertePreExpiration(abonnementActif)
@@ -1815,7 +1818,9 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         {/* Corps principal */}
         <main
           className={`flex-1 p-4 sm:p-6 pb-24 md:pb-8 w-full mx-auto ${
-            estUtilisateurSansDossier && activeRoute === 'creer-entreprise'
+            (estUtilisateurSansDossier && activeRoute === 'creer-entreprise') ||
+            afficherEcranAbonnementExpire ||
+            (abonnementVerrouille && activeRoute === 'abonnement')
               ? 'lg:px-8'
               : 'max-w-[1440px]'
           }`}
