@@ -440,6 +440,7 @@ export const HT: DictionnaireTraduction = {
     modaliteGestion: '2. Opsyon abònman',
     essaiTitre: 'Esè gratis pou {{duree}}',
     essaiDejaUtilise: 'Peryòd gratis la deja itilize epi li bloke sou dosye sa a.',
+    essaiDossierDejaPaye: 'Dosye sa a deja gen yon abònman peye. Esè a fèt sèlman pou dekouvri sèvis la anvan ou achte.',
     essaiVerrouilleBadge: 'Bloke',
     essaiVerrouilleCompte: 'Kont ou a deja itilize esè gratis limite li sou yon lòt dosye.',
     essaiVerrouilleDate: 'Itilize jou {{date}} — li pa ka rekòmanse.',

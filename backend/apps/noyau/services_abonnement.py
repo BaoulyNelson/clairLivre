@@ -280,14 +280,7 @@ def evaluer_eligibilite_essai(
     """Vérifie l'unicité de l'essai pour l'entreprise, le NIF et le compte propriétaire."""
     if abonnement is not None and (
         abonnement.trial_start_at is not None
-        or abonnement.trial_end_at is not None
-        or abonnement.status
-        in {
-            AbonnementEntreprise.Statut.ESSAI,
-            AbonnementEntreprise.Statut.EXPIRE,
-            AbonnementEntreprise.Statut.ANNULE,
-            AbonnementEntreprise.Statut.SUSPENDU,
-        }
+        or abonnement.status == AbonnementEntreprise.Statut.ESSAI
         or abonnement.modality == AbonnementEntreprise.Modalite.ESSAI
     ):
         used_at = abonnement.trial_start_at or abonnement.trial_end_at or abonnement.started_at
@@ -307,7 +300,7 @@ def evaluer_eligibilite_essai(
     ):
         return {
             "eligible": False,
-            "alreadyUsed": True,
+            "alreadyUsed": False,
             "reason": "paid_subscription",
             "scope": "company",
             "usedAt": abonnement.started_at.isoformat() if abonnement.started_at else None,
@@ -332,7 +325,7 @@ def evaluer_eligibilite_essai(
         used_at = paiement_ok.paid_at or paiement_ok.created_at
         return {
             "eligible": False,
-            "alreadyUsed": True,
+            "alreadyUsed": False,
             "reason": "paid_subscription",
             "scope": "company",
             "usedAt": used_at.isoformat() if used_at else None,
@@ -399,20 +392,19 @@ def evaluer_eligibilite_essai(
             .exclude(entreprise=entreprise)
             .values_list("entreprise_id", flat=True)
         )
-        autre_essai = (
-            AbonnementEntreprise.objects.filter(entreprise_id__in=autres_ids)
-            .exclude(trial_start_at__isnull=True, trial_end_at__isnull=True)
-            .first()
-        )
+        autre_essai = AbonnementEntreprise.objects.filter(
+            entreprise_id__in=autres_ids,
+            status=AbonnementEntreprise.Statut.ESSAI,
+        ).first()
         if not autre_essai:
             autre_essai = AbonnementEntreprise.objects.filter(
                 entreprise_id__in=autres_ids,
-                status__in=[
-                    AbonnementEntreprise.Statut.ESSAI,
-                    AbonnementEntreprise.Statut.EXPIRE,
-                    AbonnementEntreprise.Statut.ANNULE,
-                    AbonnementEntreprise.Statut.SUSPENDU,
-                ],
+                modality=AbonnementEntreprise.Modalite.ESSAI,
+            ).first()
+        if not autre_essai:
+            autre_essai = AbonnementEntreprise.objects.filter(
+                entreprise_id__in=autres_ids,
+                trial_start_at__isnull=False,
             ).first()
         if autre_essai:
             used_at = autre_essai.trial_start_at or autre_essai.trial_end_at or autre_essai.started_at

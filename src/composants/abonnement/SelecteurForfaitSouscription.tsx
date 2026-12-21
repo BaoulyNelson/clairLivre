@@ -1,6 +1,6 @@
 // ============================================================================
 // SÉLECTEUR DE FORFAIT, MODALITÉ & FRÉQUENCE DE FACTURATION — CLAIRLIVRE
-// Parcours structuré en 4 étapes : Forfait -> Modalité -> Fréquence -> Récapitulatif.
+// Parcours structuré : Forfait -> Modalité -> Fréquence -> Récapitulatif.
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -27,6 +27,7 @@ import type {
 
 export interface PropsSelecteurForfait {
   mode?: 'inscription' | 'gestion';
+  requireExplicitSelection?: boolean;
   plans: PlanAbonnement[];
   currentSubscription?: AbonnementEntreprise;
   currentHistory?: HistoriqueAbonnement[];
@@ -63,6 +64,7 @@ function formaterDateCourte(
 
 export function SelecteurForfaitSouscription({
   mode = 'inscription',
+  requireExplicitSelection = false,
   plans,
   currentSubscription,
   currentHistory,
@@ -86,8 +88,10 @@ export function SelecteurForfaitSouscription({
   );
 
   const planChoisi = useMemo(
-    () => catalogue.find((p) => p.code === selectedPlanCode) || catalogue[0],
-    [catalogue, selectedPlanCode]
+    () =>
+      catalogue.find((p) => p.code === selectedPlanCode) ||
+      (requireExplicitSelection ? undefined : catalogue[0]),
+    [catalogue, selectedPlanCode, requireExplicitSelection]
   );
 
   const [eligibiliteDevis, setEligibiliteDevis] = useState<EligibiliteEssai | null>(null);
@@ -117,26 +121,34 @@ export function SelecteurForfaitSouscription({
     });
   }, [mode, currentSubscription, currentHistory, currentPayments, trialEligibility, eligibiliteDevis]);
 
-  const essaiDejaUtilise = !eligibiliteEssai.eligible && eligibiliteEssai.reason !== 'plan_ineligible';
+  const essaiBloque =
+    !eligibiliteEssai.eligible && eligibiliteEssai.reason !== 'plan_ineligible';
+  const essaiDejaUtilise = eligibiliteEssai.alreadyUsed;
+  const messageBlocageEssai =
+    eligibiliteEssai.scope === 'account'
+      ? s.essaiVerrouilleCompte
+      : eligibiliteEssai.reason === 'paid_subscription'
+        ? s.essaiDossierDejaPaye
+        : s.essaiDejaUtilise;
 
   useEffect(() => {
     if (
       planChoisi &&
       !planChoisi.isFree &&
       (selectedModality === 'gratuit' ||
-        (selectedModality === 'essai' && (essaiDejaUtilise || !planChoisi.trialEligible)))
+        (selectedModality === 'essai' && (essaiBloque || !planChoisi.trialEligible)))
     ) {
       onChangeModality('achat');
     }
-  }, [planChoisi, selectedModality, essaiDejaUtilise, onChangeModality]);
+  }, [planChoisi, selectedModality, essaiBloque, onChangeModality]);
 
   const modaliteEffective: ModaliteSouscription = useMemo(() => {
     if (!planChoisi || planChoisi.isFree) return 'gratuit';
-    if (selectedModality === 'essai' && planChoisi.trialEligible && !essaiDejaUtilise) {
+    if (selectedModality === 'essai' && planChoisi.trialEligible && !essaiBloque) {
       return 'essai';
     }
     return 'achat';
-  }, [planChoisi, selectedModality, essaiDejaUtilise]);
+  }, [planChoisi, selectedModality, essaiBloque]);
 
   const cycleEffectif: FrequenceFacturation = useMemo(() => {
     if (!planChoisi || planChoisi.isFree) return 'aucun';
@@ -268,7 +280,7 @@ export function SelecteurForfaitSouscription({
   const selectionnerForfait = (plan: PlanAbonnement) => {
     if (plan.isFree) {
       const estActuel = mode === 'gestion' && currentSubscription?.planCode === plan.code;
-      if (essaiDejaUtilise && !estActuel) {
+      if (essaiBloque && !estActuel) {
         return;
       }
       onChangePlan(plan.code);
@@ -277,19 +289,19 @@ export function SelecteurForfaitSouscription({
       return;
     }
     onChangePlan(plan.code);
-    const peutEssai = plan.trialEligible && !essaiDejaUtilise;
+    const peutEssai = plan.trialEligible && !essaiBloque;
     onChangeModality(peutEssai ? selectedModality === 'essai' ? 'essai' : 'achat' : 'achat');
     if (selectedCycle === 'aucun') {
       onChangeCycle(plan.allowsMonthly ? 'mensuel' : 'annuel');
     }
   };
 
-  if (!planChoisi) {
+  if (catalogue.length === 0) {
     return null;
   }
 
-  const planChoisiTraduit = traduirePlan(planChoisi);
-  const essaiJours = Math.max(1, planChoisi.trialDurationDays);
+  const planChoisiTraduit = planChoisi ? traduirePlan(planChoisi) : null;
+  const essaiJours = planChoisi ? Math.max(1, planChoisi.trialDurationDays) : 1;
   const dureeEssaiChoisi = formaterDureeEssai(essaiJours);
 
   return (
@@ -305,9 +317,9 @@ export function SelecteurForfaitSouscription({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           {catalogue.map((plan) => {
-            const choisi = plan.code === planChoisi.code;
+            const choisi = plan.code === planChoisi?.code;
             const estActuel = mode === 'gestion' && currentSubscription?.planCode === plan.code;
-            const gratuitVerrouille = plan.isFree && essaiDejaUtilise && !estActuel;
+            const gratuitVerrouille = plan.isFree && essaiBloque && !estActuel;
             const aTarifConfigure = plan.monthlyPriceCents > 0 || plan.annualPriceCents > 0;
             const planTr = traduirePlan(plan);
             const dureeEssaiGratuit = Math.max(1, plan.trialDurationDays);
@@ -375,10 +387,8 @@ export function SelecteurForfaitSouscription({
                         </div>
                         {gratuitVerrouille && (
                           <div className="text-[11px] text-rose-700 dark:text-rose-300 leading-snug">
-                            {eligibiliteEssai.scope === 'account'
-                              ? s.essaiVerrouilleCompte
-                              : s.essaiDejaUtilise}
-                            {eligibiliteEssai.usedAt && (
+                            {messageBlocageEssai}
+                            {essaiDejaUtilise && eligibiliteEssai.usedAt && (
                               <span className="block font-mono tabular-nums text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                                 {t('abonnementSelecteur.essaiVerrouilleDate', undefined, {
                                   date: formaterDateCourte(eligibiliteEssai.usedAt, langue, '—'),
@@ -410,7 +420,7 @@ export function SelecteurForfaitSouscription({
                       </div>
                     )}
 
-                    {plan.trialEligible && !plan.isFree && !essaiDejaUtilise && (
+                    {plan.trialEligible && !plan.isFree && !essaiBloque && (
                       <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <Sparkles className="w-3 h-3 shrink-0" />
                         <span>
@@ -450,7 +460,7 @@ export function SelecteurForfaitSouscription({
       </div>
 
       {/* ÉTAPE 2 : MODALITÉ (ESSAI 30 JOURS OU SOUSCRIPTION IMMÉDIATE) */}
-      {!planChoisi.isFree && (
+      {planChoisi && !planChoisi.isFree && (
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
             {mode === 'inscription' ? s.modaliteInscription : s.modaliteGestion}
@@ -460,13 +470,13 @@ export function SelecteurForfaitSouscription({
             {planChoisi.trialEligible && (
               <button
                 type="button"
-                disabled={essaiDejaUtilise}
-                aria-disabled={essaiDejaUtilise}
+                disabled={essaiBloque}
+                aria-disabled={essaiBloque}
                 onClick={() => {
-                  if (!essaiDejaUtilise) onChangeModality('essai');
+                  if (!essaiBloque) onChangeModality('essai');
                 }}
                 className={`p-3 rounded-lg border text-left transition-colors ${
-                  essaiDejaUtilise
+                  essaiBloque
                     ? 'border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-slate-900/50 opacity-75 cursor-not-allowed'
                     : modaliteEffective === 'essai'
                       ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/35 cursor-pointer'
@@ -480,7 +490,7 @@ export function SelecteurForfaitSouscription({
                       duree: dureeEssaiChoisi,
                     })}
                   </span>
-                  {essaiDejaUtilise ? (
+                  {essaiBloque ? (
                     <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-400">
                       {s.essaiVerrouilleBadge}
                     </span>
@@ -491,10 +501,8 @@ export function SelecteurForfaitSouscription({
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                  {essaiDejaUtilise
-                    ? eligibiliteEssai.scope === 'account'
-                      ? s.essaiVerrouilleCompte
-                      : s.essaiDejaUtilise
+                  {essaiBloque
+                    ? messageBlocageEssai
                     : t('abonnementSelecteur.essaiDesc', undefined, {
                         duree: dureeEssaiChoisi,
                       })}
@@ -539,7 +547,7 @@ export function SelecteurForfaitSouscription({
       )}
 
       {/* ÉTAPE 3 : FRÉQUENCE DE FACTURATION (MENSUELLE / ANNUELLE) */}
-      {!planChoisi.isFree && (
+      {planChoisi && !planChoisi.isFree && (
         <div className="space-y-2">
           <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
             {mode === 'inscription' ? s.frequenceInscription : s.frequenceGestion}
@@ -606,7 +614,7 @@ export function SelecteurForfaitSouscription({
       )}
 
       {/* ÉTAPE 4 : RÉCAPITULATIF AVANT CONFIRMATION */}
-      {devisAffiche && !dejaActifPaye && (
+      {planChoisi && planChoisiTraduit && devisAffiche && !dejaActifPaye && (
         <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/70 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">

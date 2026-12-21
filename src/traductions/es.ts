@@ -440,6 +440,7 @@ export const ES: DictionnaireTraduction = {
     modaliteGestion: '2. Modalidad de suscripción',
     essaiTitre: 'Prueba gratuita de {{duree}}',
     essaiDejaUtilise: 'El periodo gratuito limitado ya fue utilizado y está bloqueado en esta empresa.',
+    essaiDossierDejaPaye: 'Esta empresa ya tiene una suscripción de pago. La prueba es solo para conocer el servicio antes de comprar.',
     essaiVerrouilleBadge: 'Bloqueada',
     essaiVerrouilleCompte: 'Tu cuenta ya utilizó su prueba gratuita limitada en otra empresa.',
     essaiVerrouilleDate: 'Utilizada el {{date}} — no renovable.',

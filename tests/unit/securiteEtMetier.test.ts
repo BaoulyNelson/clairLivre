@@ -272,6 +272,28 @@ describe('Verrouillage anti-abus de l’essai gratuit unique', () => {
     };
     assert.equal(evaluerEssaiDejaUtiliseLocal({ subscription: subSansEssai }).eligible, true);
 
+    const paiementProExpireSansEssai = {
+      ...subSansEssai,
+      planCode: 'pro',
+      status: 'expire' as const,
+      modality: 'achat' as const,
+    };
+    assert.equal(
+      evaluerEssaiDejaUtiliseLocal({ subscription: paiementProExpireSansEssai }).eligible,
+      true
+    );
+
+    const paiementProActif = {
+      ...paiementProExpireSansEssai,
+      status: 'actif' as const,
+    };
+    const dossierPaye = evaluerEssaiDejaUtiliseLocal({
+      subscription: paiementProActif,
+    });
+    assert.equal(dossierPaye.eligible, false);
+    assert.equal(dossierPaye.alreadyUsed, false);
+    assert.equal(dossierPaye.reason, 'paid_subscription');
+
     const viaHist = evaluerEssaiDejaUtiliseLocal({
       subscription: subSansEssai,
       history: [

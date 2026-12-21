@@ -1173,6 +1173,18 @@ class EntrepriseViewSet(viewsets.ModelViewSet):
         from apps.utilisateurs.models import MembreEntreprise
 
         data = self._normaliser_payload_entreprise(request.data)
+        choix_forfait_fourni = any(
+            str(data.get(field) or "").strip()
+            for field in ("plan_code", "planCode", "plan_tier", "planTier")
+        )
+        if not choix_forfait_fourni:
+            return Response(
+                {
+                    "detail": "Veuillez choisir un forfait avant de créer l’entreprise.",
+                    "code": "plan_required",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         plan_code, modality, billing_cycle = resoudre_choix_depuis_legacy(
             plan_code=data.get("plan_code") or data.get("planCode"),
             plan_tier=data.get("plan_tier") or data.get("planTier"),

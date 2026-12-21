@@ -2,7 +2,7 @@
 // ASSISTANT MULTI-ÉTAPES DE CRÉATION / RATTACHEMENT D'ENTREPRISE (ONBOARDING)
 // ============================================================================
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -30,18 +30,25 @@ import { listerDevises } from '../../configuration/devises';
 import { listerPacksPays, obtenirPackPays, type CodePackPays } from '../../configuration/packsPays';
 import { utiliserMagasinApplication } from '../../etat/magasinApplication';
 import { utiliserTraduction } from '../../traductions';
-import type { CodeDevise, ParametresEntreprise } from '../../types/comptabilite';
+import type {
+  CodeDevise,
+  FrequenceFacturation,
+  ModaliteSouscription,
+  ParametresEntreprise,
+} from '../../types/comptabilite';
+import { SelecteurForfaitSouscription } from '../abonnement/SelecteurForfaitSouscription';
 import { BoutonPrincipal, BoutonSecondaire } from '../interface/ComposantsCommuns';
 
-type NumeroEtape = 1 | 2 | 3 | 4;
+type NumeroEtape = 1 | 2 | 3 | 4 | 5;
 
-const TOTAL_ETAPES = 4;
+const TOTAL_ETAPES = 5;
 
 const CLASSES_LARGEUR_PROGRESSION: Record<NumeroEtape, string> = {
-  1: 'w-1/4',
-  2: 'w-2/4',
-  3: 'w-3/4',
-  4: 'w-full',
+  1: 'w-1/5',
+  2: 'w-2/5',
+  3: 'w-3/5',
+  4: 'w-4/5',
+  5: 'w-full',
 };
 
 const SECTEURS_CONFIG: {
@@ -86,6 +93,13 @@ const METADONNEES_ETAPES: {
   },
   {
     numero: 4,
+    libelleCourt: 'Forfait',
+    titre: 'Quelle formule souhaitez-vous choisir ?',
+    sousTitre:
+      'Comparez les formules et choisissez celle qui convient à votre entreprise. Aucun forfait ne sera sélectionné à votre place.',
+  },
+  {
+    numero: 5,
     libelleCourt: 'Validation',
     titre: 'Dernière vérification avant l’ouverture',
     sousTitre:
@@ -111,6 +125,7 @@ export function PageCreationEntreprise() {
     pendingInvitations,
     obtenirUtilisateurConnecte,
     creerEntreprise,
+    chargerPlansPublics,
     repondreInvitation,
     definirRoute,
   } = utiliserMagasinApplication();
@@ -141,11 +156,43 @@ export function PageCreationEntreprise() {
   const [devise, setDevise] = useState<CodeDevise>(packDefaut.primaryCurrency);
   const [ville, setVille] = useState(packDefaut.defaultCity);
   const [nif, setNif] = useState('');
+  const [planCode, setPlanCode] = useState('');
+  const [modalite, setModalite] = useState<ModaliteSouscription>('essai');
+  const [cycleFacturation, setCycleFacturation] = useState<FrequenceFacturation>('aucun');
+  const [forfaitsDisponibles, setForfaitsDisponibles] = useState(workspace.plans || []);
+  const [chargementForfaits, setChargementForfaits] = useState(true);
+  const [erreurForfaits, setErreurForfaits] = useState<string | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [creationEnCours, setCreationEnCours] = useState(false);
   const [invitationEnCoursId, setInvitationEnCoursId] = useState<string | null>(null);
 
+  useEffect(() => {
+    let actif = true;
+    setChargementForfaits(true);
+    void chargerPlansPublics()
+      .then((plans) => {
+        if (!actif) return;
+        setForfaitsDisponibles(plans);
+        setErreurForfaits(
+          plans.length ? null : 'Aucune formule n’est disponible pour le moment.'
+        );
+      })
+      .catch(() => {
+        if (!actif) return;
+        setForfaitsDisponibles([]);
+        setErreurForfaits('Impossible de charger les formules. Réessayez dans un instant.');
+      })
+      .finally(() => {
+        if (actif) setChargementForfaits(false);
+      });
+
+    return () => {
+      actif = false;
+    };
+  }, [chargerPlansPublics]);
+
   const packActuel = obtenirPackPays(packCode);
+  const forfaitSelectionne = forfaitsDisponibles.find((plan) => plan.code === planCode);
   const metaEtape = METADONNEES_ETAPES[etape - 1];
   const libelleSecteur = dict.cadre.secteurs[secteur] || secteur;
 
@@ -176,6 +223,10 @@ export function PageCreationEntreprise() {
         setErreur('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
         return false;
       }
+    }
+    if (cible === 4 && !forfaitSelectionne) {
+      setErreur('Veuillez choisir une formule avant de continuer.');
+      return false;
     }
     setErreur(null);
     return true;
@@ -218,6 +269,11 @@ export function PageCreationEntreprise() {
       setErreur('Veuillez saisir la raison sociale de votre entreprise (au moins 2 caractères).');
       return;
     }
+    if (!forfaitSelectionne) {
+      setEtape(4);
+      setErreur('Veuillez choisir une formule avant de créer votre entreprise.');
+      return;
+    }
     setCreationEnCours(true);
     try {
       const res = await creerEntreprise({
@@ -234,6 +290,9 @@ export function PageCreationEntreprise() {
         indirectTaxLabel: packActuel.indirectTaxName,
         taxAuthorityName: packActuel.taxAuthorityName,
         fiscalYearStartMonth: packActuel.fiscalYearStartMonth,
+        planCode,
+        modality: modalite,
+        billingCycle: cycleFacturation,
         city: ville.trim() || packActuel.defaultCity,
         primaryCurrency: devise,
         nif: nif.trim(),
@@ -321,7 +380,7 @@ export function PageCreationEntreprise() {
           </div>
           <nav
             aria-label="Étapes de création d'entreprise"
-            className="grid grid-cols-4 gap-2"
+            className="grid grid-cols-5 gap-2"
           >
             {METADONNEES_ETAPES.map((m) => {
               const estActuelle = m.numero === etape;
@@ -696,8 +755,43 @@ export function PageCreationEntreprise() {
               </div>
             )}
 
-            {/* ÉTAPE 4 : Identifiant fiscal optionnel + récapitulatif clair */}
+            {/* ÉTAPE 4 : Choix explicite du forfait */}
             {etape === 4 && (
+              <div className="space-y-4 pt-1">
+                {chargementForfaits && (
+                  <p role="status" className="text-sm text-slate-500 dark:text-slate-400">
+                    Chargement des formules…
+                  </p>
+                )}
+                {!chargementForfaits && erreurForfaits && (
+                  <p
+                    role="alert"
+                    className="rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 p-3 text-sm text-amber-800 dark:text-amber-200"
+                  >
+                    {erreurForfaits}
+                  </p>
+                )}
+                {!chargementForfaits && forfaitsDisponibles.length > 0 && (
+                  <SelecteurForfaitSouscription
+                    mode="inscription"
+                    plans={forfaitsDisponibles}
+                    selectedPlanCode={planCode}
+                    selectedModality={modalite}
+                    selectedCycle={cycleFacturation}
+                    requireExplicitSelection
+                    onChangePlan={(code) => {
+                      setPlanCode(code);
+                      setErreur(null);
+                    }}
+                    onChangeModality={setModalite}
+                    onChangeCycle={setCycleFacturation}
+                  />
+                )}
+              </div>
+            )}
+
+            {/* ÉTAPE 5 : Identifiant fiscal optionnel + récapitulatif clair */}
+            {etape === 5 && (
               <div className="space-y-6 pt-1">
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
@@ -721,6 +815,34 @@ export function PageCreationEntreprise() {
                     placeholder={packActuel.taxIdPlaceholder}
                     className="w-full px-4 py-3 text-sm sm:text-base rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:outline-none focus:ring-4 focus:ring-emerald-500/15 focus:border-emerald-600 transition-all"
                   />
+                </div>
+
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/60 dark:bg-emerald-950/30 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-emerald-700 dark:text-emerald-400">
+                      Formule choisie
+                    </p>
+                    <p className="mt-1 text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {forfaitSelectionne?.name}
+                    </p>
+                    <p className="text-xs text-slate-600 dark:text-slate-300">
+                      {modalite === 'gratuit'
+                        ? 'Gratuit limité'
+                        : modalite === 'essai'
+                          ? 'Essai gratuit'
+                          : 'Souscription immédiate'}
+                      {cycleFacturation !== 'aucun'
+                        ? ` · ${cycleFacturation === 'annuel' ? 'Facturation annuelle' : 'Facturation mensuelle'}`
+                        : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => allerAEtape(4)}
+                    className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                  >
+                    Modifier
+                  </button>
                 </div>
 
                 {/* Récapitulatif compact avant création */}

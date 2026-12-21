@@ -994,12 +994,8 @@ export function evaluerEssaiDejaUtiliseLocal(parametres: {
       subscription.hasUsedTrial ||
       subscription.trialUsedAt ||
       subscription.trialStartAt ||
-      subscription.trialEndAt ||
       subscription.modality === 'essai' ||
-      subscription.status === 'essai' ||
-      subscription.status === 'expire' ||
-      subscription.status === 'annule' ||
-      subscription.status === 'suspendu'
+      subscription.status === 'essai'
     ) {
       const usedAt =
         subscription.trialUsedAt ||
@@ -1019,7 +1015,7 @@ export function evaluerEssaiDejaUtiliseLocal(parametres: {
     if (subscription.status === 'actif' && subscription.planCode !== 'gratuit_limite') {
       return {
         eligible: false,
-        alreadyUsed: true,
+        alreadyUsed: false,
         reason: 'paid_subscription',
         scope: 'company',
         usedAt: subscription.startedAt || null,
@@ -1049,7 +1045,7 @@ export function evaluerEssaiDejaUtiliseLocal(parametres: {
   if (paiementReussi) {
     return {
       eligible: false,
-      alreadyUsed: true,
+      alreadyUsed: false,
       reason: 'paid_subscription',
       scope: 'company',
       usedAt: paiementReussi.paidAt || paiementReussi.createdAt || null,

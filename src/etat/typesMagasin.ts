@@ -621,10 +621,10 @@ export interface EtatMagasinApplication {
     indirectTaxLabel?: string;
     taxAuthorityName?: string;
     fiscalYearStartMonth?: number;
-    planCode?: string;
+    planCode: string;
     planTier?: string;
-    modality?: string;
-    billingCycle?: string;
+    modality: ModaliteSouscription;
+    billingCycle: FrequenceFacturation;
   }) => Promise<{ ok: boolean; error?: string }>;
   mettreAJourParametresEntreprise: (partiel: Partial<ParametresEntreprise>) => void;
   enregistrerPreferencesOperationnelles: (parametres: {

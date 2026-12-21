@@ -441,6 +441,7 @@ export const FR = {
     modaliteGestion: '2. Modalité de souscription',
     essaiTitre: 'Essai gratuit de {{duree}}',
     essaiDejaUtilise: 'Période gratuite déjà utilisée et verrouillée sur ce dossier.',
+    essaiDossierDejaPaye: 'Ce dossier a déjà un abonnement payant. L’essai est réservé à la découverte avant achat.',
     essaiVerrouilleBadge: 'Verrouillé',
     essaiVerrouilleCompte: 'Votre compte a déjà utilisé son essai gratuit limité sur un autre dossier.',
     essaiVerrouilleDate: "Consommé le {{date}} — non renouvelable.",

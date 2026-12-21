@@ -440,6 +440,7 @@ export const EN: DictionnaireTraduction = {
     modaliteGestion: '2. Subscription option',
     essaiTitre: '{{duree}} free trial',
     essaiDejaUtilise: 'The limited free trial has already been used and locked for this company.',
+    essaiDossierDejaPaye: 'This company already has a paid subscription. Trials are only for trying the service before purchase.',
     essaiVerrouilleBadge: 'Locked',
     essaiVerrouilleCompte: 'Your account has already used its one-time Free Limited trial on another company.',
     essaiVerrouilleDate: 'Used on {{date}} — cannot be restarted.',

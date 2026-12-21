@@ -3822,10 +3822,10 @@ export const clientApi = {
     indirectTaxLabel?: string;
     taxAuthorityName?: string;
     fiscalYearStartMonth?: number;
-    planCode?: string;
+    planCode: string;
     planTier?: string;
-    modality?: string;
-    billingCycle?: string;
+    modality: ModaliteSouscription;
+    billingCycle: FrequenceFacturation;
   }): Promise<{
     ok: boolean;
     companyId?: string;
