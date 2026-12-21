@@ -4,6 +4,7 @@
 
 import React, { useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeftRight,
   BadgePercent,
@@ -17,6 +18,7 @@ import {
   CheckCheck,
   CheckSquare,
   ChevronDown,
+  ChevronsUpDown,
   CircleHelp,
   Clock,
   Coins,
@@ -34,6 +36,7 @@ import {
   Lock,
   LogOut,
   MailPlus,
+  Megaphone,
   Menu,
   Moon,
   PanelLeftClose,
@@ -43,12 +46,14 @@ import {
   Repeat,
   RotateCcw,
   ScanBarcode,
+  ScrollText,
   Search,
   Settings,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
   Sun,
+  Ticket,
   TrendingUp,
   User,
   Users,
@@ -86,7 +91,10 @@ import type {
 import { telechargerBlob } from '../../utilitaires/exportations';
 import {
   estRouteAutoriseeSiAbonnementExpire,
+  normaliserSectionAdminPlateforme,
   peutAccederRoute,
+  peutAccederSectionAdminPlateforme,
+  type SectionAdminPlateforme,
 } from '../../utilitaires/permissionsRoutes';
 import {
   calculerValorisationStocksEtFefo,
@@ -103,6 +111,20 @@ import {
 interface GroupeNavigation {
   label: string;
   items: { id: RouteApplication; label: string; icon: React.ComponentType<{ className?: string }> }[];
+}
+
+interface ItemNavigationConsole {
+  id: SectionAdminPlateforme;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  badge?: number;
+  statusDot?: 'ok' | 'warn' | 'unknown';
+}
+
+interface GroupeNavigationConsole {
+  label: string;
+  items: ItemNavigationConsole[];
+  includeDjangoAdmin?: boolean;
 }
 
 export function CadreApplication({ children }: { children: React.ReactNode }) {
@@ -154,8 +176,10 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     workspace,
     subscriptionSummary,
     activeRoute,
+    activeSubTab,
     sidebarCollapsed,
     definirRoute,
+    platformAdminOverview,
     definirLangueInterface,
     basculerBarreLaterale,
     basculerModeSombre,
@@ -197,6 +221,81 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
 
   const aAccesPlateforme = isSuperuser || Boolean(platformRole);
   const estSuperuserSansDossier = aAccesPlateforme && attachedCompaniesCount === 0;
+  const enModeConsolePlateforme =
+    aAccesPlateforme && (estSuperuserSansDossier || activeRoute === 'admin-plateforme');
+  const actorRolePlateforme =
+    platformAdminOverview?.currentActorRole ||
+    platformRole ||
+    (isSuperuser ? 'superutilisateur' : '');
+  const sectionConsoleActive: SectionAdminPlateforme =
+    normaliserSectionAdminPlateforme(activeSubTab) || 'vue-ensemble';
+  const paiementsEnAttenteConsole =
+    platformAdminOverview?.paymentQueue?.length ??
+    pendingPaymentAlerts.platformPendingCount + pendingPaymentAlerts.platformVerificationCount;
+  const ticketsOuvertsConsole = (platformAdminOverview?.tickets || []).filter(
+    (tk) => tk.status === 'ouvert' || tk.status === 'en_cours'
+  ).length;
+  const santePlateformeStatus: 'ok' | 'warn' | 'unknown' =
+    platformAdminOverview?.health?.status === 'ok'
+      ? 'ok'
+      : platformAdminOverview?.health
+        ? 'warn'
+        : 'unknown';
+
+  const groupesConsolePlateforme: GroupeNavigationConsole[] = [
+    {
+      label: 'Pilotage',
+      items: [
+        { id: 'vue-ensemble', label: "Vue d'ensemble", icon: LayoutDashboard },
+        { id: 'entreprises', label: 'Entreprises & abonnements', icon: Building2 },
+        { id: 'utilisateurs', label: 'Utilisateurs globaux', icon: Users },
+      ],
+    },
+    {
+      label: 'Facturation',
+      items: [
+        {
+          id: 'paiements',
+          label: 'Validation paiements',
+          icon: CreditCard,
+          badge: paiementsEnAttenteConsole,
+        },
+        { id: 'forfaits', label: 'Forfaits & tarifs', icon: Layers },
+        { id: 'coupons', label: 'Coupons', icon: BadgePercent },
+      ],
+    },
+    {
+      label: 'Support',
+      items: [
+        {
+          id: 'support',
+          label: 'Tickets & demandes',
+          icon: Ticket,
+          badge: ticketsOuvertsConsole,
+        },
+        { id: 'annonces', label: 'Annonces globales', icon: Megaphone },
+        { id: 'dons', label: 'Dons', icon: Heart },
+      ],
+    },
+    {
+      label: 'Système',
+      items: [
+        { id: 'audit', label: "Journal d'audit", icon: ScrollText },
+        {
+          id: 'sante',
+          label: 'Santé technique',
+          icon: Activity,
+          statusDot: santePlateformeStatus,
+        },
+        {
+          id: 'configuration',
+          label: 'Configuration & Feature flags',
+          icon: Settings,
+        },
+      ],
+      includeDjangoAdmin: true,
+    },
+  ];
   const entreprise = workspace.companies[workspace.activeCompanyId];
   const estUtilisateurSansDossier = !estSuperuserSansDossier && !entreprise;
   const abonnementActif = !estSuperuserSansDossier
@@ -266,9 +365,25 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
 
   const [menuNouveauOuvert, setMenuNouveauOuvert] = useState(false);
   const [menuEntrepriseOuvert, setMenuEntrepriseOuvert] = useState(false);
+  const [menuContexteOuvert, setMenuContexteOuvert] = useState(false);
   const [notifOuvertes, setNotifOuvertes] = useState(false);
   const [menuProfilOuvert, setMenuProfilOuvert] = useState(false);
   const [menuMobileOuvert, setMenuMobileOuvert] = useState(false);
+
+  const basculerVersConsole = (section: SectionAdminPlateforme = 'vue-ensemble') => {
+    setMenuContexteOuvert(false);
+    setMenuMobileOuvert(false);
+    definirRoute('admin-plateforme', section);
+  };
+
+  const basculerVersEntreprise = (companyId: string) => {
+    setMenuContexteOuvert(false);
+    setMenuMobileOuvert(false);
+    changerEntreprise(companyId);
+    if (activeRoute === 'admin-plateforme') {
+      definirRoute('tableau-de-bord');
+    }
+  };
   const [creationEntrepriseEnCours, setCreationEntrepriseEnCours] = useState(false);
   const [banniereSauvegardeMasquee, setBanniereSauvegardeMasquee] = useState(false);
   const [actionInvitationEnCours, setActionInvitationEnCours] = useState<string | null>(null);
@@ -709,7 +824,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Barre latérale gauche (Desktop) */}
       <aside
-        className={`no-print hidden md:flex flex-col shrink-0 sticky top-0 h-screen overflow-hidden border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-150 ${
+        className={`no-print hidden md:flex flex-col shrink-0 sticky top-0 h-screen overflow-visible border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-all duration-150 ${
           sidebarCollapsed ? 'w-[70px]' : 'w-[248px]'
         }`}
       >
@@ -717,7 +832,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         <div className="h-14 shrink-0 flex items-center justify-between px-3.5 border-b border-slate-200 dark:border-slate-800">
           <button
             type="button"
-            onClick={() => definirRoute(estSuperuserSansDossier ? 'admin-plateforme' : 'tableau-de-bord')}
+            onClick={() => definirRoute(enModeConsolePlateforme ? 'admin-plateforme' : 'tableau-de-bord')}
             className="flex items-center gap-2.5 min-w-0 cursor-pointer"
           >
             {plateforme.logoDataUrl ? (
@@ -751,8 +866,143 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           </button>
         </div>
 
-        {/* Bouton rapide + Nouveau dans la barre latérale */}
-        {!estSuperuserSansDossier && !estUtilisateurSansDossier && (
+        {/* Sélecteur de contexte (Superuser / rôles plateforme uniquement) */}
+        {aAccesPlateforme && (
+          <div className="px-2.5 pt-3 pb-1 shrink-0 relative">
+            <button
+              type="button"
+              onClick={() => setMenuContexteOuvert((v) => !v)}
+              aria-expanded={menuContexteOuvert}
+              title={
+                sidebarCollapsed
+                  ? enModeConsolePlateforme
+                    ? 'Console Plateforme (Admin)'
+                    : entreprise?.settings.name || 'Entreprise'
+                  : undefined
+              }
+              className={`w-full flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer ${
+                sidebarCollapsed ? 'justify-center p-2' : 'px-2.5 py-2 text-left'
+              }`}
+            >
+              <div
+                className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 ${
+                  enModeConsolePlateforme
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-900 dark:bg-slate-700 text-white'
+                }`}
+              >
+                {enModeConsolePlateforme ? (
+                  <ShieldCheck className="w-4 h-4" />
+                ) : (
+                  <Building2 className="w-4 h-4" />
+                )}
+              </div>
+              {!sidebarCollapsed && (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                      {enModeConsolePlateforme
+                        ? 'Console Plateforme'
+                        : entreprise?.settings.name || 'Entreprise'}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {enModeConsolePlateforme ? 'Admin global SaaS' : 'Espace entreprise'}
+                    </div>
+                  </div>
+                  <ChevronsUpDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </>
+              )}
+            </button>
+
+            {menuContexteOuvert && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setMenuContexteOuvert(false)}
+                />
+                <div
+                  className={`absolute z-50 mt-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg p-1.5 space-y-1 ${
+                    sidebarCollapsed ? 'left-14 top-3 w-64' : 'left-2.5 right-2.5'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => basculerVersConsole('vue-ensemble')}
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                      enModeConsolePlateforme
+                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span className="truncate flex-1">Console Plateforme (Admin)</span>
+                    {enModeConsolePlateforme && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  </button>
+
+                  {listeEntreprises.length > 0 && (
+                    <>
+                      <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                      <div className="px-2.5 py-0.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500">
+                        Mes entreprises
+                      </div>
+                      <div className="max-h-48 overflow-y-auto space-y-0.5">
+                        {listeEntreprises.map((comp) => {
+                          const estActive =
+                            !enModeConsolePlateforme &&
+                            comp.settings.id === workspace.activeCompanyId;
+                          return (
+                            <button
+                              key={comp.settings.id}
+                              type="button"
+                              onClick={() => basculerVersEntreprise(comp.settings.id)}
+                              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
+                                estActive
+                                  ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span className="truncate flex-1">{comp.settings.name}</span>
+                              {estActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+
+                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuContexteOuvert(false);
+                      definirModaleNouvelleEntrepriseOuverte(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{dict.cadre.creerMonEntreprise}</span>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {/* Bouton rapide de retour vers Console Plateforme en mode Entreprise */}
+            {!enModeConsolePlateforme && !sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={() => basculerVersConsole('vue-ensemble')}
+                className="mt-1.5 w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50/70 dark:bg-emerald-950/35 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Retour à Console Plateforme</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Bouton rapide + Nouveau dans la barre latérale (mode Entreprise uniquement) */}
+        {!enModeConsolePlateforme && !estUtilisateurSansDossier && (
           <div className="p-3 shrink-0">
             <button
               type="button"
@@ -769,79 +1019,93 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Groupes de navigation */}
-        <nav className={`flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-4 space-y-5 ${estSuperuserSansDossier || estUtilisateurSansDossier ? 'pt-3' : ''}`}>
-          {estSuperuserSansDossier ? (
-            <div>
-              {!sidebarCollapsed && (
-                <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500 tracking-wide">
-                  {dict.cadre.supervisionPlateforme}
+        <nav className={`flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 pb-4 space-y-5 ${enModeConsolePlateforme || estUtilisateurSansDossier ? 'pt-3' : ''}`}>
+          {enModeConsolePlateforme ? (
+            groupesConsolePlateforme.map((groupe) => {
+              const itemsAutorises = groupe.items.filter((item) =>
+                peutAccederSectionAdminPlateforme(actorRolePlateforme, item.id)
+              );
+              const afficherDjangoAdmin = Boolean(groupe.includeDjangoAdmin && isSuperuser);
+              if (itemsAutorises.length === 0 && !afficherDjangoAdmin) return null;
+              return (
+                <div key={groupe.label}>
+                  {!sidebarCollapsed && (
+                    <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500 tracking-wide">
+                      {groupe.label}
+                    </div>
+                  )}
+                  <div className="space-y-0.5">
+                    {itemsAutorises.map((item) => {
+                      const Icone = item.icon;
+                      const actif =
+                        activeRoute === 'admin-plateforme' && sectionConsoleActive === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => basculerVersConsole(item.id)}
+                          title={sidebarCollapsed ? item.label : undefined}
+                          className={`relative w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
+                            actif
+                              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                          } ${sidebarCollapsed ? 'justify-center' : ''}`}
+                        >
+                          <Icone className="w-4 h-4 shrink-0" />
+                          {!sidebarCollapsed && (
+                            <span className="truncate flex-1 text-left">{item.label}</span>
+                          )}
+                          {!sidebarCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+                            <span className="ml-auto px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[11px] font-mono font-semibold tabular-nums leading-none">
+                              {item.badge}
+                            </span>
+                          )}
+                          {sidebarCollapsed && typeof item.badge === 'number' && item.badge > 0 && (
+                            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-500" />
+                          )}
+                          {item.statusDot && (
+                            <span
+                              className={`shrink-0 rounded-full ${
+                                sidebarCollapsed
+                                  ? 'absolute top-1.5 right-1.5 w-2 h-2'
+                                  : 'ml-auto w-2 h-2'
+                              } ${
+                                item.statusDot === 'ok'
+                                  ? 'bg-emerald-500'
+                                  : item.statusDot === 'warn'
+                                    ? 'bg-amber-500'
+                                    : 'bg-slate-300 dark:bg-slate-600'
+                              }`}
+                              title={
+                                item.statusDot === 'ok'
+                                  ? 'Système opérationnel'
+                                  : item.statusDot === 'warn'
+                                    ? 'À surveiller'
+                                    : 'En attente de mesure'
+                              }
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                    {afficherDjangoAdmin && (
+                      <a
+                        href={obtenirUrlAdminDjango()}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={sidebarCollapsed ? dict.cadre.djangoAdmin : undefined}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
+                          sidebarCollapsed ? 'justify-center' : ''
+                        }`}
+                      >
+                        <ExternalLink className="w-4 h-4 shrink-0" />
+                        {!sidebarCollapsed && <span className="truncate">{dict.cadre.djangoAdmin}</span>}
+                      </a>
+                    )}
+                  </div>
                 </div>
-              )}
-              <div className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => definirRoute('admin-plateforme')}
-                  title={sidebarCollapsed ? dict.cadre.consolePlateforme : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                    activeRoute === 'admin-plateforme'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
-                  } ${sidebarCollapsed ? 'justify-center' : ''}`}
-                >
-                  <ShieldCheck className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{dict.cadre.consolePlateforme}</span>}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => definirModaleNouvelleEntrepriseOuverte(true)}
-                  title={sidebarCollapsed ? dict.cadre.creerMonEntreprise : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 transition-colors cursor-pointer ${
-                    sidebarCollapsed ? 'justify-center' : ''
-                  }`}
-                >
-                  <Plus className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{dict.cadre.creerMonEntreprise}</span>}
-                </button>
-                <a
-                  href={obtenirUrlAdminDjango()}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={sidebarCollapsed ? dict.cadre.djangoAdmin : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100 transition-colors ${
-                    sidebarCollapsed ? 'justify-center' : ''
-                  }`}
-                >
-                  <ExternalLink className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{dict.cadre.djangoAdmin}</span>}
-                </a>
-                <button
-                  type="button"
-                  onClick={() => definirRoute('profil')}
-                  title={sidebarCollapsed ? dict.cadre.monProfilPhoto : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                    activeRoute === 'profil'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
-                  } ${sidebarCollapsed ? 'justify-center' : ''}`}
-                >
-                  <User className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{dict.cadre.monProfilPhoto}</span>}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => definirRoute('aide')}
-                  title={sidebarCollapsed ? dict.navigation.aide : undefined}
-                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                    activeRoute === 'aide'
-                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
-                  } ${sidebarCollapsed ? 'justify-center' : ''}`}
-                >
-                  <CircleHelp className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span className="truncate">{dict.navigation.aide}</span>}
-                </button>
-              </div>
-            </div>
+              );
+            })
           ) : estUtilisateurSansDossier ? (
             <div>
               {!sidebarCollapsed && (
@@ -893,30 +1157,6 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
             </div>
           ) : (
             <>
-              {aAccesPlateforme && (
-                <div>
-                  {!sidebarCollapsed && (
-                    <div className="px-2.5 mb-1.5 text-[11px] font-semibold text-slate-400 dark:text-slate-500 tracking-wide">
-                      {dict.cadre.adminPlateforme}
-                    </div>
-                  )}
-                  <div className="space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => definirRoute('admin-plateforme')}
-                      title={sidebarCollapsed ? dict.cadre.consolePlateforme : undefined}
-                      className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
-                        activeRoute === 'admin-plateforme'
-                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
-                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
-                      } ${sidebarCollapsed ? 'justify-center' : ''}`}
-                    >
-                      <ShieldCheck className="w-4 h-4 shrink-0" />
-                      {!sidebarCollapsed && <span className="truncate">{dict.cadre.consolePlateforme}</span>}
-                    </button>
-                  </div>
-                </div>
-              )}
               {groupesNavigation.map((groupe) => {
                 const itemsAutorises = groupe.items.filter((item) =>
                   peutAccederRoute(currentUserRole, item.id, aAccesPlateforme)
@@ -980,55 +1220,100 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           )}
         </nav>
 
-        {/* Bouton Premiers pas / Assistant configuration + Déconnexion */}
-        <div className="p-3 shrink-0 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          {!sidebarCollapsed && !estSuperuserSansDossier && entreprise && (
-            <button
-              type="button"
-              onClick={() => definirDemarrageOuvert(true)}
-              className="w-full text-left px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <span>{dict.cadre.premiersPas}</span>
-                <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length}/5
-                </span>
-              </div>
-              <div className="mt-1.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-emerald-600 transition-all"
-                  style={{
-                    width: `${(Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length / 5) * 100}%`,
-                  }}
-                />
-              </div>
-            </button>
+        {/* Bas de la barre latérale : raccourcis utiles */}
+        <div className="p-3 shrink-0 border-t border-slate-200 dark:border-slate-800 space-y-1">
+          {enModeConsolePlateforme ? (
+            <>
+              <button
+                type="button"
+                onClick={() => definirRoute('profil')}
+                title={sidebarCollapsed ? dict.cadre.monProfilPhoto : undefined}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  activeRoute === 'profil'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                } ${sidebarCollapsed ? 'justify-center' : ''}`}
+              >
+                <User className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{dict.cadre.monProfilPhoto}</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => definirRoute('aide')}
+                title={sidebarCollapsed ? dict.navigation.aide : undefined}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  activeRoute === 'aide'
+                    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                } ${sidebarCollapsed ? 'justify-center' : ''}`}
+              >
+                <CircleHelp className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && <span className="truncate">{dict.navigation.aide}</span>}
+              </button>
+              <BoutonInstallerPwa variante="lateral" repli={sidebarCollapsed} />
+              <button
+                type="button"
+                onClick={() => definirModaleDeconnexionOuverte(true)}
+                title={dict.cadre.seDeconnecter}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && <span className="whitespace-nowrap">{dict.cadre.seDeconnecter}</span>}
+              </button>
+            </>
+          ) : (
+            <>
+              {!sidebarCollapsed && entreprise && (
+                <button
+                  type="button"
+                  onClick={() => definirDemarrageOuvert(true)}
+                  className="w-full text-left px-3 py-2 mb-1 rounded-lg bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <span>{dict.cadre.premiersPas}</span>
+                    <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                      {Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length}/5
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-emerald-600 transition-all"
+                      style={{
+                        width: `${(Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length / 5) * 100}%`,
+                      }}
+                    />
+                  </div>
+                </button>
+              )}
+              <BoutonInstallerPwa variante="lateral" repli={sidebarCollapsed} />
+              <button
+                type="button"
+                onClick={() => setModaleDonOuverte(true)}
+                title={dict.paiementsEtDons.soutenirFaireUnDon}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 transition-colors cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <Heart className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && (
+                  <span className="whitespace-nowrap">{dict.paiementsEtDons.faireUnDon}</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => definirModaleDeconnexionOuverte(true)}
+                title={dict.cadre.seDeconnecter}
+                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer ${
+                  sidebarCollapsed ? 'justify-center' : ''
+                }`}
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                {!sidebarCollapsed && <span className="whitespace-nowrap">{dict.cadre.seDeconnecter}</span>}
+              </button>
+            </>
           )}
-          <BoutonInstallerPwa variante="lateral" repli={sidebarCollapsed} />
-          <button
-            type="button"
-            onClick={() => setModaleDonOuverte(true)}
-            title={dict.paiementsEtDons.soutenirFaireUnDon}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 transition-colors cursor-pointer ${
-              sidebarCollapsed ? 'justify-center' : ''
-            }`}
-          >
-            <Heart className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && (
-              <span className="whitespace-nowrap">{dict.paiementsEtDons.faireUnDon}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => definirModaleDeconnexionOuverte(true)}
-            title={dict.cadre.seDeconnecter}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors cursor-pointer ${
-              sidebarCollapsed ? 'justify-center' : ''
-            }`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span className="whitespace-nowrap">{dict.cadre.seDeconnecter}</span>}
-          </button>
         </div>
       </aside>
 
@@ -1037,21 +1322,32 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
         {/* Barre supérieure */}
         <header className="no-print h-14 sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
           {/* Gauche : Sélecteur d'entreprise + Menu "+ Nouveau" (ou libellé Console plateforme) */}
-          {estSuperuserSansDossier ? (
+          {enModeConsolePlateforme ? (
             <div className="flex items-center gap-2 min-w-0">
               <div className="flex items-center gap-2 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-semibold text-slate-800 dark:text-slate-100">
                 <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span className="truncate">{t('cadre.consolePlateformeNom', undefined, { nom: plateforme.platformName })}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => definirModaleNouvelleEntrepriseOuverte(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{dict.cadre.creerMonEntreprise}</span>
-                <span className="sm:hidden">{dict.cadre.monEntrepriseCourt}</span>
-              </button>
+              {listeEntreprises.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => basculerVersEntreprise(entreprise?.settings.id || listeEntreprises[0].settings.id)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Mode entreprise</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => definirModaleNouvelleEntrepriseOuverte(true)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{dict.cadre.creerMonEntreprise}</span>
+                  <span className="sm:hidden">{dict.cadre.monEntrepriseCourt}</span>
+                </button>
+              )}
             </div>
           ) : !entreprise ? (
             <div className="flex items-center gap-2 min-w-0">
@@ -1836,11 +2132,11 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Navigation inférieure Mobile (< md) */}
-      {estSuperuserSansDossier ? (
+      {enModeConsolePlateforme ? (
         <nav className="no-print md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 grid grid-cols-3">
           <button
             type="button"
-            onClick={() => definirRoute('admin-plateforme')}
+            onClick={() => basculerVersConsole('vue-ensemble')}
             className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium ${
               activeRoute === 'admin-plateforme'
                 ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
@@ -1932,7 +2228,58 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </button>
             </div>
 
-            {!estSuperuserSansDossier && (
+            {/* Sélecteur de contexte mobile (Superuser / rôles plateforme uniquement) */}
+            {aAccesPlateforme && (
+              <div className="space-y-1.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] font-semibold text-slate-400">Espace actif</div>
+                <button
+                  type="button"
+                  onClick={() => basculerVersConsole('vue-ensemble')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                    enModeConsolePlateforme
+                      ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4 shrink-0" />
+                  <span className="truncate flex-1 text-left">Console Plateforme (Admin)</span>
+                  {enModeConsolePlateforme && <Check className="w-3.5 h-3.5 shrink-0" />}
+                </button>
+                {listeEntreprises.map((comp) => {
+                  const estActive =
+                    !enModeConsolePlateforme && comp.settings.id === workspace.activeCompanyId;
+                  return (
+                    <button
+                      key={comp.settings.id}
+                      type="button"
+                      onClick={() => basculerVersEntreprise(comp.settings.id)}
+                      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${
+                        estActive
+                          ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Building2 className="w-4 h-4 shrink-0" />
+                      <span className="truncate flex-1 text-left">{comp.settings.name}</span>
+                      {estActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuMobileOuvert(false);
+                    definirModaleNouvelleEntrepriseOuverte(true);
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{dict.cadre.creerMonEntreprise}</span>
+                </button>
+              </div>
+            )}
+
+            {!enModeConsolePlateforme && !estUtilisateurSansDossier && (
               <div className="grid grid-cols-2 gap-2">
                 <BoutonPrincipal
                   onClick={() => {
@@ -1953,63 +2300,104 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            {aAccesPlateforme && (
-              <div>
-                <div className="text-[11px] font-semibold text-slate-400 mb-1.5">{dict.cadre.adminPlateforme}</div>
-                <div className="space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      definirRoute('admin-plateforme');
-                      setMenuMobileOuvert(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
-                      activeRoute === 'admin-plateforme'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>{dict.cadre.consolePlateforme}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuMobileOuvert(false);
-                      definirModaleNouvelleEntrepriseOuverte(true);
-                    }}
-                    className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-semibold text-emerald-700 dark:text-emerald-300"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>{dict.cadre.creerMonEntreprise}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      definirRoute('profil');
-                      setMenuMobileOuvert(false);
-                    }}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
-                      activeRoute === 'profil'
-                        ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
-                        : 'text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    <User className="w-4 h-4" />
-                    <span>{dict.cadre.monProfilPhoto}</span>
-                  </button>
-                  {isSuperuser && (
-                    <a
-                      href={obtenirUrlAdminDjango()}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span>{dict.cadre.djangoAdmin}</span>
-                    </a>
-                  )}
-                </div>
+            {enModeConsolePlateforme &&
+              groupesConsolePlateforme.map((groupe) => {
+                const itemsAutorises = groupe.items.filter((item) =>
+                  peutAccederSectionAdminPlateforme(actorRolePlateforme, item.id)
+                );
+                const afficherDjangoAdmin = Boolean(groupe.includeDjangoAdmin && isSuperuser);
+                if (itemsAutorises.length === 0 && !afficherDjangoAdmin) return null;
+                return (
+                  <div key={groupe.label}>
+                    <div className="text-[11px] font-semibold text-slate-400 mb-1.5">
+                      {groupe.label}
+                    </div>
+                    <div className="space-y-1">
+                      {itemsAutorises.map((item) => {
+                        const Icone = item.icon;
+                        const actif =
+                          activeRoute === 'admin-plateforme' && sectionConsoleActive === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => basculerVersConsole(item.id)}
+                            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                              actif
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-semibold'
+                                : 'text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <Icone className="w-4 h-4 shrink-0" />
+                            <span className="truncate flex-1 text-left">{item.label}</span>
+                            {typeof item.badge === 'number' && item.badge > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 text-[11px] font-mono font-semibold tabular-nums leading-none">
+                                {item.badge}
+                              </span>
+                            )}
+                            {item.statusDot && (
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  item.statusDot === 'ok'
+                                    ? 'bg-emerald-500'
+                                    : item.statusDot === 'warn'
+                                      ? 'bg-amber-500'
+                                      : 'bg-slate-300 dark:bg-slate-600'
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                      {afficherDjangoAdmin && (
+                        <a
+                          href={obtenirUrlAdminDjango()}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300"
+                        >
+                          <ExternalLink className="w-4 h-4 shrink-0" />
+                          <span>{dict.cadre.djangoAdmin}</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+            {enModeConsolePlateforme && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    definirRoute('profil');
+                    setMenuMobileOuvert(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                    activeRoute === 'profil'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <User className="w-4 h-4" />
+                  <span>{dict.cadre.monProfilPhoto}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    definirRoute('aide');
+                    setMenuMobileOuvert(false);
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                    activeRoute === 'aide'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <CircleHelp className="w-4 h-4" />
+                  <span>{dict.navigation.aide}</span>
+                </button>
+                <BoutonInstallerPwa variante="lateral" repli={false} />
               </div>
             )}
 
@@ -2068,7 +2456,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            {!estSuperuserSansDossier &&
+            {!enModeConsolePlateforme &&
               !estUtilisateurSansDossier &&
               groupesNavigation.map((g) => {
                 const itemsAutorises = g.items.filter((item) =>

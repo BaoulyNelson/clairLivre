@@ -15,6 +15,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Flag,
+  Heart,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
@@ -52,7 +53,6 @@ import {
   CarteStatistique,
   EntetePage,
   Modale,
-  OngletsSegmentes,
 } from '../composants/interface/ComposantsCommuns';
 import { IndicateurRobustesseMotDePasse } from '../composants/interface/IndicateurRobustesseMotDePasse';
 import {
@@ -66,6 +66,7 @@ import { formaterMontantAbonnement } from '../services/serviceAbonnement';
 import { utiliserTraduction } from '../traductions';
 import type {
   CodeDevise,
+  ConfigurationPasserellesEnLigne,
   EntreeAuditPlateforme,
   EntrepriseResumePlateforme,
   LimitesForfait,
@@ -75,18 +76,16 @@ import type {
 import { estimerTailleDataUrlKo, preparerLogoDataUrl } from '../utilitaires/imageProfil';
 import { depuisCentimes, formaterDateLongue, versCentimes } from '../utilitaires/monnaie';
 import {
+  normaliserSectionAdminPlateforme,
+  peutAccederSectionAdminPlateforme,
+  type SectionAdminPlateforme,
+} from '../utilitaires/permissionsRoutes';
+import {
   evaluerRobustesseMotDePasse,
   genererMotDePasseSecurise,
 } from '../utilitaires/validationMotDePasse';
 
-type OngletConsole =
-  | 'entreprises'
-  | 'paiements'
-  | 'forfaits'
-  | 'utilisateurs'
-  | 'support'
-  | 'audit'
-  | 'plateforme';
+type OngletConsole = SectionAdminPlateforme;
 
 function formaterDateCourte(iso?: string | null): string {
   if (!iso) return '—';
@@ -588,8 +587,10 @@ export function PageAdminPlateforme() {
     creerDemandeRgpdPlateforme,
     majModeleEmailPlateforme,
     gererAccesSupportPlateforme,
+    activeSubTab,
     definirModaleNouvelleEntrepriseOuverte,
     definirRoute,
+    definirSousOnglet,
     afficherNotification,
   } = utiliserMagasinApplication();
 
@@ -609,25 +610,14 @@ export function PageAdminPlateforme() {
     platformRole ||
     (isSuperuser ? 'superutilisateur' : '');
 
-  const aDroitSection = (section: OngletConsole) => {
-    if (actorRole === 'superutilisateur') return true;
-    if (actorRole === 'support') return section === 'entreprises' || section === 'support';
-    if (actorRole === 'finance') {
-      return section === 'entreprises' || section === 'paiements' || section === 'forfaits';
-    }
-    if (actorRole === 'technique') {
-      return (
-        section === 'entreprises' ||
-        section === 'forfaits' ||
-        section === 'utilisateurs' ||
-        section === 'audit' ||
-        section === 'plateforme'
-      );
-    }
-    return false;
-  };
+  const aDroitSection = (section: OngletConsole) =>
+    peutAccederSectionAdminPlateforme(actorRole, section);
 
-  const [onglet, setOnglet] = useState<OngletConsole>('entreprises');
+  const onglet: OngletConsole =
+    normaliserSectionAdminPlateforme(activeSubTab) || 'vue-ensemble';
+  const setOnglet = (section: OngletConsole) => {
+    definirSousOnglet(section);
+  };
   const [periodeAnalytique, setPeriodeAnalytique] = useState<'day' | 'week' | 'month'>('week');
 
   // Filtres tableau entreprises
@@ -746,11 +736,37 @@ export function PageAdminPlateforme() {
   const [tplSubject, setTplSubject] = useState('');
   const [tplBody, setTplBody] = useState('');
 
+  // Passerelles de dons (données live API)
+  const [passerellesDons, setPasserellesDons] =
+    useState<ConfigurationPasserellesEnLigne | null>(null);
+  const [passerellesDonsLoading, setPasserellesDonsLoading] = useState(false);
+  const [passerellesDonsErreur, setPasserellesDonsErreur] = useState<string | null>(null);
+
   useEffect(() => {
     if (aAccesPlateforme) {
       void chargerApercuPlateformeAdmin(periodeAnalytique);
     }
   }, [aAccesPlateforme, chargerApercuPlateformeAdmin, periodeAnalytique]);
+
+  useEffect(() => {
+    if (!aAccesPlateforme || onglet !== 'dons') return;
+    let annule = false;
+    setPasserellesDonsLoading(true);
+    setPasserellesDonsErreur(null);
+    void clientApi.chargerPasserellesDons().then((res) => {
+      if (annule) return;
+      setPasserellesDonsLoading(false);
+      if (res.ok && res.onlineGateways) {
+        setPasserellesDons(res.onlineGateways);
+      } else {
+        setPasserellesDons(null);
+        setPasserellesDonsErreur(res.error || 'Passerelles de dons indisponibles.');
+      }
+    });
+    return () => {
+      annule = true;
+    };
+  }, [aAccesPlateforme, onglet]);
 
   useEffect(() => {
     setPlatformName(plateforme.platformName);
@@ -1005,35 +1021,84 @@ export function PageAdminPlateforme() {
   const failedLogins = platformAdminOverview?.security?.failedLogins || [];
   const health = platformAdminOverview?.health;
 
-  const ongletsDisponibles = (
+  const sectionsDisponibles: OngletConsole[] = (
     [
-      { id: 'entreprises' as const, label: ap.tabEntreprises, count: platformAdminOverview?.companies.length },
-      {
-        id: 'paiements' as const,
-        label: ap.tabPaiements,
-        count: platformAdminOverview?.paymentQueue?.length ?? kpis?.pendingPaymentsCount,
-      },
-      { id: 'forfaits' as const, label: ap.tabForfaits, count: plans.length },
-      { id: 'utilisateurs' as const, label: ap.tabUtilisateurs, count: platformAdminOverview?.users.length },
-      {
-        id: 'support' as const,
-        label: ap.tabSupport,
-        count: tickets.filter((tk) => tk.status === 'ouvert' || tk.status === 'en_cours').length,
-      },
-      { id: 'audit' as const, label: ap.tabAudit, count: auditAffiches.length },
-      { id: 'plateforme' as const, label: ap.tabSante },
-    ]
-  ).filter((tab) => aDroitSection(tab.id));
+      'vue-ensemble',
+      'entreprises',
+      'utilisateurs',
+      'paiements',
+      'forfaits',
+      'coupons',
+      'support',
+      'annonces',
+      'dons',
+      'audit',
+      'sante',
+      'configuration',
+    ] as OngletConsole[]
+  ).filter((s) => aDroitSection(s));
 
-  const ongletActif = aDroitSection(onglet)
+  const ongletActif: OngletConsole = aDroitSection(onglet)
     ? onglet
-    : ongletsDisponibles[0]?.id || 'entreprises';
+    : sectionsDisponibles[0] || 'vue-ensemble';
+
+  const ENTETES_SECTIONS: Record<OngletConsole, { titre: string; sousTitre: string }> = {
+    'vue-ensemble': {
+      titre: ap.titre,
+      sousTitre: ap.sousTitre,
+    },
+    entreprises: {
+      titre: 'Entreprises & abonnements',
+      sousTitre: 'Supervision des dossiers inscrits, essais gratuits, échéances et anomalies.',
+    },
+    utilisateurs: {
+      titre: 'Utilisateurs globaux & sécurité',
+      sousTitre: 'Comptes plateforme, sessions actives et tentatives de connexion récentes.',
+    },
+    paiements: {
+      titre: 'Validation des paiements',
+      sousTitre: 'File de vérification et d’approbation des preuves de paiement.',
+    },
+    forfaits: {
+      titre: 'Forfaits & tarifs',
+      sousTitre: 'Catalogue officiel des formules, tarifs, cycles de facturation et limites.',
+    },
+    coupons: {
+      titre: 'Coupons promotionnels',
+      sousTitre: 'Codes de remise en pourcentage ou montant fixe sur vos abonnements.',
+    },
+    support: {
+      titre: 'Tickets & demandes',
+      sousTitre: 'Support client, demandes RGPD et autorisations d’accès exceptionnel.',
+    },
+    annonces: {
+      titre: 'Annonces globales',
+      sousTitre: 'Bannières in-app et communications groupées vers les propriétaires.',
+    },
+    dons: {
+      titre: 'Dons plateforme',
+      sousTitre: 'État en temps réel des passerelles de dons Stripe et PayPal.',
+    },
+    audit: {
+      titre: 'Journal d’audit',
+      sousTitre: 'Historique immuable en lecture seule de toutes les actions d’administration.',
+    },
+    sante: {
+      titre: 'Santé technique',
+      sousTitre: 'Indicateurs base de données, tâches en échec, e-mails et stockage.',
+    },
+    configuration: {
+      titre: 'Configuration & Feature flags',
+      sousTitre: 'Identité visuelle, paramètres généraux, drapeaux fonctionnels et modèles d’e-mails.',
+    },
+  };
+  const enteteActuelle = ENTETES_SECTIONS[ongletActif];
 
   return (
     <div className="space-y-6">
       <EntetePage
-        title={ap.titre}
-        subtitle={`${ap.sousTitre}${actorRole && actorRole !== 'superutilisateur' ? ` · Rôle plateforme : ${actorRole}` : ''}`}
+        title={enteteActuelle.titre}
+        subtitle={`${enteteActuelle.sousTitre}${actorRole && actorRole !== 'superutilisateur' ? ` · Rôle plateforme : ${actorRole}` : ''}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {attachedCompaniesCount > 0 ? (
@@ -1078,6 +1143,9 @@ export function PageAdminPlateforme() {
         </Carte>
       ) : (
         <>
+          {/* ==================== VUE D'ENSEMBLE (PILOTAGE) ==================== */}
+          {ongletActif === 'vue-ensemble' && (
+            <div className="space-y-6">
           {/* KPIs principaux (cliquables pour filtrer) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <CarteStatistique
@@ -1264,11 +1332,81 @@ export function PageAdminPlateforme() {
               </div>
             )}
 
-          <OngletsSegmentes
-            activeTab={ongletActif}
-            onChange={(id) => setOnglet(id as OngletConsole)}
-            tabs={ongletsDisponibles}
-          />
+              {/* Accès rapides de pilotage */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {aDroitSection('paiements') && (
+                  <button
+                    type="button"
+                    onClick={() => setOnglet('paiements')}
+                    className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+                      <span>Validation paiements</span>
+                      <CreditCard className="w-4 h-4 text-amber-600" />
+                    </div>
+                    <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {platformAdminOverview?.paymentQueue?.length ?? kpis?.pendingPaymentsCount ?? 0}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">Demande(s) à vérifier</div>
+                  </button>
+                )}
+                {aDroitSection('support') && (
+                  <button
+                    type="button"
+                    onClick={() => setOnglet('support')}
+                    className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+                      <span>Tickets ouverts</span>
+                      <Ticket className="w-4 h-4 text-sky-600" />
+                    </div>
+                    <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {tickets.filter((tk) => tk.status === 'ouvert' || tk.status === 'en_cours').length}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">À traiter ou en cours</div>
+                  </button>
+                )}
+                {aDroitSection('forfaits') && (
+                  <button
+                    type="button"
+                    onClick={() => setOnglet('forfaits')}
+                    className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+                      <span>Forfaits actifs</span>
+                      <Tag className="w-4 h-4 text-emerald-600" />
+                    </div>
+                    <div className="mt-1.5 text-2xl font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                      {plans.filter((p) => p.isActive !== false).length}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">{coupons.length} coupon(s) configuré(s)</div>
+                  </button>
+                )}
+                {aDroitSection('sante') && (
+                  <button
+                    type="button"
+                    onClick={() => setOnglet('sante')}
+                    className="text-left p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-500">
+                      <span>Santé technique</span>
+                      <Activity
+                        className={`w-4 h-4 ${
+                          health?.status === 'ok' ? 'text-emerald-600' : 'text-amber-600'
+                        }`}
+                      />
+                    </div>
+                    <div className="mt-1.5 text-lg font-bold text-slate-900 dark:text-slate-100">
+                      {health?.status === 'ok' ? 'Opérationnelle' : health ? 'À surveiller' : '—'}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      {health ? `${health.recentErrorsCount} erreur(s) récente(s)` : 'Vérification en attente'}
+                    </div>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* ==================== ONGLET 1 : ENTREPRISES ==================== */}
           {ongletActif === 'entreprises' && (
@@ -1961,7 +2099,12 @@ export function PageAdminPlateforme() {
                   />
                 ))}
               </div>
+            </div>
+          )}
 
+          {/* ==================== ONGLET COUPONS PROMOTIONNELS ==================== */}
+          {ongletActif === 'coupons' && (
+            <div className="space-y-6">
               {/* Coupons promotionnels */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <Carte
@@ -2125,7 +2268,12 @@ export function PageAdminPlateforme() {
                   )}
                 </Carte>
               </div>
+            </div>
+          )}
 
+          {/* ==================== FEATURE FLAGS (CONFIGURATION) ==================== */}
+          {ongletActif === 'configuration' && (
+            <div className="space-y-6">
               {/* Feature Flags */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <Carte
@@ -2688,7 +2836,12 @@ export function PageAdminPlateforme() {
                   )}
                 </Carte>
               </div>
+            </div>
+          )}
 
+          {/* ==================== ONGLET ANNONCES GLOBALES ==================== */}
+          {ongletActif === 'annonces' && (
+            <div className="space-y-6">
               {/* Annonces globales & E-mail groupé */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <Carte
@@ -2808,7 +2961,12 @@ export function PageAdminPlateforme() {
                   )}
                 </Carte>
               </div>
+            </div>
+          )}
 
+          {/* ==================== SUPPORT : DEMANDES RGPD & ACCÈS EXCEPTIONNEL ==================== */}
+          {ongletActif === 'support' && (
+            <div className="space-y-6">
               {/* Demandes RGPD & Accès exceptionnel Support */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <Carte
@@ -3011,6 +3169,122 @@ export function PageAdminPlateforme() {
             </div>
           )}
 
+          {/* ==================== ONGLET DONS PLATEFORME ==================== */}
+          {ongletActif === 'dons' && (
+            <div className="space-y-6">
+              <Carte
+                title="Passerelles de dons en ligne"
+                subtitle="Statut en direct récupéré depuis le serveur (Stripe et PayPal)"
+                action={
+                  <BoutonSecondaire
+                    onClick={() => {
+                      setPasserellesDonsLoading(true);
+                      setPasserellesDonsErreur(null);
+                      void clientApi.chargerPasserellesDons().then((res) => {
+                        setPasserellesDonsLoading(false);
+                        if (res.ok && res.onlineGateways) {
+                          setPasserellesDons(res.onlineGateways);
+                        } else {
+                          setPasserellesDons(null);
+                          setPasserellesDonsErreur(
+                            res.error || 'Passerelles de dons indisponibles.'
+                          );
+                        }
+                      });
+                    }}
+                    disabled={passerellesDonsLoading}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${passerellesDonsLoading ? 'animate-spin' : ''}`}
+                    />
+                    Vérifier
+                  </BoutonSecondaire>
+                }
+              >
+                {passerellesDonsLoading && !passerellesDons ? (
+                  <div className="h-24 rounded-lg bg-slate-100 dark:bg-slate-800/60 animate-pulse" />
+                ) : passerellesDonsErreur ? (
+                  <div className="flex items-start gap-2.5 p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <span>{passerellesDonsErreur}</span>
+                  </div>
+                ) : passerellesDons ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                          Stripe
+                        </span>
+                        <BadgeStatut status={passerellesDons.stripe.enabled ? 'actif' : 'inactif'} />
+                      </div>
+                      <div className="text-slate-500">
+                        {passerellesDons.stripe.enabled
+                          ? `Clé publique configurée · ${
+                              passerellesDons.stripe.wallets.length > 0
+                                ? passerellesDons.stripe.wallets.join(', ')
+                                : 'Carte bancaire'
+                            }`
+                          : 'Passerelle désactivée côté serveur.'}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                          PayPal
+                        </span>
+                        <BadgeStatut status={passerellesDons.paypal.enabled ? 'actif' : 'inactif'} />
+                      </div>
+                      <div className="text-slate-500">
+                        {passerellesDons.paypal.enabled
+                          ? `Environnement : ${passerellesDons.paypal.env}`
+                          : 'Passerelle désactivée côté serveur.'}
+                      </div>
+                    </div>
+                    <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                          Devises acceptées
+                        </span>
+                        <Heart className="w-4 h-4 text-rose-500" />
+                      </div>
+                      <div className="font-mono text-slate-700 dark:text-slate-200">
+                        {passerellesDons.supportedCurrencies.length > 0
+                          ? passerellesDons.supportedCurrencies.join(', ')
+                          : 'Aucune devise active'}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Aucune information de passerelle n’est disponible pour le moment.
+                  </p>
+                )}
+              </Carte>
+
+              <Carte
+                title="Historique des dons"
+                subtitle="Consultation des contributions enregistrées"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-300">
+                  <p className="max-w-2xl">
+                    L’API d’administration des transactions de dons n’est pas encore exposée dans cette console web. Aucune donnée fictive n’est affichée : consultez directement les enregistrements réels dans l’administration Django.
+                  </p>
+                  {isSuperuser && (
+                    <a
+                      href={obtenirUrlAdminDjango()}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      Ouvrir Django Admin
+                    </a>
+                  )}
+                </div>
+              </Carte>
+            </div>
+          )}
+
           {/* ==================== ONGLET 6 : JOURNAL D'AUDIT (LECTURE SEULE) ==================== */}
           {ongletActif === 'audit' && (
             <div className="space-y-4">
@@ -3109,11 +3383,11 @@ export function PageAdminPlateforme() {
             </div>
           )}
 
-          {/* ==================== ONGLET 7 : CONFIG, E-MAILS & SANTÉ TECHNIQUE ==================== */}
-          {ongletActif === 'plateforme' && (
+          {/* ==================== ONGLET SANTÉ TECHNIQUE ==================== */}
+          {ongletActif === 'sante' && (
             <div className="space-y-6">
               {/* Santé technique */}
-              {health && (
+              {health ? (
                 <Carte
                   title="Santé technique de la plateforme"
                   subtitle={`Moteur base de données : ${health.databaseEngine} · Vérifié ${formaterDateCourte(health.checkedAt)}`}
@@ -3160,8 +3434,22 @@ export function PageAdminPlateforme() {
                     ))}
                   </div>
                 </Carte>
+              ) : (
+                <Carte
+                  title="Santé technique indisponible"
+                  subtitle="Aucune mesure de santé n’a été remontée par le serveur."
+                >
+                  <BoutonSecondaire onClick={() => void chargerApercuPlateformeAdmin(periodeAnalytique)}>
+                    <RefreshCw className="w-3.5 h-3.5" /> Actualiser
+                  </BoutonSecondaire>
+                </Carte>
               )}
+            </div>
+          )}
 
+          {/* ==================== ONGLET CONFIGURATION & E-MAILS ==================== */}
+          {ongletActif === 'configuration' && (
+            <div className="space-y-6">
               {/* Logo + Accès Django Admin */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <Carte

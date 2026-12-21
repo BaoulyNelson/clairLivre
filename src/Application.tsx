@@ -54,7 +54,9 @@ import {
 export default function Application() {
   const workspace = utiliserMagasinApplication((s) => s.workspace);
   const activeRoute = utiliserMagasinApplication((s) => s.activeRoute);
+  const activeSubTab = utiliserMagasinApplication((s) => s.activeSubTab);
   const definirRoute = utiliserMagasinApplication((s) => s.definirRoute);
+  const definirSousOnglet = utiliserMagasinApplication((s) => s.definirSousOnglet);
   const changerEntreprise = utiliserMagasinApplication((s) => s.changerEntreprise);
   const companySwitchCount = utiliserMagasinApplication((s) => s.companySwitchCount);
   const isAuthenticated = utiliserMagasinApplication((s) => s.isAuthenticated);
@@ -179,6 +181,8 @@ export default function Application() {
       }
       if (nav.route !== activeRoute) {
         definirRoute(nav.route, nav.subTab);
+      } else if (nav.subTab !== activeSubTab) {
+        definirSousOnglet(nav.subTab);
       }
     };
     window.addEventListener('hashchange', onHashChange);
@@ -186,9 +190,11 @@ export default function Application() {
   }, [
     aAccesPlateforme,
     activeRoute,
+    activeSubTab,
     changerEntreprise,
     currentUserRole,
     definirRoute,
+    definirSousOnglet,
     estSuperuserSansDossier,
     estUtilisateurSansDossier,
     isAuthenticated,

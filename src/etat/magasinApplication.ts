@@ -655,7 +655,9 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       if (typeof window !== 'undefined') {
         window.location.hash = construireHashNavigation(
           routeFinale,
-          estSansDossier ? null : etat.workspace.activeCompanyId,
+          estSansDossier || routeFinale === 'admin-plateforme'
+            ? null
+            : etat.workspace.activeCompanyId,
           ongletFinal
         );
       }
@@ -668,7 +670,9 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       if (etat.isAuthenticated && typeof window !== 'undefined') {
         window.location.hash = construireHashNavigation(
           etat.activeRoute,
-          estSansDossier ? null : etat.workspace.activeCompanyId,
+          estSansDossier || etat.activeRoute === 'admin-plateforme'
+            ? null
+            : etat.workspace.activeCompanyId,
           onglet
         );
       }

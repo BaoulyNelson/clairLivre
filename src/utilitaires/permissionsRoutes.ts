@@ -157,6 +157,95 @@ export function obtenirRouteParDefautRole(
   return 'tableau-de-bord';
 }
 
+export const SECTIONS_ADMIN_PLATEFORME = [
+  'vue-ensemble',
+  'entreprises',
+  'utilisateurs',
+  'paiements',
+  'forfaits',
+  'coupons',
+  'support',
+  'annonces',
+  'dons',
+  'audit',
+  'sante',
+  'configuration',
+] as const;
+
+export type SectionAdminPlateforme = (typeof SECTIONS_ADMIN_PLATEFORME)[number];
+
+const ALIAS_SECTIONS_ADMIN: Record<string, SectionAdminPlateforme> = {
+  overview: 'vue-ensemble',
+  accueil: 'vue-ensemble',
+  dashboard: 'vue-ensemble',
+  companies: 'entreprises',
+  abonnements: 'entreprises',
+  users: 'utilisateurs',
+  payments: 'paiements',
+  validation: 'paiements',
+  plans: 'forfaits',
+  tarifs: 'forfaits',
+  tickets: 'support',
+  announcements: 'annonces',
+  donations: 'dons',
+  logs: 'audit',
+  health: 'sante',
+  plateforme: 'configuration',
+  config: 'configuration',
+  parametres: 'configuration',
+  'feature-flags': 'configuration',
+};
+
+export function normaliserSectionAdminPlateforme(
+  raw?: string | null
+): SectionAdminPlateforme | null {
+  const val = (raw || '').trim().toLowerCase();
+  if (!val) return null;
+  if ((SECTIONS_ADMIN_PLATEFORME as readonly string[]).includes(val)) {
+    return val as SectionAdminPlateforme;
+  }
+  return ALIAS_SECTIONS_ADMIN[val] || null;
+}
+
+export function peutAccederSectionAdminPlateforme(
+  actorRole: string | null | undefined,
+  section: SectionAdminPlateforme
+): boolean {
+  const role = (actorRole || '').trim().toLowerCase();
+  if (role === 'superutilisateur') return true;
+  if (role === 'support') {
+    return (
+      section === 'vue-ensemble' ||
+      section === 'entreprises' ||
+      section === 'support' ||
+      section === 'annonces' ||
+      section === 'dons'
+    );
+  }
+  if (role === 'finance') {
+    return (
+      section === 'vue-ensemble' ||
+      section === 'entreprises' ||
+      section === 'paiements' ||
+      section === 'forfaits' ||
+      section === 'coupons' ||
+      section === 'dons'
+    );
+  }
+  if (role === 'technique') {
+    return (
+      section === 'vue-ensemble' ||
+      section === 'entreprises' ||
+      section === 'utilisateurs' ||
+      section === 'forfaits' ||
+      section === 'audit' ||
+      section === 'sante' ||
+      section === 'configuration'
+    );
+  }
+  return false;
+}
+
 export interface ResultatAnalyseHash {
   route: RouteApplication;
   subTab: string | null;
@@ -215,7 +304,19 @@ export function analyserNavigationUrl(
 
   if (seg0 && ROUTES_APPLICATION_VALIDES.includes(seg0 as RouteApplication)) {
     route = seg0 as RouteApplication;
-    if (seg1) {
+    if (route === 'admin-plateforme') {
+      const sectionSeg = normaliserSectionAdminPlateforme(seg1);
+      const sectionQuery = normaliserSectionAdminPlateforme(sousOngletParam);
+      if (sectionSeg) {
+        subTab = sectionSeg;
+        detailId = seg2 || detailParam;
+      } else if (sectionQuery) {
+        subTab = sectionQuery;
+        detailId = seg1 || detailParam;
+      } else if (seg1) {
+        detailId = seg2 || seg1;
+      }
+    } else if (seg1) {
       detailId = seg2 || seg1;
     }
   } else if (seg0 && ALIAS_ROUTES[seg0]) {
@@ -240,6 +341,10 @@ export function construireHashNavigation(
   companyId?: string | null,
   subTab?: string | null
 ): string {
+  if (route === 'admin-plateforme') {
+    const section = normaliserSectionAdminPlateforme(subTab);
+    return section ? `#/admin-plateforme/${section}` : '#/admin-plateforme';
+  }
   const params = new URLSearchParams();
   if (companyId) {
     params.set('entreprise', companyId);
