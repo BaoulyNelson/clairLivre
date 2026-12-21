@@ -1757,6 +1757,7 @@ export interface UtilisateurResumePlateforme {
   username?: string;
   fullName: string;
   avatarDataUrl?: string;
+  googlePictureUrl?: string;
   phoneE164?: string;
   phoneVerified?: boolean;
   isActive: boolean;

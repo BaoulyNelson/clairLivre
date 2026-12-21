@@ -2324,7 +2324,11 @@ export function PageAdminPlateforme() {
                             <tr key={u.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
                               <td className="py-3 pr-3">
                                 <div className="flex items-center gap-2.5">
-                                  <AvatarUtilisateur name={u.fullName} avatarDataUrl={u.avatarDataUrl} size="sm" />
+                                  <AvatarUtilisateur
+                                    name={u.fullName}
+                                    avatarDataUrl={u.avatarDataUrl || u.googlePictureUrl}
+                                    size="sm"
+                                  />
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
                                       <span className="truncate">{u.fullName}</span>

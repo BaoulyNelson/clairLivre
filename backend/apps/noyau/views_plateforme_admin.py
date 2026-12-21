@@ -191,6 +191,7 @@ def _serialiser_utilisateur_plateforme(user: Utilisateur, _avatars_snapshot: dic
         "username": user.username,
         "fullName": user.full_name or user.email,
         "avatarDataUrl": avatar_db or avatar_snapshot,
+        "googlePictureUrl": (getattr(user, "google_picture_url", "") or "").strip(),
         "phoneE164": user.phone_e164 or "",
         "phoneVerified": bool(user.phone_verified),
         "isActive": bool(user.is_active),

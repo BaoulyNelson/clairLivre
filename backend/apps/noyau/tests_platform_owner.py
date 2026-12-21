@@ -202,6 +202,24 @@ class PlatformOwnerColumnTests(APITestCase):
         self.assertEqual(su_data["avatarDataUrl"], avatar_db)
         self.assertEqual(owner_data["avatarDataUrl"], avatar_snap)
 
+    def test_overview_exposes_google_picture_for_user_without_company(self):
+        picture_url = "https://lh3.googleusercontent.com/a/google-profile"
+        google_user = Utilisateur.objects.create_user(
+            email="google.unattached@audit.test",
+            password=None,
+            full_name="Google Unattached",
+            auth_provider=Utilisateur.FournisseurAuth.GOOGLE,
+            google_picture_url=picture_url,
+        )
+
+        response = self.client.get("/api/v1/noyau/plateforme-admin/apercu/")
+
+        self.assertEqual(response.status_code, 200)
+        user_data = next(u for u in response.data["users"] if u["id"] == str(google_user.id))
+        self.assertEqual(user_data["companiesCount"], 0)
+        self.assertEqual(user_data["avatarDataUrl"], "")
+        self.assertEqual(user_data["googlePictureUrl"], picture_url)
+
     def test_superuser_mon_profil_updates_db_snapshot_and_overview(self):
         avatar_su = "data:image/jpeg;base64,SU1BR0VTVVBFUg=="
         EspaceSnapshot.objects.create(payload={"companies": {}, "platformSuperusers": []})
