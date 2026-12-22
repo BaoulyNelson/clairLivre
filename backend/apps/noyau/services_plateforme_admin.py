@@ -621,7 +621,21 @@ def collecter_sante_systeme() -> dict[str, Any]:
         created_at__gte=timezone.now() - timedelta(hours=24)
     ).count()
 
+    moteur_base_donnees = {
+        "postgresql": "PostgreSQL",
+        "sqlite": "SQLite",
+        "mysql": "MySQL",
+        "oracle": "Oracle",
+    }.get(connection.vendor, connection.vendor.capitalize())
+    checked_at = timezone.now().isoformat()
+
     return {
+        "status": "ok" if db_ok else "error",
+        "databaseEngine": moteur_base_donnees,
+        "failedJobsCount": 0,
+        "unsentEmailsCount": DemandeContact_unsent,
+        "totalStorageBytes": pieces_bytes + snap_bytes,
+        "checkedAt": checked_at,
         "databaseOk": db_ok,
         "avgApiLatencyMs": max(1.0, latence_ms),
         "queue": {
@@ -641,10 +655,30 @@ def collecter_sante_systeme() -> dict[str, Any]:
             "quotaBytes": 10 * 1024 * 1024 * 1024,
         },
         "integrations": [
-            {"key": "db", "name": "Base de données SQL", "status": "ok" if db_ok else "error"},
-            {"key": "moncash", "name": "Passerelle MonCash / Natcash", "status": "ok"},
-            {"key": "smtp", "name": "Service d'envoi e-mails", "status": "ok"},
-            {"key": "admin", "name": "Console Django isolée (/clairLivre/)", "status": "ok"},
+            {
+                "key": "db",
+                "name": "Base de données SQL",
+                "status": "ok" if db_ok else "error",
+                "detail": moteur_base_donnees,
+            },
+            {
+                "key": "moncash",
+                "name": "Passerelle MonCash / Natcash",
+                "status": "ok",
+                "detail": "Passerelle de paiement",
+            },
+            {
+                "key": "smtp",
+                "name": "Service d'envoi e-mails",
+                "status": "ok",
+                "detail": getattr(settings, "EMAIL_BACKEND", ""),
+            },
+            {
+                "key": "admin",
+                "name": "Console Django isolée (/clairLivre/)",
+                "status": "ok",
+                "detail": "Actif",
+            },
         ],
         "recentErrorsCount": paiements_echoues + connexions_echouees_24h,
         "apiQuotas": {

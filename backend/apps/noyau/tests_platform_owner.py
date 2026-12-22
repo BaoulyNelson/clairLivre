@@ -38,6 +38,20 @@ class PlatformOwnerColumnTests(APITestCase):
         self.assertEqual(company["ownerName"], "Owner Platform")
         self.assertEqual(company["ownerEmail"], "owner.platform@audit.test")
 
+    def test_overview_health_matches_frontend_contract(self):
+        response = self.client.get("/api/v1/noyau/plateforme-admin/apercu/")
+
+        self.assertEqual(response.status_code, 200)
+        health = response.data["health"]
+        self.assertEqual(health["status"], "ok")
+        self.assertTrue(health["databaseEngine"])
+        self.assertEqual(health["failedJobsCount"], health["queue"]["failedJobs"])
+        self.assertEqual(health["unsentEmailsCount"], health["emails"]["unsentCount"])
+        self.assertEqual(health["totalStorageBytes"], health["storage"]["totalUsedBytes"])
+        self.assertTrue(health["recentErrorsCount"] >= 0)
+        self.assertTrue(health["checkedAt"])
+        self.assertTrue(all(integration.get("detail") for integration in health["integrations"]))
+
     def test_platform_default_trial_days_updates_free_plan(self):
         plan = PlanAbonnement.objects.create(
             code="gratuit_limite",
