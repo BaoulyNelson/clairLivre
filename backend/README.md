@@ -249,3 +249,9 @@ Lancez ensuite le serveur frontend (`npm run dev` sur le port `3000`). Toutes le
    - Unicité des numéros de documents, ordre chronologique devis → facture → paiement, et seuils d'approbation d'achats contrôlés selon le rôle SQL serveur.
    - Immutabilité des écritures et documents validés (correction uniquement par extourne / contre-passation) et chaînage cryptographique **SHA-256** (`chain_index`, `previous_hash`, `hash`) sur les écritures et le `JournalAudit`.
 5. **Révocation globale des JWT (`credential_version`)** : `ClairLivreJWTAuthentication` et `ClairLivreTokenRefreshSerializer` invalident immédiatement tous les jetons existants dès qu'un mot de passe est modifié ou réinitialisé, et bloquent les comptes avec mot de passe temporaire (`must_change_password=True`) hors routes de renouvellement.
+
+## Télémétrie du Hub Super-Admin
+
+`GET /api/superadmin/telemetry/summary/` rapporte, en plus de la santé, les entreprises non supprimées, leurs statuts d'abonnement, les comptes utilisateurs, les essais et les paiements. Le MRR est calculé à partir du prix instantané de chaque abonnement actif; les cycles annuels sont ramenés au mois. Les encaissements couvrent les paiements réussis des 30 derniers jours, regroupés par devise. L'activité utilisateur est basée sur la dernière connexion, et l'adoption MFA sur les comptes avec 2FA activée.
+
+Le jeton de télémétrie reste dédié et son hash SHA-256 est configuré dans `TELEMETRY_TOKEN_SHA256` côté Django. Ne stockez le jeton en clair que dans le Hub. Quand la base n'est pas disponible, l'endpoint ne publie pas de métriques métier.
