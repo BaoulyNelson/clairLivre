@@ -20,6 +20,7 @@ from apps.noyau.views_public import (
 )
 from apps.noyau.views_pwa import servir_icone_pwa, servir_logo_plateforme, servir_manifest_pwa
 from apps.noyau.views_assistant import AssistantComptableView, AssistantPlateformePubliqueView
+from apps.noyau.telemetry_summary import telemetry_summary
 from apps.noyau.views_dons import (
     DonPlateformeCapturerPayPalView,
     DonPlateformeCreerView,
@@ -142,6 +143,11 @@ def servir_spa_index(request):
 
 urlpatterns = [
     path("clairLivre/", admin.site.urls),
+    path(
+        "api/superadmin/telemetry/summary/",
+        telemetry_summary,
+        name="superadmin-telemetry-summary",
+    ),
     path("platform-logo.png", servir_logo_plateforme, name="platform-logo"),
     re_path(
         r"^(?P<filename>visa\.svg|mastercard\.svg|amex\.svg|paypal\.svg|"
