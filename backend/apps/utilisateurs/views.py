@@ -65,6 +65,7 @@ from .models import (
     SessionActivePlateforme,
     TentativeConnexionEchouee,
     Utilisateur,
+    generer_username_depuis_email,
 )
 from .permissions import PeutGererEquipe
 from .serializers import (
@@ -1432,9 +1433,10 @@ class InscriptionEspaceView(APIView):
             nom_societe=data["company_name"].strip(),
         )
         maintenant_inscription = timezone.now()
+        username_final = username or generer_username_depuis_email(Utilisateur, email)
         utilisateur = Utilisateur.objects.create_user(
             email=email,
-            username=username or email,
+            username=username_final,
             password=data["password"],
             full_name=data["full_name"].strip(),
             phone=phone_e164 or "",
@@ -1897,10 +1899,11 @@ class AccepterInvitationView(APIView):
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
+            username_final = username or generer_username_depuis_email(Utilisateur, email)
             try:
                 validate_password(
                     data["password"],
-                    user=Utilisateur(email=email, username=username or email, full_name=nom_complet),
+                    user=Utilisateur(email=email, username=username_final, full_name=nom_complet),
                 )
             except DjangoValidationError as exc:
                 return Response({"detail": " ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
@@ -1910,7 +1913,7 @@ class AccepterInvitationView(APIView):
             )
             utilisateur = Utilisateur.objects.create_user(
                 email=email,
-                username=username or email,
+                username=username_final,
                 password=data["password"],
                 full_name=nom_complet,
                 phone=phone_e164 or "",
@@ -3395,9 +3398,10 @@ class AdminCreerMembreDirectView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        username_final = username or generer_username_depuis_email(Utilisateur, email)
         utilisateur = Utilisateur(
             email=email,
-            username=username or email,
+            username=username_final,
             full_name=data["full_name"],
             must_change_password=must_change,
             last_active_company=entreprise,
@@ -3433,7 +3437,7 @@ class AdminCreerMembreDirectView(APIView):
                         "id": str(utilisateur.id),
                         "name": utilisateur.full_name,
                         "email": utilisateur.email,
-                        **({"username": username} if username else {}),
+                        "username": utilisateur.username,
                         "role": membre.role,
                         "twoFactorEnabled": False,
                         "lastLoginAt": maintenant.isoformat(),

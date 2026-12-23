@@ -1,10 +1,54 @@
 """Modèles utilisateurs, appartenances RBAC multi-entreprises et invitations."""
+import re
 import secrets
+import unicodedata
 import uuid
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.utils import timezone
 from apps.noyau.models import Entreprise
+
+
+MOTIF_CARACTERES_USERNAME_INTERDITS = re.compile(r"[^a-zA-Z0-9._-]+")
+LONGUEUR_MAX_USERNAME = 50
+LONGUEUR_MIN_USERNAME = 3
+
+
+def normaliser_base_username(valeur: str) -> str:
+    """Extrait la partie locale avant '@' et nettoie les caractères non autorisés."""
+    local = (valeur or "").split("@", 1)[0].strip().lower()
+    sans_accents = unicodedata.normalize("NFKD", local).encode("ascii", "ignore").decode("ascii")
+    nettoye = MOTIF_CARACTERES_USERNAME_INTERDITS.sub("", sans_accents)
+    nettoye = nettoye.strip("._-")
+    if not nettoye:
+        nettoye = "user"
+    elif len(nettoye) < LONGUEUR_MIN_USERNAME:
+        nettoye = nettoye.ljust(LONGUEUR_MIN_USERNAME, "0")
+    return nettoye[:LONGUEUR_MAX_USERNAME]
+
+
+def generer_username_depuis_email(
+    model_cls,
+    email: str,
+    *,
+    using: str | None = None,
+    exclude_pk=None,
+) -> str:
+    """Génère un nom d'utilisateur unique à partir du préfixe e-mail (suffixes 1, 2, ...)."""
+    base = normaliser_base_username(email)
+    manager = model_cls.objects.using(using) if using else model_cls.objects
+    qs = manager.all()
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    if not qs.filter(username__iexact=base).exists():
+        return base
+    suffix = 1
+    while True:
+        suffix_str = str(suffix)
+        candidat = f"{base[: LONGUEUR_MAX_USERNAME - len(suffix_str)]}{suffix_str}"
+        if not qs.filter(username__iexact=candidat).exists():
+            return candidat
+        suffix += 1
 
 
 class GestionnaireUtilisateur(BaseUserManager):
@@ -15,7 +59,14 @@ class GestionnaireUtilisateur(BaseUserManager):
             raise ValueError("L'adresse courriel est obligatoire.")
         email_norm = self.normalize_email(email).lower()
         username_brut = (extra_fields.pop("username", None) or "").strip()
-        username_final = username_brut or email_norm
+        if not username_brut or "@" in username_brut:
+            username_final = generer_username_depuis_email(
+                self.model,
+                email_norm,
+                using=self._db,
+            )
+        else:
+            username_final = username_brut
         user = self.model(email=email_norm, username=username_final, **extra_fields)
         if password:
             user.set_password(password)

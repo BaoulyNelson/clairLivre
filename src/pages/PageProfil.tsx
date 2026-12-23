@@ -46,6 +46,7 @@ import {
   decomposerTelephoneInitial,
   detecterPaysParDefautNavigateur,
   normaliserTelephoneE164,
+  nettoyerNomUtilisateurAffiche,
   validerNomUtilisateur,
 } from '../utilitaires/telephone';
 import { evaluerRobustesseMotDePasse } from '../utilitaires/validationMotDePasse';
@@ -189,7 +190,9 @@ export function PageProfil() {
     (estSuperuserSansDossier ? superuserConnecte?.email : utilisateur?.email) || ''
   );
   const [nomUtilisateur, setNomUtilisateur] = useState(
-    (estSuperuserSansDossier ? superuserConnecte?.username : utilisateur?.username) || ''
+    nettoyerNomUtilisateurAffiche(
+      estSuperuserSansDossier ? superuserConnecte?.username : utilisateur?.username
+    )
   );
   const [fonction, setFonction] = useState(
     (estSuperuserSansDossier ? superuserConnecte?.jobTitle : utilisateur?.jobTitle) || ''
@@ -238,7 +241,7 @@ export function PageProfil() {
     if (estSuperuserSansDossier && superuserConnecte) {
       setNom(superuserConnecte.name || '');
       setCourriel(superuserConnecte.email || '');
-      setNomUtilisateur(superuserConnecte.username || '');
+      setNomUtilisateur(nettoyerNomUtilisateurAffiche(superuserConnecte.username));
       setFonction(superuserConnecte.jobTitle || '');
       setBiographie(superuserConnecte.bio || '');
       const tel = decomposerTelephoneInitial(
@@ -257,7 +260,7 @@ export function PageProfil() {
     );
     setNom(utilisateur.name || '');
     setCourriel(utilisateur.email || '');
-    setNomUtilisateur(utilisateur.username || '');
+    setNomUtilisateur(nettoyerNomUtilisateurAffiche(utilisateur.username));
     setFonction(utilisateur.jobTitle || '');
     setLanguePreferee(utilisateur.preferredLanguage || entreprise?.settings?.language || 'fr');
     setPaysTelephone(tel.country);
@@ -928,7 +931,7 @@ export function PageProfil() {
                     <AtSign className="w-3.5 h-3.5 shrink-0" /> {pr.identifiantLabel}
                   </span>
                   <span className="font-mono text-slate-900 dark:text-slate-100 truncate">
-                    {superuserConnecte.username}
+                    {nettoyerNomUtilisateurAffiche(superuserConnecte.username)}
                   </span>
                 </div>
               )}
@@ -1360,7 +1363,7 @@ export function PageProfil() {
                   <AtSign className="w-3.5 h-3.5 shrink-0" /> {pr.identifiantLabel}
                 </span>
                 <span className="font-mono text-slate-900 dark:text-slate-100 truncate">
-                  {utilisateur.username}
+                  {nettoyerNomUtilisateurAffiche(utilisateur.username)}
                 </span>
               </div>
             )}

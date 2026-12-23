@@ -65,10 +65,15 @@ class Command(BaseCommand):
             ("reader.alpha@qa.invalid", "QA Read-only Alpha", alpha, MembreEntreprise.Role.LECTURE_SEULE),
             ("outsider.beta@qa.invalid", "QA Owner Beta", beta, MembreEntreprise.Role.PROPRIETAIRE),
         )
+        from apps.utilisateurs.models import generer_username_depuis_email
+
         for email, full_name, entreprise, role in users:
             utilisateur, _ = Utilisateur.objects.get_or_create(
                 email=email,
-                defaults={"full_name": full_name, "username": email},
+                defaults={
+                    "full_name": full_name,
+                    "username": generer_username_depuis_email(Utilisateur, email),
+                },
             )
             utilisateur.full_name = full_name
             utilisateur.set_password(password)

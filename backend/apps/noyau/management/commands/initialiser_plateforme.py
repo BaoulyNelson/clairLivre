@@ -104,11 +104,15 @@ class Command(BaseCommand):
                 "Un compte non-superutilisateur utilise déjà cette adresse; aucun privilège n'a été modifié."
             )
 
+        from apps.utilisateurs.models import generer_username_depuis_email
+
         full_name = os.environ.get("DJANGO_BOOTSTRAP_SUPERUSER_NAME", "").strip() or "Administrateur ClairLivre"
-        candidate = user_model(email=email, username=email, full_name=full_name)
+        username_final = generer_username_depuis_email(user_model, email)
+        candidate = user_model(email=email, username=username_final, full_name=full_name)
         password_validation.validate_password(password, user=candidate)
         user_model.objects.create_superuser(
             email=email,
+            username=username_final,
             password=password,
             full_name=full_name,
             password_updated_at=timezone.now(),

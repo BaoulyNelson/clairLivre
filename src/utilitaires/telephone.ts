@@ -323,3 +323,18 @@ export function validerNomUtilisateur(
   }
   return { ok: true, username };
 }
+
+export function normaliserNomUtilisateurDepuisEmail(brut: string): string {
+  const local = (brut || '').split('@')[0].trim().toLowerCase();
+  const sansAccents = local.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const nettoye = sansAccents.replace(/[^a-zA-Z0-9._-]+/g, '').replace(/^[._-]+|[._-]+$/g, '');
+  if (!nettoye) return 'user';
+  const complete = nettoye.length < 3 ? nettoye.padEnd(3, '0') : nettoye;
+  return complete.slice(0, 50);
+}
+
+export function nettoyerNomUtilisateurAffiche(brut?: string | null): string {
+  const val = (brut || '').trim();
+  if (!val) return '';
+  return val.includes('@') ? normaliserNomUtilisateurDepuisEmail(val) : val;
+}
