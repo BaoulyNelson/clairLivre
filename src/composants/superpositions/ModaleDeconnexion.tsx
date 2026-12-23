@@ -28,6 +28,8 @@ export function ModaleDeconnexion() {
     currentUserId,
     currentUserName,
     currentUserRole,
+    currentUserAvatarDataUrl,
+    currentUserGooglePictureUrl,
     isSuperuser,
     attachedCompaniesCount,
     definirRoute,
@@ -61,7 +63,12 @@ export function ModaleDeconnexion() {
   const nomAffiche = utilisateur?.name || superuser?.name || currentUserName;
   const roleAffiche = utilisateur?.role || superuser?.role || currentUserRole;
   const emailAffiche = utilisateur?.email || superuser?.email;
-  const avatarAffiche = utilisateur?.avatarDataUrl || superuser?.avatarDataUrl;
+  const avatarAffiche =
+    utilisateur?.avatarDataUrl ||
+    superuser?.avatarDataUrl ||
+    currentUserAvatarDataUrl ||
+    currentUserGooglePictureUrl ||
+    '';
   const txBancairesEnAttente = estSuperuserSansDossier
     ? 0
     : entreprise?.bankTransactions.filter((t) => t.status === 'à_catégoriser').length || 0;

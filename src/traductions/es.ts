@@ -361,7 +361,7 @@ export const ES: DictionnaireTraduction = {
       lienBlog: 'Blog',
       lienGrandLivre: 'Libro mayor y partida doble',
       lienSecteurs: 'Planes contables por sector',
-      lienDemo: 'Espacio de demostración',
+      lienDemo: 'Acceder a mi espacio',
       colAcces: 'Acceso y cuentas',
       colContact: 'Contacto y cumplimiento',
       parametrerPlateforme: 'Configurar plataforma',

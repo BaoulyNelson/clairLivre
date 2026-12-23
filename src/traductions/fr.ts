@@ -361,7 +361,7 @@ export const FR = {
       lienBlog: 'Blog',
       lienGrandLivre: 'Grand livre & partie double',
       lienSecteurs: 'Plans comptables par secteur',
-      lienDemo: 'Espace de démonstration',
+      lienDemo: 'Accéder à mon espace',
       colAcces: 'Accès & comptes',
       colContact: 'Coordonnées & conformité',
       parametrerPlateforme: 'Paramétrer la plateforme',

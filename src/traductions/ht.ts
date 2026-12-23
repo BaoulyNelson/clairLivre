@@ -361,7 +361,7 @@ export const HT: DictionnaireTraduction = {
       lienBlog: 'Blog',
       lienGrandLivre: 'Gran liv & pati doub',
       lienSecteurs: 'Plan kontab pa sektè',
-      lienDemo: 'Espas demonstrasyon',
+      lienDemo: 'Aksede espas mwen an',
       colAcces: 'Aksè ak kont',
       colContact: 'Kontak ak konfòmite',
       parametrerPlateforme: 'Konfigire platfòm nan',

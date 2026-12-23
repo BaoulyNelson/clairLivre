@@ -344,7 +344,7 @@ EMAIL_BACKEND = os.environ.get(
 PASSWORD_RESET_TTL_SECONDS = int(os.environ.get("PASSWORD_RESET_TTL_SECONDS", "900") or "900")
 PUBLIC_APP_URL = (
     os.environ.get("PUBLIC_APP_URL")
-    or ("http://127.0.0.1:3000" if DEBUG else "https://www.clairlivre.com")
+    or ("http://localhost:3000" if DEBUG else "https://www.clairlivre.com")
 ).strip().rstrip("/")
 REQUIRE_EMAIL_VERIFICATION = _env_bool("REQUIRE_EMAIL_VERIFICATION", default=False)
 EMAIL_VERIFICATION_TTL_SECONDS = max(

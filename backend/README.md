@@ -147,6 +147,8 @@ gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 4
 
 Lancez ensuite le serveur frontend (`npm run dev` sur le port `3000`). Toutes les requêtes `/api/v1/*` transiteront vers Django et MySQL `ClairLivre`.
 
+Pour Google OAuth en local, gardez le même hôte dans `PUBLIC_APP_URL`, `GOOGLE_OAUTH_REDIRECT_URI` et l’URL du navigateur. `localhost` et `127.0.0.1` sont des hôtes distincts : un changement entre les deux empêche le navigateur d’envoyer les cookies de session après le retour OAuth.
+
 ---
 
 ## 6. Référence des endpoints API (`/api/v1/`)
@@ -205,7 +207,6 @@ Lancez ensuite le serveur frontend (`npm run dev` sur le port `3000`). Toutes le
    ```
    Les numéros existants normalisés restent `phone_verified=False` tant que l'utilisateur n'a pas validé un code SMS depuis son profil.
 3. **Sécurité OTP** : les codes sont hachés avec HMAC-SHA256 + sel (`OTP_HMAC_SECRET`), valables 5 minutes, limités à 5 tentatives et protégés par limitation de débit en base (`JournalLimiteAuth`).
-
 
 ### Noyau, Multi-entreprises & Paramétrage (`/api/v1/noyau/`)
 | Méthode | Endpoint | Description |

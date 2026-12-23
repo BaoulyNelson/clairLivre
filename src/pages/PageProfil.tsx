@@ -57,6 +57,7 @@ export function PageProfil() {
     currentUserId,
     currentUserName,
     currentUserAvatarDataUrl,
+    currentUserGooglePictureUrl,
     isSuperuser,
     isStaff,
     attachedCompaniesCount,
@@ -696,6 +697,8 @@ export function PageProfil() {
 
   if (estSuperuserSansDossier && superuserConnecte) {
     const taillePhotoSuKo = estimerTailleDataUrlKo(superuserConnecte.avatarDataUrl);
+    const avatarSuperuserActif =
+      superuserConnecte.avatarDataUrl || currentUserGooglePictureUrl || '';
 
     const traiterPhotoSuperuser = async (fichier: File) => {
       setTraitementImage(true);
@@ -852,7 +855,7 @@ export function PageProfil() {
               >
                 <AvatarUtilisateur
                   name={superuserConnecte.name}
-                  avatarDataUrl={superuserConnecte.avatarDataUrl}
+                  avatarDataUrl={avatarSuperuserActif}
                   size="xl"
                 />
                 <button
@@ -1180,6 +1183,8 @@ export function PageProfil() {
             : pr.formuleDemo;
 
   const taillePhotoKo = estimerTailleDataUrlKo(utilisateur.avatarDataUrl);
+  const avatarUtilisateurActif =
+    utilisateur.avatarDataUrl || currentUserGooglePictureUrl || '';
 
   return (
     <div className="space-y-6">
@@ -1276,7 +1281,7 @@ export function PageProfil() {
             >
               <AvatarUtilisateur
                 name={utilisateur.name}
-                avatarDataUrl={utilisateur.avatarDataUrl}
+                avatarDataUrl={avatarUtilisateurActif}
                 size="xl"
               />
               <button

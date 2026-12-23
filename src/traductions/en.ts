@@ -361,7 +361,7 @@ export const EN: DictionnaireTraduction = {
       lienBlog: 'Blog',
       lienGrandLivre: 'General ledger & double-entry',
       lienSecteurs: 'Industry charts of accounts',
-      lienDemo: 'Demo workspace',
+      lienDemo: 'Access my workspace',
       colAcces: 'Access & accounts',
       colContact: 'Contact & compliance',
       parametrerPlateforme: 'Configure platform',
