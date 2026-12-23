@@ -3,7 +3,6 @@
 // ============================================================================
 
 import React, { useEffect, useState } from 'react';
-import { AppSplashLoader } from './composants/authentification/AppSplashLoader';
 import {
   PageVerificationEmail,
   extraireJetonVerificationDepuisHash,
@@ -65,10 +64,6 @@ export default function Application() {
   const currentUserRole = utiliserMagasinApplication((s) => s.currentUserRole);
   const attachedCompaniesCount = utiliserMagasinApplication((s) => s.attachedCompaniesCount);
   const apiReady = utiliserMagasinApplication((s) => s.apiReady);
-  const postLoginSplashActive = utiliserMagasinApplication((s) => s.postLoginSplashActive);
-  const splashStage = utiliserMagasinApplication((s) => s.splashStage);
-  const splashError = utiliserMagasinApplication((s) => s.splashError);
-  const mustChangePassword = utiliserMagasinApplication((s) => s.mustChangePassword);
   const initialiserDepuisApi = utiliserMagasinApplication((s) => s.initialiserDepuisApi);
   const viewingPublicLanding = utiliserMagasinApplication((s) => s.viewingPublicLanding);
   const obtenirConfigPlateforme = utiliserMagasinApplication((s) => s.obtenirConfigPlateforme);
@@ -352,13 +347,8 @@ export default function Application() {
     );
   }
 
-  if (!apiReady || splashStage === 'error' || Boolean(splashError)) {
-    return (
-      <>
-        <AppSplashLoader />
-        <ConteneurNotifications />
-      </>
-    );
+  if (!apiReady) {
+    return null;
   }
 
   return (
@@ -375,7 +365,6 @@ export default function Application() {
           </CadreApplication>
           {Boolean(entrepriseActive) && !abonnementVerrouille && <ModalesCreationRapide />}
           {Boolean(entrepriseActive) && !abonnementVerrouille && <SuperpositionsGlobales />}
-          {postLoginSplashActive && !mustChangePassword && <AppSplashLoader />}
         </>
       )}
       <ModaleChangementMotDePasseRequis />

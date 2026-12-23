@@ -30,15 +30,13 @@ try {
     apiReady: true,
     isAuthenticated: true,
     currentUserId: 'utilisateur-existant',
-    postLoginSplashActive: false,
     rafraichirMesInvitations: async () => [],
   });
 
   await utiliserMagasinApplication.getState().initialiserDepuisApi();
 
   assert.equal(utiliserMagasinApplication.getState().isAuthenticated, true);
-  assert.equal(utiliserMagasinApplication.getState().postLoginSplashActive, false);
-  assert.equal(utiliserMagasinApplication.getState().splashStage, 'ready');
+  assert.equal(utiliserMagasinApplication.getState().apiReady, true);
 
   const taxe: TauxTaxe = {
     id: 'taxe-onboarding-test',
@@ -83,4 +81,4 @@ try {
   utiliserMagasinApplication.setState(etatInitial, true);
 }
 
-console.log("Test d'initialisation sans réactivation du preloader réussi.");
+console.log("Test d'initialisation et de resynchronisation réussi.");

@@ -279,10 +279,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     drillDownAccountId: null,
     isAuthenticated: false,
     apiReady: false,
-    postLoginSplashActive: false,
-    postLoginSyncCompleted: false,
-    splashStage: 'session',
-    splashError: null,
     viewingPublicLanding: false,
     logoutModalOpen: false,
     newCompanyModalOpen: false,
@@ -316,7 +312,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     effacerErreurSauvegarde: () => set({ saveError: null }),
 
     initialiserDepuisApi: async () => {
-      set({ splashStage: 'session', splashError: null });
       try {
         const nav =
           typeof window !== 'undefined'
@@ -330,13 +325,17 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
               };
         const res = await serviceDonnees.chargerDepuisApi(nav.companyIdFromUrl);
         if (res.networkError) {
-          set({
-            apiReady: true,
-            splashStage: 'error',
-            splashError:
-              res.errorMessage ||
-              obtenirDictionnaire().notifications.impossibleContacterServeur,
-          });
+          set({ apiReady: true });
+          const message =
+            res.errorMessage ||
+            obtenirDictionnaire().notifications.impossibleContacterServeur;
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            get().afficherNotification({
+              title: obtenirDictionnaire().notifications.impossibleContacterServeur,
+              description: message !== obtenirDictionnaire().notifications.impossibleContacterServeur ? message : undefined,
+              variant: 'erreur',
+            });
+          }
           return;
         }
         const wsBrut =
@@ -464,15 +463,10 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           : '';
         const avatarGoogleServeur = authentifie ? res.currentUserGooglePictureUrl || '' : '';
         const doitChangerMdpInit = authentifie && Boolean(res.mustChangePassword);
-        // This rehydration also runs after mutations; only auth actions activate the login splash.
         set({
           workspace: wsFinal,
           isAuthenticated: authentifie,
           apiReady: true,
-          postLoginSplashActive: false,
-          postLoginSyncCompleted: true,
-          splashStage: 'ready',
-          splashError: null,
           currentUserId: uidFinal,
           currentUserName: authentifie
             ? res.currentUserName || userActif?.name || utilisateurSansEntreprise?.name || ''
@@ -517,36 +511,14 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
           void get().chargerPlansPublics();
         }
       } catch {
-        set({
-          apiReady: true,
-          splashStage: 'error',
-          splashError: obtenirDictionnaire().notifications.impossibleContacterServeur,
-        });
+        set({ apiReady: true });
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          get().afficherNotification({
+            title: obtenirDictionnaire().notifications.impossibleContacterServeur,
+            variant: 'erreur',
+          });
+        }
       }
-    },
-
-    terminerSplashConnexion: () =>
-      set({
-        postLoginSplashActive: false,
-        postLoginSyncCompleted: true,
-        splashStage: 'ready',
-        splashError: null,
-      }),
-
-    revenirAConnexionDepuisSplash: () => {
-      definirContexteApi({ token: null, companyId: null });
-      if (typeof window !== 'undefined') {
-        window.location.hash = '#/';
-      }
-      set({
-        apiReady: true,
-        isAuthenticated: false,
-        postLoginSplashActive: false,
-        postLoginSyncCompleted: false,
-        splashStage: 'ready',
-        splashError: null,
-        viewingPublicLanding: false,
-      });
     },
 
     obtenirEntrepriseActive: () => {
@@ -834,10 +806,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({
           workspace: wsFinal,
           isAuthenticated: true,
-          postLoginSplashActive: !doitChangerMdp,
-          postLoginSyncCompleted: doitChangerMdp,
-          splashStage: doitChangerMdp ? 'ready' : 'company',
-          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -866,12 +834,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             tachesSync.push(get().rafraichirMonAbonnement());
           }
           tachesSync.push(get().rafraichirMesInvitations());
-          void Promise.allSettled(tachesSync).then(() => {
-            set({ splashStage: 'indicators' });
-            queueMicrotask(() => {
-              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-            });
-          });
+          void Promise.allSettled(tachesSync);
         }
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
@@ -984,10 +947,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({
           workspace: wsFinal,
           isAuthenticated: true,
-          postLoginSplashActive: !doitChangerMdpOtp,
-          postLoginSyncCompleted: doitChangerMdpOtp,
-          splashStage: doitChangerMdpOtp ? 'ready' : 'company',
-          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           pendingPhoneChallenge: null,
@@ -1016,12 +975,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             tachesSyncOtp.push(get().rafraichirMonAbonnement());
           }
           tachesSyncOtp.push(get().rafraichirMesInvitations());
-          void Promise.allSettled(tachesSyncOtp).then(() => {
-            set({ splashStage: 'indicators' });
-            queueMicrotask(() => {
-              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-            });
-          });
+          void Promise.allSettled(tachesSyncOtp);
         }
         get().afficherNotification({
           title: traduire('notifications.bienvenue', {
@@ -1194,10 +1148,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({
           workspace: wsFinal,
           isAuthenticated: true,
-          postLoginSplashActive: !doitChangerMdpInscription,
-          postLoginSyncCompleted: doitChangerMdpInscription,
-          splashStage: doitChangerMdpInscription ? 'ready' : 'company',
-          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
@@ -1216,12 +1166,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         }
         tachesSyncInscription.push(get().rafraichirMonAbonnement());
         tachesSyncInscription.push(get().rafraichirMesInvitations());
-        void Promise.allSettled(tachesSyncInscription).then(() => {
-          set({ splashStage: 'indicators' });
-          queueMicrotask(() => {
-            set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-          });
-        });
+        void Promise.allSettled(tachesSyncInscription);
         const notifDict = obtenirDictionnaire().notifications;
         const libellePlan =
           parametres.planCode === 'gratuit_limite' || parametres.planTier === 'gratuit_limite'
@@ -1276,10 +1221,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({
           workspace: wsFinal,
           isAuthenticated: true,
-          postLoginSplashActive: !doitChangerMdpInv,
-          postLoginSyncCompleted: doitChangerMdpInv,
-          splashStage: doitChangerMdpInv ? 'ready' : 'company',
-          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uid,
@@ -1300,12 +1241,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         }
         tachesSyncInv.push(get().rafraichirMonAbonnement());
         tachesSyncInv.push(get().rafraichirMesInvitations());
-        void Promise.allSettled(tachesSyncInv).then(() => {
-          set({ splashStage: 'indicators' });
-          queueMicrotask(() => {
-            set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-          });
-        });
+        void Promise.allSettled(tachesSyncInv);
         const rappelTel = parametres.phone?.trim()
           ? obtenirDictionnaire().notifications.rappelTelProfil
           : '';
@@ -1410,10 +1346,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         set({
           workspace: wsFinal,
           isAuthenticated: true,
-          postLoginSplashActive: !doitChangerMdpGoogle,
-          postLoginSyncCompleted: doitChangerMdpGoogle,
-          splashStage: doitChangerMdpGoogle ? 'ready' : 'company',
-          splashError: null,
           viewingPublicLanding: false,
           logoutModalOpen: false,
           currentUserId: uidFinal,
@@ -1446,12 +1378,7 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             tachesSyncGoogle.push(get().rafraichirMonAbonnement());
           }
           tachesSyncGoogle.push(get().rafraichirMesInvitations());
-          void Promise.allSettled(tachesSyncGoogle).then(() => {
-            set({ splashStage: 'indicators' });
-            queueMicrotask(() => {
-              set({ postLoginSyncCompleted: true, splashStage: 'ready' });
-            });
-          });
+          void Promise.allSettled(tachesSyncGoogle);
         }
         const notifDict = obtenirDictionnaire().notifications;
         const rappelTel =
@@ -2747,10 +2674,6 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         currentUserRole: 'Employé',
         undoSnapshot: null,
         isAuthenticated: false,
-        postLoginSplashActive: false,
-        postLoginSyncCompleted: false,
-        splashStage: 'ready',
-        splashError: null,
         viewingPublicLanding: false,
         logoutModalOpen: false,
         pendingPhoneChallenge: null,
