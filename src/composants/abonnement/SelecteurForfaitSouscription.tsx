@@ -3,7 +3,7 @@
 // Parcours structuré : Forfait -> Modalité -> Fréquence -> Récapitulatif.
 // ============================================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CalendarClock, Check, CreditCard, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { clientApi } from '../../services/clientApi';
 import {
@@ -170,6 +170,11 @@ export function SelecteurForfaitSouscription({
   const [devisServeur, setDevisServeur] = useState<DevisSouscription | null>(null);
   const [devisChargement, setDevisChargement] = useState(false);
 
+  const onQuoteChangeRef = useRef(onQuoteChange);
+  onQuoteChangeRef.current = onQuoteChange;
+  const devisLocalRef = useRef(devisLocal);
+  devisLocalRef.current = devisLocal;
+
   useEffect(() => {
     if (!planChoisi) return;
     let actif = true;
@@ -187,16 +192,16 @@ export function SelecteurForfaitSouscription({
         }
         if (res.ok && res.quote) {
           setDevisServeur(res.quote);
-          onQuoteChange?.(res.quote);
+          onQuoteChangeRef.current?.(res.quote);
         } else {
           setDevisServeur(null);
-          onQuoteChange?.(devisLocal);
+          onQuoteChangeRef.current?.(devisLocalRef.current);
         }
       })
       .catch(() => {
         if (!actif) return;
         setDevisServeur(null);
-        onQuoteChange?.(devisLocal);
+        onQuoteChangeRef.current?.(devisLocalRef.current);
       })
       .finally(() => {
         if (actif) setDevisChargement(false);
@@ -204,7 +209,7 @@ export function SelecteurForfaitSouscription({
     return () => {
       actif = false;
     };
-  }, [planChoisi?.code, modaliteEffective, cycleEffectif, devisLocal, onQuoteChange]);
+  }, [planChoisi?.code, modaliteEffective, cycleEffectif]);
 
   const devisAffiche = devisServeur || devisLocal;
 

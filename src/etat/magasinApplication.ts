@@ -67,6 +67,9 @@ function obtenirEmailUtilisateurDansEspace(ws: InstantaneEspace, userId: string)
 }
 
 let promesseRafraichirAbonnementEnCours: Promise<ReponseMonAbonnementApi | null> | null = null;
+let dernierePeriodeAnalytiquePlateforme: 'day' | 'week' | 'month' = 'week';
+let cachePlateformeSource: Partial<ConfigPlateforme> | undefined = undefined;
+let cachePlateformeFusionnee: ConfigPlateforme | null = null;
 
 function trouverMembreDansEntreprise(
   comp: DossierEntreprise | undefined,
@@ -601,10 +604,16 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
     },
 
     obtenirConfigPlateforme: (): ConfigPlateforme => {
-      return {
+      const source = get().workspace.platform;
+      if (cachePlateformeFusionnee && source === cachePlateformeSource) {
+        return cachePlateformeFusionnee;
+      }
+      cachePlateformeSource = source;
+      cachePlateformeFusionnee = {
         ...CONFIG_PLATEFORME_DEFAUT,
-        ...(get().workspace.platform || {}),
+        ...(source || {}),
       };
+      return cachePlateformeFusionnee;
     },
 
     definirRoute: (route, sousOnglet = null) => {
@@ -2200,11 +2209,13 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
       }
     },
 
-    chargerApercuPlateformeAdmin: async (period = 'week') => {
+    chargerApercuPlateformeAdmin: async (period) => {
       if (get().mustChangePassword) return null;
+      const periodeCible = period ?? dernierePeriodeAnalytiquePlateforme;
+      dernierePeriodeAnalytiquePlateforme = periodeCible;
       set({ platformAdminLoading: true });
       try {
-        const res = await clientApi.obtenirApercuPlateformeAdmin(period);
+        const res = await clientApi.obtenirApercuPlateformeAdmin(periodeCible);
         if (!res.ok || !res.data) {
           set({ platformAdminLoading: false });
           return null;
@@ -3085,26 +3096,26 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         platform: maj,
         ...(deviseParDefautModifiee ? { plans: synchroniserDevisePlans(ws.plans) } : {}),
       };
-      const apercuActuel = get().platformAdminOverview;
-      const abonnementActuel = get().subscriptionSummary;
+      const apercuPrecedent = get().platformAdminOverview;
+      const abonnementPrecedent = get().subscriptionSummary;
       set({
         workspace: suivant,
-        ...(apercuActuel
+        ...(apercuPrecedent
           ? {
               platformAdminOverview: {
-                ...apercuActuel,
+                ...apercuPrecedent,
                 platform: maj,
                 ...(deviseParDefautModifiee
-                  ? { plans: synchroniserDevisePlans(apercuActuel.plans) || [] }
+                  ? { plans: synchroniserDevisePlans(apercuPrecedent.plans) || [] }
                   : {}),
               },
             }
           : {}),
-        ...(deviseParDefautModifiee && abonnementActuel?.plans
+        ...(deviseParDefautModifiee && abonnementPrecedent?.plans
           ? {
               subscriptionSummary: {
-                ...abonnementActuel,
-                plans: abonnementActuel.plans.map((plan) => ({
+                ...abonnementPrecedent,
+                plans: abonnementPrecedent.plans.map((plan) => ({
                   ...plan,
                   currency: maj.defaultCurrency,
                 })),
@@ -3112,30 +3123,58 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
             }
           : {}),
       });
-      void clientApi.mettreAJourPlateforme(partiel);
-      const activeComp = ws.companies[ws.activeCompanyId];
-      const estMembreEntrepriseActive = Boolean(
-        activeComp && (activeComp.users || []).some((u) => u.id === get().currentUserId)
-      );
-      if (!(get().isSuperuser && get().attachedCompaniesCount === 0) && estMembreEntrepriseActive) {
-        modifierEntrepriseActive((c) => ({
-          ...c,
-          auditLogs: ajouterJournalAuditScelle(
-            c.auditLogs,
-            contexte.creerAudit(
-              'modification',
-              'Paramétrage plateforme',
-              'platform',
-              maj.platformName,
-              'Identité ou paramètres plateforme mis à jour'
-            )
-          ),
+      void clientApi.mettreAJourPlateforme(partiel).then((serveur) => {
+        if (!serveur) {
+          if (get().workspace === suivant) {
+            set({
+              workspace: ws,
+              platformAdminOverview: apercuPrecedent,
+              subscriptionSummary: abonnementPrecedent,
+            });
+          }
+          get().afficherNotification({
+            title: obtenirDictionnaire().notifications.enregistrementRefuse,
+            description: obtenirDictionnaire().notifications.impossibleContacterServeur,
+            variant: 'erreur',
+          });
+          return;
+        }
+        const configServeur: ConfigPlateforme = { ...maj, ...serveur };
+        set((s) => ({
+          workspace: { ...s.workspace, platform: configServeur },
+          ...(s.platformAdminOverview
+            ? {
+                platformAdminOverview: {
+                  ...s.platformAdminOverview,
+                  platform: configServeur,
+                },
+              }
+            : {}),
         }));
-      }
-      get().afficherNotification({
-        title: obtenirDictionnaire().notifications.configPlateformeEnregistree,
-        description: traduire('notifications.plateformeMajApi', { nom: maj.platformName }),
-        variant: 'succes',
+        const activeComp = get().workspace.companies[get().workspace.activeCompanyId];
+        const estMembreEntrepriseActive = Boolean(
+          activeComp && (activeComp.users || []).some((u) => u.id === get().currentUserId)
+        );
+        if (!(get().isSuperuser && get().attachedCompaniesCount === 0) && estMembreEntrepriseActive) {
+          modifierEntrepriseActive((c) => ({
+            ...c,
+            auditLogs: ajouterJournalAuditScelle(
+              c.auditLogs,
+              contexte.creerAudit(
+                'modification',
+                'Paramétrage plateforme',
+                'platform',
+                configServeur.platformName,
+                'Identité ou paramètres plateforme mis à jour'
+              )
+            ),
+          }));
+        }
+        get().afficherNotification({
+          title: obtenirDictionnaire().notifications.configPlateformeEnregistree,
+          description: traduire('notifications.plateformeMajApi', { nom: configServeur.platformName }),
+          variant: 'succes',
+        });
       });
     },
 
@@ -3155,18 +3194,46 @@ export const utiliserMagasinApplication = create<EtatMagasinApplication>((set, g
         ...ws,
         platform: maj,
       };
-      const apercuActuel = get().platformAdminOverview;
+      const apercuPrecedent = get().platformAdminOverview;
       set({
         workspace: suivant,
-        ...(apercuActuel ? { platformAdminOverview: { ...apercuActuel, platform: maj } } : {}),
+        ...(apercuPrecedent ? { platformAdminOverview: { ...apercuPrecedent, platform: maj } } : {}),
       });
-      void clientApi.mettreAJourPlateforme(CONFIG_PLATEFORME_DEFAUT);
-      if (!(get().isSuperuser && get().attachedCompaniesCount === 0)) {
-        void serviceDonnees.sauvegarderVersApi(suivant);
-      }
-      get().afficherNotification({
-        title: obtenirDictionnaire().notifications.parametresPlateformeRetablis,
-        variant: 'info',
+      void clientApi.mettreAJourPlateforme(CONFIG_PLATEFORME_DEFAUT).then((serveur) => {
+        if (!serveur) {
+          if (get().workspace === suivant) {
+            set({
+              workspace: ws,
+              platformAdminOverview: apercuPrecedent,
+            });
+          }
+          get().afficherNotification({
+            title: obtenirDictionnaire().notifications.enregistrementRefuse,
+            description: obtenirDictionnaire().notifications.impossibleContacterServeur,
+            variant: 'erreur',
+          });
+          return;
+        }
+        const configServeur: ConfigPlateforme = { ...maj, ...serveur };
+        const wsFinal: InstantaneEspace = { ...get().workspace, platform: configServeur };
+        set((s) => ({
+          workspace: wsFinal,
+          ...(s.platformAdminOverview
+            ? {
+                platformAdminOverview: {
+                  ...s.platformAdminOverview,
+                  platform: configServeur,
+                },
+              }
+            : {}),
+        }));
+        if (!(get().isSuperuser && get().attachedCompaniesCount === 0)) {
+          void serviceDonnees.sauvegarderVersApi(wsFinal);
+        }
+        get().afficherNotification({
+          title: obtenirDictionnaire().notifications.parametresPlateformeRetablis,
+          variant: 'info',
+        });
       });
     },
 

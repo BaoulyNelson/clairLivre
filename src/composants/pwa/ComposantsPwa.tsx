@@ -9,7 +9,7 @@ import {
   utiliserMiseAJourPwa,
   utiliserStatutConnexion,
 } from '../../crochets/utiliserPwa';
-import { utiliserTraduction } from '../../traductions';
+import { obtenirLangueActive, utiliserTraduction } from '../../traductions';
 import type { CodeLangue } from '../../types/comptabilite';
 
 interface TextesPwa {
@@ -35,6 +35,7 @@ interface TextesPwa {
   erreurTitre: string;
   erreurDesc: string;
   recharger: string;
+  retourAccueil: string;
 }
 
 const TEXTES_PWA: Record<CodeLangue, TextesPwa> = {
@@ -62,6 +63,7 @@ const TEXTES_PWA: Record<CodeLangue, TextesPwa> = {
     erreurDesc:
       'Une erreur inattendue ou une coupure réseau est survenue. Rechargez la page pour reprendre votre session.',
     recharger: "Recharger l'application",
+    retourAccueil: "Retour à l'accueil",
   },
   en: {
     installerApp: 'Install app',
@@ -87,6 +89,7 @@ const TEXTES_PWA: Record<CodeLangue, TextesPwa> = {
     erreurDesc:
       'An unexpected error or network drop occurred. Reload to resume your session.',
     recharger: 'Reload app',
+    retourAccueil: 'Back to home',
   },
   ht: {
     installerApp: 'Enstale aplikasyon an',
@@ -111,6 +114,7 @@ const TEXTES_PWA: Record<CodeLangue, TextesPwa> = {
     erreurTitre: 'Afichaj la koupe tanporèman',
     erreurDesc: 'Gen yon erè oswa koupi entènèt. Rechaje paj la pou kontinye.',
     recharger: 'Rechaje aplikasyon an',
+    retourAccueil: 'Retounen nan akèy la',
   },
   es: {
     installerApp: 'Instalar aplicación',
@@ -136,6 +140,7 @@ const TEXTES_PWA: Record<CodeLangue, TextesPwa> = {
     erreurDesc:
       'Ocurrió un error inesperado o un corte de red. Recarga la página para continuar.',
     recharger: 'Recargar aplicación',
+    retourAccueil: 'Volver al inicio',
   },
 };
 
@@ -463,6 +468,7 @@ export const SuperpositionPwa: React.FC<{
 
 interface EtatLimiteErreur {
   enErreur: boolean;
+  errorMessage?: string;
 }
 
 /** Empêche tout écran blanc en mode PWA installée lors d'une coupure réseau ou erreur de rendu. */
@@ -472,18 +478,31 @@ export class LimiteErreurPwa extends React.Component<
 > {
   state: EtatLimiteErreur = { enErreur: false };
 
-  static getDerivedStateFromError(): EtatLimiteErreur {
-    return { enErreur: true };
+  static getDerivedStateFromError(error: Error): EtatLimiteErreur {
+    const raw = error instanceof Error ? error.message : String(error || '');
+    const cleaned = raw.trim().slice(0, 180);
+    return {
+      enErreur: true,
+      errorMessage: cleaned || undefined,
+    };
   }
 
-  componentDidCatch(): void {
-    // Capture silencieuse pour afficher l'écran de reprise propre
+  componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    console.error('[LimiteErreurPwa]', error, info?.componentStack || '');
   }
+
+  private gererRetourAccueil = (): void => {
+    this.setState({ enErreur: false, errorMessage: undefined });
+    if (typeof window !== 'undefined') {
+      window.location.hash = '#/';
+    }
+  };
 
   render() {
     if (this.state.enErreur) {
       const horsLigne = typeof navigator !== 'undefined' && !navigator.onLine;
-      const textes = TEXTES_PWA.fr;
+      const langue = obtenirLangueActive();
+      const textes = TEXTES_PWA[langue] || TEXTES_PWA.fr;
       return (
         <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 text-center shadow-lg space-y-4">
@@ -501,14 +520,28 @@ export class LimiteErreurPwa extends React.Component<
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 {horsLigne ? textes.horsLigneDesc : textes.erreurDesc}
               </p>
+              {!horsLigne && this.state.errorMessage && (
+                <p className="mt-2 rounded-lg bg-slate-100 dark:bg-slate-800/70 px-3 py-1.5 text-[11px] font-mono text-slate-600 dark:text-slate-300 break-words">
+                  {this.state.errorMessage}
+                </p>
+              )}
             </div>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
-            >
-              {textes.recharger}
-            </button>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 py-2.5 text-sm font-semibold text-white transition-colors cursor-pointer"
+              >
+                {textes.recharger}
+              </button>
+              <button
+                type="button"
+                onClick={this.gererRetourAccueil}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 py-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+              >
+                {textes.retourAccueil}
+              </button>
+            </div>
           </div>
         </div>
       );

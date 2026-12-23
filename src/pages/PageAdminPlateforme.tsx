@@ -86,6 +86,11 @@ import {
 } from '../utilitaires/validationMotDePasse';
 
 type OngletConsole = SectionAdminPlateforme;
+const AUCUN_MODELE_EMAIL: NonNullable<
+  NonNullable<
+    ReturnType<typeof utiliserMagasinApplication.getState>['platformAdminOverview']
+  >['emailTemplates']
+> = [];
 
 function formaterDateCourte(iso?: string | null): string {
   if (!iso) return '—';
@@ -786,9 +791,27 @@ export function PageAdminPlateforme() {
     setMaintenanceMode(Boolean(plateforme.maintenanceMode));
     setAllowPublicSignup(plateforme.allowPublicSignup);
     setRequirePlatform2fa(Boolean(plateforme.requirePlatform2fa));
-  }, [plateforme]);
+  }, [
+    plateforme.platformName,
+    plateforme.tagline,
+    plateforme.description,
+    plateforme.accentColor,
+    plateforme.supportEmail,
+    plateforme.senderEmail,
+    plateforme.supportPhone,
+    plateforme.cityCountry,
+    plateforme.defaultCurrency,
+    plateforme.defaultTrialDays,
+    plateforme.dataRetentionDays,
+    plateforme.copyrightText,
+    plateforme.legalNotice,
+    plateforme.maintenanceNotice,
+    plateforme.maintenanceMode,
+    plateforme.allowPublicSignup,
+    plateforme.requirePlatform2fa,
+  ]);
 
-  const templatesListe = platformAdminOverview?.emailTemplates || [];
+  const templatesListe = platformAdminOverview?.emailTemplates || AUCUN_MODELE_EMAIL;
   useEffect(() => {
     if (templatesListe.length === 0) return;
     const actuel =
@@ -994,6 +1017,9 @@ export function PageAdminPlateforme() {
     });
   };
 
+  const auditFiltreActifRef = useRef(false);
+  auditFiltreActifRef.current = auditLogsFiltres !== null;
+
   const chargerAuditFiltre = async () => {
     setAuditLoading(true);
     const res = await clientApi.obtenirAuditPlateformeAdmin({
@@ -1006,6 +1032,25 @@ export function PageAdminPlateforme() {
       setAuditLogsFiltres(res.logs);
     }
   };
+
+  useEffect(() => {
+    if (!aAccesPlateforme || !auditFiltreActifRef.current) return;
+    let annule = false;
+    void clientApi
+      .obtenirAuditPlateformeAdmin({
+        actor: auditActorFilter.trim() || undefined,
+        action: auditActionFilter.trim() || undefined,
+        companyId: auditCompanyFilter || undefined,
+      })
+      .then((res) => {
+        if (!annule && res.ok) {
+          setAuditLogsFiltres(res.logs);
+        }
+      });
+    return () => {
+      annule = true;
+    };
+  }, [aAccesPlateforme, platformAdminOverview?.auditLogs]);
 
   const kpis = platformAdminOverview?.kpis;
   const analytics = platformAdminOverview?.analytics;

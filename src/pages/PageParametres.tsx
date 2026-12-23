@@ -182,7 +182,20 @@ export function PageParametres() {
     setLegalNotice(plateforme.legalNotice);
     setMaintenanceNotice(plateforme.maintenanceNotice || '');
     setAllowPublicSignup(plateforme.allowPublicSignup);
-  }, [plateforme]);
+  }, [
+    plateforme.platformName,
+    plateforme.tagline,
+    plateforme.description,
+    plateforme.accentColor,
+    plateforme.supportEmail,
+    plateforme.supportPhone,
+    plateforme.cityCountry,
+    plateforme.defaultCurrency,
+    plateforme.copyrightText,
+    plateforme.legalNotice,
+    plateforme.maintenanceNotice,
+    plateforme.allowPublicSignup,
+  ]);
 
   useEffect(() => {
     setName(company.settings.name);

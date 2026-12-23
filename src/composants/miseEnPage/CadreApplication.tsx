@@ -86,6 +86,7 @@ import type {
   FrequenceFacturation,
   ModaliteSouscription,
   ParametresEntreprise,
+  PlanAbonnement,
   RouteApplication,
 } from '../../types/comptabilite';
 import { telechargerBlob } from '../../utilitaires/exportations';
@@ -107,6 +108,8 @@ import {
   BoutonSecondaire,
   Modale,
 } from '../interface/ComposantsCommuns';
+
+const AUCUN_PLAN: PlanAbonnement[] = [];
 
 interface GroupeNavigation {
   label: string;
@@ -231,7 +234,8 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     normaliserSectionAdminPlateforme(activeSubTab) || 'vue-ensemble';
   const paiementsEnAttenteConsole =
     platformAdminOverview?.paymentQueue?.length ??
-    pendingPaymentAlerts.platformPendingCount + pendingPaymentAlerts.platformVerificationCount;
+    (pendingPaymentAlerts?.platformPendingCount ?? 0) +
+      (pendingPaymentAlerts?.platformVerificationCount ?? 0);
   const ticketsOuvertsConsole = (platformAdminOverview?.tickets || []).filter(
     (tk) => tk.status === 'ouvert' || tk.status === 'en_cours'
   ).length;
@@ -337,7 +341,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           (u) =>
             u.isActive &&
             (u.id === currentUserId ||
-              (emailActifNorm !== '' && u.email.trim().toLowerCase() === emailActifNorm))
+              (emailActifNorm !== '' && (u.email || '').trim().toLowerCase() === emailActifNorm))
         )
       );
 
@@ -407,7 +411,12 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     return () => {
       annule = true;
     };
-  }, [activeRoute, workspace.platform?.maintenanceNotice]);
+  }, [
+    activeRoute,
+    workspace.platform?.maintenanceMode,
+    workspace.platform?.maintenanceNotice,
+    platformAdminOverview?.announcements,
+  ]);
 
   const infoQuota = obtenirInfoQuotaStockage(workspace);
   const sauvegardeHebdoDue = sauvegardeHebdomadaireRequise(workspace);
@@ -509,19 +518,19 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
   // Calcul des alertes réelles filtrées par rôle et préférences entreprise
   const facturesEnRetard =
     peutVoirVentes && notifPrefs.overdueAlerts
-      ? entreprise!.salesDocuments.filter((d) => d.type === 'facture' && d.status === 'en_retard').length
+      ? (entreprise!.salesDocuments || []).filter((d) => d.type === 'facture' && d.status === 'en_retard').length
       : 0;
   const txBancairesEnAttente =
     peutVoirBanque && notifPrefs.bankAlerts
-      ? entreprise!.bankTransactions.filter((tx) => tx.status === 'à_catégoriser').length
+      ? (entreprise!.bankTransactions || []).filter((tx) => tx.status === 'à_catégoriser').length
       : 0;
   const taxesEnAttente =
     peutVoirTaxes && notifPrefs.hrTaxAlerts
-      ? entreprise!.taxDeclarations.filter((decl) => decl.status === 'préparée').length
+      ? (entreprise!.taxDeclarations || []).filter((decl) => decl.status === 'préparée').length
       : 0;
   const congesEnAttente =
     peutValiderConges && notifPrefs.hrTaxAlerts
-      ? entreprise!.leaveRequests.filter((l) => l.status === 'en_attente').length
+      ? (entreprise!.leaveRequests || []).filter((l) => l.status === 'en_attente').length
       : 0;
 
   const resumeStockAlertes =
@@ -558,17 +567,21 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
   const paiementsAboVerif = peutVoirAbonnement
     ? paiementsAboCharges
       ? paiementsAboCharges.filter((p) => p.status === 'EN_VERIFICATION').length
-      : pendingPaymentAlerts.companyVerificationCount
+      : pendingPaymentAlerts?.companyVerificationCount ?? 0
     : 0;
   const paiementsAboAttente = peutVoirAbonnement
     ? paiementsAboCharges
       ? paiementsAboCharges.filter((p) => p.status === 'EN_ATTENTE').length
-      : pendingPaymentAlerts.companyPendingCount
+      : pendingPaymentAlerts?.companyPendingCount ?? 0
     : 0;
   const paiementsPlateformeVerif =
-    isSuperuser || platformRole === 'finance' ? pendingPaymentAlerts.platformVerificationCount : 0;
+    isSuperuser || platformRole === 'finance'
+      ? pendingPaymentAlerts?.platformVerificationCount ?? 0
+      : 0;
   const paiementsPlateformeAttente =
-    isSuperuser || platformRole === 'finance' ? pendingPaymentAlerts.platformPendingCount : 0;
+    isSuperuser || platformRole === 'finance'
+      ? pendingPaymentAlerts?.platformPendingCount ?? 0
+      : 0;
 
   const compKeyNotif =
     (entreprise?.settings.id || 'none')
@@ -763,7 +776,11 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
     });
   }
 
-  const ensembleClesLues = new Set(readNotificationKeys.map((k) => k.toLowerCase()));
+  const ensembleClesLues = new Set(
+    (readNotificationKeys || [])
+      .filter((k): k is string => typeof k === 'string')
+      .map((k) => k.toLowerCase())
+  );
   const toutesClesVisibles = [
     ...pendingInvitations.map((inv) => construireCleInvitation(inv.id || inv.code)),
     ...alertesCloche.map((a) => a.key),
@@ -1292,14 +1309,14 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
                   <div className="flex items-center justify-between text-xs font-semibold text-slate-800 dark:text-slate-200">
                     <span>{dict.cadre.premiersPas}</span>
                     <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length}/5
+                      {Object.values(entreprise.settings?.onboardingSteps || {}).filter(Boolean).length}/5
                     </span>
                   </div>
                   <div className="mt-1.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                     <div
                       className="h-full bg-emerald-600 transition-all"
                       style={{
-                        width: `${(Object.values(entreprise.settings.onboardingSteps).filter(Boolean).length / 5) * 100}%`,
+                        width: `${(Object.values(entreprise.settings?.onboardingSteps || {}).filter(Boolean).length / 5) * 100}%`,
                       }}
                     />
                   </div>
@@ -2652,7 +2669,7 @@ export function CadreApplication({ children }: { children: React.ReactNode }) {
           <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
             <SelecteurForfaitSouscription
               mode="inscription"
-              plans={subscriptionSummary?.plans?.length ? subscriptionSummary.plans : workspace.plans || []}
+              plans={subscriptionSummary?.plans?.length ? subscriptionSummary.plans : workspace.plans || AUCUN_PLAN}
               selectedPlanCode={planNouvelleEnt}
               selectedModality={modaliteNouvelleEnt}
               selectedCycle={cycleNouvelleEnt}
