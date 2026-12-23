@@ -3341,7 +3341,21 @@ async function demarrerServeur(): Promise<void> {
 
   // Relais brut AVANT express.json() pour conserver les formulaires URL-encoded / multipart de l'admin Django et les fichiers statiques.
   if (DJANGO_API_TARGET) {
-    app.use(['/clairLivre', '/static', '/media'], proxyBrutVersDjango);
+    app.use(
+      [
+        '/clairLivre',
+        '/static',
+        '/media',
+        '/platform-logo.png',
+        '/confidentialite',
+        '/tarifs',
+        '/fonctionnalites',
+        '/mentions-legales',
+        '/blog',
+        '/guides',
+      ],
+      proxyBrutVersDjango
+    );
   } else {
     const djangoStaticDir = fs.existsSync(path.resolve(__dirname, 'backend', 'static'))
       ? path.resolve(__dirname, 'backend', 'static')

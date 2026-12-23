@@ -171,11 +171,9 @@
         width: 30px;
         height: 30px;
         border-radius: 8px;
-        background: var(--accent);
-        color: #ffffff;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
+        object-fit: contain;
+        background: #ffffff;
+        padding: 2px;
         flex-shrink: 0;
       }
       .desktop-nav {
@@ -825,13 +823,7 @@
     <header class="site-header">
       <div class="container site-header-inner">
         <a class="brand" href="/">
-          <span class="brand-mark" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
-              <path d="M9 10h6"></path>
-              <path d="M9 14h4"></path>
-            </svg>
-          </span>
+          <img class="brand-mark" src="/platform-logo.png" alt="ClairLivre" width="30" height="30">
           <span>ClairLivre</span>
         </a>
 
@@ -863,13 +855,7 @@
         <div class="site-footer-grid">
           <div>
             <a class="brand" href="/">
-              <span class="brand-mark" aria-hidden="true">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
-                  <path d="M9 10h6"></path>
-                  <path d="M9 14h4"></path>
-                </svg>
-              </span>
+              <img class="brand-mark" src="/platform-logo.png" alt="ClairLivre" width="30" height="30">
               <span>ClairLivre</span>
             </a>
             <p class="footer-brand-desc">Plateforme de comptabilité en partie double, facturation, banque et gestion quotidienne pour les entreprises.</p>
