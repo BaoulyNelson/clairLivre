@@ -61,6 +61,7 @@ export function PageAutomatisation() {
     enregistrerChampPersonnalise,
     enregistrerSuccursale,
     enregistrerCentreCout,
+    afficherNotification,
   } = utiliserMagasinApplication();
 
   const { dict, t } = utiliserTraduction();
@@ -149,10 +150,21 @@ export function PageAutomatisation() {
     const totalCents = versCentimes(parseFloat(defAmount) || 0, baseCurrency);
     if (!defLabel.trim() || totalCents <= 0) return;
 
-    const pcaAcc = company.accounts.find((a) => a.code === '4870') || company.accounts[0];
-    const ccaAcc = company.accounts.find((a) => a.code === '4860') || company.accounts[0];
-    const revAcc = company.accounts.find((a) => a.code === '4120') || company.accounts[0];
-    const expAcc = company.accounts.find((a) => a.code === '6170') || company.accounts[0];
+    const comptes = company.accounts || [];
+    const pcaAcc = comptes.find((a) => a.code === '4870') || comptes[0];
+    const ccaAcc = comptes.find((a) => a.code === '4860') || comptes[0];
+    const revAcc = comptes.find((a) => a.code === '4120') || comptes[0];
+    const expAcc = comptes.find((a) => a.code === '6170') || comptes[0];
+    const balanceAcc = defKind === 'produit_constate_avance' ? pcaAcc : ccaAcc;
+    const recognitionAcc = defKind === 'produit_constate_avance' ? revAcc : expAcc;
+    if (!balanceAcc || !recognitionAcc) {
+      afficherNotification({
+        title: dict.modalesTx.ecriture.aucunCompteTitre,
+        description: dict.modalesTx.ecriture.aucunCompteDesc,
+        variant: 'erreur',
+      });
+      return;
+    }
 
     const sched = construireCalendrierEtalement({
       code: `${defKind === 'produit_constate_avance' ? 'PCA' : 'CCA'}-${todayIso.slice(0, 4)}-${String(deferredList.length + 1).padStart(3, '0')}`,
@@ -161,8 +173,8 @@ export function PageAutomatisation() {
       totalAmountCents: totalCents,
       startDate: defStart,
       monthsCount: parseInt(defMonths, 10) || 6,
-      balanceAccountId: defKind === 'produit_constate_avance' ? pcaAcc.id : ccaAcc.id,
-      recognitionAccountId: defKind === 'produit_constate_avance' ? revAcc.id : expAcc.id,
+      balanceAccountId: balanceAcc.id,
+      recognitionAccountId: recognitionAcc.id,
     });
     creerCalendrierEtalement(sched);
     setExpandedSchedId(sched.id);

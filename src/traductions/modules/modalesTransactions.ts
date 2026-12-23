@@ -251,6 +251,10 @@ const fr = {
       ecart: 'Écart : {{montant}}',
       annuler: 'Annuler',
       valider: "Valider l'écriture",
+      aucunCompteTitre: 'Plan comptable vide',
+      aucunCompteDesc:
+        'Créez ou importez au moins un compte dans le plan comptable avant de saisir une écriture manuelle.',
+      ouvrirPlanComptable: 'Ouvrir le plan comptable',
     },
     // 8. ModaleVirementBancaire
     virement: {
@@ -263,6 +267,11 @@ const fr = {
       memoDefaut: 'Approvisionnement caisse',
       annuler: 'Annuler',
       valider: 'Exécuter le virement',
+      comptesInsuffisantsTitre: 'Deux comptes requis',
+      comptesInsuffisantsDesc:
+        'Ajoutez au moins deux comptes bancaires ou de caisse avant d’effectuer un virement interne.',
+      ouvrirBanque: 'Ouvrir Banque & caisse',
+      erreurComptesRequis: 'Veuillez choisir deux comptes différents.',
     },
     // 9. ModaleRecuVenteComptoir
     recuComptoir: {
@@ -674,6 +683,10 @@ const en: typeof fr = {
       ecart: 'Difference: {{montant}}',
       annuler: 'Cancel',
       valider: 'Post entry',
+      aucunCompteTitre: 'Empty chart of accounts',
+      aucunCompteDesc:
+        'Create or import at least one account in your chart of accounts before posting a manual journal entry.',
+      ouvrirPlanComptable: 'Open chart of accounts',
     },
     virement: {
       titre: 'Internal transfer between accounts',
@@ -685,6 +698,11 @@ const en: typeof fr = {
       memoDefaut: 'Petty cash replenishment',
       annuler: 'Cancel',
       valider: 'Execute transfer',
+      comptesInsuffisantsTitre: 'Two accounts required',
+      comptesInsuffisantsDesc:
+        'Add at least two bank or cash accounts before making an internal transfer.',
+      ouvrirBanque: 'Open Bank & cash',
+      erreurComptesRequis: 'Please select two different accounts.',
     },
     recuComptoir: {
       titre: 'Counter sales receipt (immediate payment)',
@@ -1088,6 +1106,10 @@ const ht: typeof fr = {
       ecart: 'Diferans : {{montant}}',
       annuler: 'Anile',
       valider: 'Valide ekriti a',
+      aucunCompteTitre: 'Plan kontab la vid',
+      aucunCompteDesc:
+        'Kreye oswa enpòte omwen yon kont nan plan kontab la anvan w antre yon ekriti manyèl.',
+      ouvrirPlanComptable: 'Louvri plan kontab la',
     },
     virement: {
       titre: 'Vireman entèn ant kont yo',
@@ -1099,6 +1121,11 @@ const ht: typeof fr = {
       memoDefaut: 'Alimantasyon kès',
       annuler: 'Anile',
       valider: 'Egzekite vireman an',
+      comptesInsuffisantsTitre: 'De kont nesesè',
+      comptesInsuffisantsDesc:
+        'Ajoute omwen de kont labank oswa kès anvan w fè yon vireman entèn.',
+      ouvrirBanque: 'Louvri Labank & kès',
+      erreurComptesRequis: 'Tanpri chwazi de kont diferan.',
     },
     recuComptoir: {
       titre: 'Resi vant kontwa (peman touswit)',
@@ -1502,6 +1529,10 @@ const es: typeof fr = {
       ecart: 'Diferencia: {{montant}}',
       annuler: 'Cancelar',
       valider: 'Contabilizar asiento',
+      aucunCompteTitre: 'Plan de cuentas vacío',
+      aucunCompteDesc:
+        'Crea o importa al menos una cuenta en el plan de cuentas antes de registrar un asiento manual.',
+      ouvrirPlanComptable: 'Abrir plan de cuentas',
     },
     virement: {
       titre: 'Transferencia interna entre cuentas',
@@ -1513,6 +1544,11 @@ const es: typeof fr = {
       memoDefaut: 'Reposición de caja',
       annuler: 'Cancelar',
       valider: 'Ejecutar transferencia',
+      comptesInsuffisantsTitre: 'Se requieren dos cuentas',
+      comptesInsuffisantsDesc:
+        'Agrega al menos dos cuentas bancarias o de caja antes de realizar una transferencia interna.',
+      ouvrirBanque: 'Abrir Banco y caja',
+      erreurComptesRequis: 'Selecciona dos cuentas diferentes.',
     },
     recuComptoir: {
       titre: 'Recibo de venta en mostrador (cobro inmediato)',

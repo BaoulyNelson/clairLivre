@@ -311,7 +311,7 @@ export function ModaleEditeurVente({
           client?.defaultTaxId || defaultTaxId,
           'achats'
         ),
-        accountId: cptProduit.id,
+        accountId: cptProduit?.id || '',
         costCenterId: entreprise.costCenters[0]?.id || '',
       },
     ]);
@@ -3834,9 +3834,11 @@ function ModaleNouveauProduit({ onClose }: { onClose: () => void }) {
 }
 
 function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
-  const { obtenirEntrepriseActive, comptabiliserEcritureManuelle } = utiliserMagasinApplication();
+  const { obtenirEntrepriseActive, comptabiliserEcritureManuelle, definirRoute } =
+    utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const entreprise = obtenirEntrepriseActive();
+  const comptes = entreprise.accounts || [];
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
@@ -3845,33 +3847,94 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
   const [journal, setJournal] = useState<CodeJournal>('OD');
   const [reference, setReference] = useState(`OD-${Date.now().toString().slice(-4)}`);
   const [memo, setMemo] = useState(dict.modalesTx.ecriture.memoDefaut);
+  const [erreur, setErreur] = useState<string | null>(null);
   const [lignes, setLignes] = useState<
     { id: string; accountId: string; description: string; debit: string; credit: string }[]
-  >([
-    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
-    { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[1]?.id || entreprise.accounts[0].id, description: '', debit: '0', credit: '0' },
+  >(() => [
+    {
+      id: identifiantSuivantMoteur('jl'),
+      accountId: comptes[0]?.id || '',
+      description: '',
+      debit: '0',
+      credit: '0',
+    },
+    {
+      id: identifiantSuivantMoteur('jl'),
+      accountId: comptes[1]?.id || comptes[0]?.id || '',
+      description: '',
+      debit: '0',
+      credit: '0',
+    },
   ]);
 
-  const lignesConstruites: LigneEcriture[] = lignes.map((l) => {
-    const acc = entreprise.accounts.find((a) => a.id === l.accountId) || entreprise.accounts[0];
-    return {
-      id: l.id,
-      accountId: acc.id,
-      accountCode: acc.code,
-      accountName: acc.name,
-      description: l.description || memo,
-      debitCents: versCentimes(parseFloat(l.debit) || 0, baseCurrency),
-      creditCents: versCentimes(parseFloat(l.credit) || 0, baseCurrency),
-      currency: baseCurrency,
-    };
-  });
+  if (comptes.length === 0) {
+    return (
+      <Modale
+        open={true}
+        onClose={onClose}
+        title={dict.modalesTx.ecriture.titre}
+        subtitle={dict.modalesTx.ecriture.sousTitre}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-100">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">{dict.modalesTx.ecriture.aucunCompteTitre}</p>
+              <p className="text-xs sm:text-sm text-amber-800 dark:text-amber-200 leading-relaxed">
+                {dict.modalesTx.ecriture.aucunCompteDesc}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <BoutonSecondaire onClick={onClose}>{dict.modalesTx.ecriture.annuler}</BoutonSecondaire>
+            <BoutonPrincipal
+              type="button"
+              onClick={() => {
+                onClose();
+                definirRoute('comptabilite', 'plan');
+              }}
+            >
+              {dict.modalesTx.ecriture.ouvrirPlanComptable}
+            </BoutonPrincipal>
+          </div>
+        </div>
+      </Modale>
+    );
+  }
+
+  const lignesConstruites: LigneEcriture[] = lignes
+    .map((l) => {
+      const acc = comptes.find((a) => a.id === l.accountId) || comptes[0];
+      if (!acc) return null;
+      return {
+        id: l.id,
+        accountId: acc.id,
+        accountCode: acc.code,
+        accountName: acc.name,
+        description: l.description || memo,
+        debitCents: versCentimes(parseFloat(l.debit) || 0, baseCurrency),
+        creditCents: versCentimes(parseFloat(l.credit) || 0, baseCurrency),
+        currency: baseCurrency,
+      };
+    })
+    .filter((l): l is LigneEcriture => l !== null);
 
   const verificationEquilibre = verifierEquilibreEcriture(lignesConstruites);
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErreur(null);
+    if (lignesConstruites.length === 0) {
+      setErreur(dict.modalesTx.ecriture.aucunCompteDesc);
+      return;
+    }
     const res = await comptabiliserEcritureManuelle({ date, journal, reference, memo, lines: lignesConstruites });
-    if (res.ok) onClose();
+    if (res.ok) {
+      onClose();
+    } else if (res.error) {
+      setErreur(res.error);
+    }
   };
 
   return (
@@ -3883,6 +3946,12 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
       maxWidthClass="max-w-3xl"
     >
       <form onSubmit={gererSoumission} className="space-y-4">
+        {erreur && (
+          <div className="flex items-start gap-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{erreur}</span>
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-semibold mb-1">{dict.modalesTx.ecriture.dateLabel}</label>
@@ -3927,7 +3996,7 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
                       onChange={(e) => setLignes((prev) => prev.map((x) => (x.id === l.id ? { ...x, accountId: e.target.value } : x)))}
                       className="w-full px-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950"
                     >
-                      {entreprise.accounts.map((a) => (
+                      {comptes.map((a) => (
                         <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
                       ))}
                     </select>
@@ -3967,7 +4036,16 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
             <button
               type="button"
               onClick={() =>
-                setLignes((prev) => [...prev, { id: identifiantSuivantMoteur('jl'), accountId: entreprise.accounts[0].id, description: '', debit: '0', credit: '0' }])
+                setLignes((prev) => [
+                  ...prev,
+                  {
+                    id: identifiantSuivantMoteur('jl'),
+                    accountId: comptes[0]?.id || '',
+                    description: '',
+                    debit: '0',
+                    credit: '0',
+                  },
+                ])
               }
               className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline cursor-pointer"
             >
@@ -4005,20 +4083,58 @@ function ModaleEcritureManuelle({ onClose }: { onClose: () => void }) {
 }
 
 function ModaleVirementBancaire({ onClose }: { onClose: () => void }) {
-  const { obtenirEntrepriseActive, creerVirementBancaire } = utiliserMagasinApplication();
+  const { obtenirEntrepriseActive, creerVirementBancaire, definirRoute } =
+    utiliserMagasinApplication();
   const { dict, t } = utiliserTraduction();
   const entreprise = obtenirEntrepriseActive();
+  const comptesBanque = entreprise.bankAccounts || [];
   const baseCurrency = entreprise.settings.primaryCurrency || 'USD';
   const todayIso = dateDuJourDansFuseau(entreprise.settings.timezone);
   const baseStep = obtenirDecimalesDevise(baseCurrency) === 0 ? '1' : '0.01';
-  const [sourceId, setSourceId] = useState(entreprise.bankAccounts[0]?.id || '');
-  const [destId, setDestId] = useState(entreprise.bankAccounts[2]?.id || entreprise.bankAccounts[1]?.id || '');
+  const [sourceId, setSourceId] = useState(comptesBanque[0]?.id || '');
+  const [destId, setDestId] = useState(comptesBanque[2]?.id || comptesBanque[1]?.id || '');
   const [montant, setMontant] = useState('50000');
   const [date, setDate] = useState(todayIso);
   const [memo, setMemo] = useState(dict.modalesTx.virement.memoDefaut);
+  const [erreur, setErreur] = useState<string | null>(null);
+
+  if (comptesBanque.length < 2) {
+    return (
+      <Modale open={true} onClose={onClose} title={dict.modalesTx.virement.titre} maxWidthClass="max-w-lg">
+        <div className="space-y-4">
+          <div className="flex items-start gap-3 rounded-xl border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/40 p-4 text-sm text-amber-900 dark:text-amber-100">
+            <AlertTriangle className="w-5 h-5 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold">{dict.modalesTx.virement.comptesInsuffisantsTitre}</p>
+              <p className="text-xs sm:text-sm text-amber-800 dark:text-amber-200 leading-relaxed">
+                {dict.modalesTx.virement.comptesInsuffisantsDesc}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <BoutonSecondaire onClick={onClose}>{dict.modalesTx.virement.annuler}</BoutonSecondaire>
+            <BoutonPrincipal
+              type="button"
+              onClick={() => {
+                onClose();
+                definirRoute('banque');
+              }}
+            >
+              {dict.modalesTx.virement.ouvrirBanque}
+            </BoutonPrincipal>
+          </div>
+        </div>
+      </Modale>
+    );
+  }
 
   const gererSoumission = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErreur(null);
+    if (!sourceId || !destId || sourceId === destId) {
+      setErreur(dict.modalesTx.virement.erreurComptesRequis);
+      return;
+    }
     const res = await creerVirementBancaire({
       fromId: sourceId,
       toId: destId,
@@ -4026,16 +4142,26 @@ function ModaleVirementBancaire({ onClose }: { onClose: () => void }) {
       date,
       memo,
     });
-    if (res.ok) onClose();
+    if (res.ok) {
+      onClose();
+    } else if (res.error) {
+      setErreur(res.error);
+    }
   };
 
   return (
     <Modale open={true} onClose={onClose} title={dict.modalesTx.virement.titre} maxWidthClass="max-w-lg">
       <form onSubmit={gererSoumission} className="space-y-3">
+        {erreur && (
+          <div className="flex items-start gap-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{erreur}</span>
+          </div>
+        )}
         <div>
           <label className="block text-xs font-semibold mb-1">{dict.modalesTx.virement.compteSource}</label>
           <select value={sourceId} onChange={(e) => setSourceId(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
-            {entreprise.bankAccounts.map((b) => (
+            {comptesBanque.map((b) => (
               <option key={b.id} value={b.id}>{b.name} ({b.currency})</option>
             ))}
           </select>
@@ -4043,7 +4169,7 @@ function ModaleVirementBancaire({ onClose }: { onClose: () => void }) {
         <div>
           <label className="block text-xs font-semibold mb-1">{dict.modalesTx.virement.compteDestinataire}</label>
           <select value={destId} onChange={(e) => setDestId(e.target.value)} className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950">
-            {entreprise.bankAccounts.map((b) => (
+            {comptesBanque.map((b) => (
               <option key={b.id} value={b.id}>{b.name} ({b.currency})</option>
             ))}
           </select>
