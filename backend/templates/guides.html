@@ -5,42 +5,73 @@
 {% block breadcrumb %}Guides{% endblock %}
 {% block content %}
   <article>
-    <header class="hero">
+    <header class="page-hero">
+      <span class="page-hero-kicker">Guides pratiques</span>
       <h1>Guides pratiques de comptabilité et de gestion</h1>
-      <p class="lead">Des méthodes simples pour organiser les opérations courantes, repérer les écarts et préparer des informations financières fiables.</p>
+      <p class="lead">Des méthodes simples et reproductibles pour organiser les opérations courantes, repérer les écarts et préparer des informations financières fiables.</p>
     </header>
-    <section class="card">
-      <h2>Réaliser un rapprochement bancaire</h2>
-      <p>Un rapprochement régulier permet de comparer le relevé bancaire avec les opérations enregistrées dans la comptabilité.</p>
-      <ol>
-        <li>Choisissez une période et rassemblez le relevé bancaire ainsi que les pièces justificatives.</li>
-        <li>Comparez les dates, les libellés et les montants avec les écritures correspondantes.</li>
-        <li>Identifiez les frais, virements en transit, doublons et opérations non enregistrées.</li>
-        <li>Documentez chaque écart et corrigez uniquement après vérification de la pièce justificative.</li>
-        <li>Conservez le relevé rapproché et la liste des éléments encore en attente.</li>
-      </ol>
-    </section>
-    <section class="card" style="margin-top: 18px">
-      <h2>Préparer une clôture comptable mensuelle</h2>
-      <p>Une clôture mensuelle structurée aide à repérer les anomalies avant qu'elles ne s'accumulent.</p>
-      <ol>
-        <li>Vérifiez que les ventes, achats, reçus et paiements du mois sont enregistrés.</li>
-        <li>Rapprochez les comptes bancaires et examinez les soldes de caisse.</li>
-        <li>Contrôlez les factures impayées, les dettes fournisseurs et les pièces manquantes.</li>
-        <li>Examinez les variations inhabituelles dans les comptes et demandez les justificatifs nécessaires.</li>
-        <li>Exportez les rapports utiles et notez les points à reprendre le mois suivant.</li>
-      </ol>
-    </section>
-    <section class="card" style="margin-top: 18px">
-      <h2>Suivre les stocks sans perdre la traçabilité</h2>
-      <p>Un suivi fiable relie les entrées, les sorties et les quantités réellement observées.</p>
-      <ol>
-        <li>Définissez une méthode de comptage et des responsabilités claires.</li>
-        <li>Enregistrez les réceptions et sorties au moment où elles ont lieu.</li>
-        <li>Comparez périodiquement les quantités physiques aux mouvements enregistrés.</li>
-        <li>Documentez les écarts et leur justification avant toute correction.</li>
-      </ol>
-    </section>
-    <p class="callout">Pour découvrir les outils correspondants, consultez les <a href="/fonctionnalites/">fonctionnalités de ClairLivre</a> et les <a href="/tarifs/">forfaits disponibles</a>.</p>
+
+    <nav class="jump-links" aria-label="Aller à un guide">
+      <a href="#rapprochement-bancaire">01. Rapprochement bancaire</a>
+      <a href="#cloture-mensuelle">02. Clôture mensuelle</a>
+      <a href="#suivi-stocks">03. Suivi des stocks</a>
+    </nav>
+
+    <div class="section-stack">
+      <section class="guide-card" id="rapprochement-bancaire">
+        <div class="guide-header">
+          <span class="feature-index">Guide 01</span>
+          <h2>Réaliser un rapprochement bancaire</h2>
+          <p>Un rapprochement régulier permet de comparer le relevé bancaire avec les opérations enregistrées dans la comptabilité.</p>
+        </div>
+        <ol class="step-list">
+          <li><span>Choisissez une période et rassemblez le relevé bancaire ainsi que les pièces justificatives.</span></li>
+          <li><span>Comparez les dates, les libellés et les montants avec les écritures correspondantes.</span></li>
+          <li><span>Identifiez les frais, virements en transit, doublons et opérations non enregistrées.</span></li>
+          <li><span>Documentez chaque écart et corrigez uniquement après vérification de la pièce justificative.</span></li>
+          <li><span>Conservez le relevé rapproché et la liste des éléments encore en attente.</span></li>
+        </ol>
+      </section>
+
+      <section class="guide-card" id="cloture-mensuelle">
+        <div class="guide-header">
+          <span class="feature-index">Guide 02</span>
+          <h2>Préparer une clôture comptable mensuelle</h2>
+          <p>Une clôture mensuelle structurée aide à repérer les anomalies avant qu'elles ne s'accumulent.</p>
+        </div>
+        <ol class="step-list">
+          <li><span>Vérifiez que les ventes, achats, reçus et paiements du mois sont enregistrés.</span></li>
+          <li><span>Rapprochez les comptes bancaires et examinez les soldes de caisse.</span></li>
+          <li><span>Contrôlez les factures impayées, les dettes fournisseurs et les pièces manquantes.</span></li>
+          <li><span>Examinez les variations inhabituelles dans les comptes et demandez les justificatifs nécessaires.</span></li>
+          <li><span>Exportez les rapports utiles et notez les points à reprendre le mois suivant.</span></li>
+        </ol>
+      </section>
+
+      <section class="guide-card" id="suivi-stocks">
+        <div class="guide-header">
+          <span class="feature-index">Guide 03</span>
+          <h2>Suivre les stocks sans perdre la traçabilité</h2>
+          <p>Un suivi fiable relie les entrées, les sorties et les quantités réellement observées.</p>
+        </div>
+        <ol class="step-list">
+          <li><span>Définissez une méthode de comptage et des responsabilités claires.</span></li>
+          <li><span>Enregistrez les réceptions et sorties au moment où elles ont lieu.</span></li>
+          <li><span>Comparez périodiquement les quantités physiques aux mouvements enregistrés.</span></li>
+          <li><span>Documentez les écarts et leur justification avant toute correction.</span></li>
+        </ol>
+      </section>
+    </div>
+
+    <aside class="cta-band">
+      <div class="cta-band-copy">
+        <h2>Mettre ces procédures en pratique</h2>
+        <p>Découvrez les modules correspondants et les forfaits disponibles pour structurer votre suivi quotidien.</p>
+      </div>
+      <div class="hero-actions" style="margin-top:0;">
+        <a class="btn-primary" href="/fonctionnalites/">Fonctionnalités</a>
+        <a class="btn-secondary" href="/tarifs/">Forfaits disponibles</a>
+      </div>
+    </aside>
   </article>
 {% endblock %}

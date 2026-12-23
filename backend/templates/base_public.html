@@ -2,96 +2,964 @@
 <html lang="fr">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{% block title %}ClairLivre{% endblock %}</title>
     <meta name="description" content="{% block description %}Découvrez ClairLivre, la plateforme de comptabilité et de gestion pour les entreprises.{% endblock %}">
     <meta name="robots" content="index,follow">
+    <meta name="theme-color" content="#059669">
+    <meta name="color-scheme" content="light dark">
     <link rel="canonical" href="{% block canonical_url %}https://www.clairlivre.com/{% endblock %}">
     <link rel="icon" href="/platform-logo.png" type="image/png" sizes="192x192">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400..700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
     <style>
-      :root { color-scheme: light; font-family: Arial, sans-serif; color: #0f172a; background: #f8fafc; }
-      * { box-sizing: border-box; }
-      body { margin: 0; }
-      a { color: #047857; }
-      .site-header { background: #fff; border-bottom: 1px solid #e2e8f0; }
-      .site-header-inner, main, .site-footer-inner { width: min(1080px, calc(100% - 32px)); margin: 0 auto; }
-      .site-header-inner { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
-      .brand { color: #047857; font-size: 1.2rem; font-weight: 800; text-decoration: none; }
-      nav { display: flex; flex-wrap: wrap; gap: 16px; }
-      nav a { color: #334155; font-size: .92rem; text-decoration: none; }
-      nav a:hover, nav a:focus { color: #047857; text-decoration: underline; }
-      main { min-height: 70vh; padding: 38px 0 64px; }
-      .breadcrumb { color: #64748b; font-size: .9rem; margin-bottom: 20px; }
-      .hero { padding: 24px 0 30px; }
-      h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.12; margin: 0 0 14px; letter-spacing: -.03em; }
-      h2 { font-size: 1.35rem; margin: 0 0 12px; }
-      h3 { font-size: 1.05rem; margin: 0 0 8px; }
-      p, li { line-height: 1.7; }
-      .lead { color: #475569; font-size: 1.12rem; max-width: 760px; margin: 0; }
-      .content-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 18px; margin-top: 20px; }
-      .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px; }
-      .card p:first-of-type { margin-top: 0; }
-      .card ul { padding-left: 20px; }
-      .price { color: #047857; font-size: 1.5rem; font-weight: 800; margin: 14px 0; }
-      .muted, .fine-print { color: #64748b; }
-      .fine-print { font-size: .92rem; }
-      .callout { background: #ecfdf5; border-left: 4px solid #059669; border-radius: 8px; padding: 16px 18px; margin: 24px 0; }
-      .site-footer { background: #fff; border-top: 1px solid #e2e8f0; }
-      .site-footer-payments { width: min(1080px, calc(100% - 32px)); margin: 0 auto; padding: 18px 0 14px; border-bottom: 1px solid #f1f5f9; }
-      .site-footer-payments-label { display: block; font-size: .78rem; font-weight: 600; color: #475569; margin-bottom: 10px; }
-      .site-footer-payments-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-      .payment-badge { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 40px; padding: 0 7px; border-radius: 6px; border: 1px solid #e2e8f0; background: #fff; }
-      .payment-badge img { height: 15px; width: auto; max-width: 52px; object-fit: contain; display: block; }
-      .site-footer-inner { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; padding: 18px 0 22px; color: #64748b; font-size: .9rem; }
-      .site-footer a { margin-right: 14px; }
-      @media (max-width: 640px) {
-        .site-header-inner { align-items: flex-start; flex-direction: column; padding: 16px 0; }
-        nav { gap: 10px 14px; }
+      :root {
+        color-scheme: light dark;
+        --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-sans: 'DM Sans', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+        --bg: #f8fafc;
+        --surface: #ffffff;
+        --surface-alt: #f1f5f9;
+        --surface-glass: rgba(255, 255, 255, 0.88);
+        --border: #e2e8f0;
+        --border-subtle: #edf2f7;
+
+        --text: #0f172a;
+        --text-secondary: #334155;
+        --text-muted: #64748b;
+
+        --accent: #059669;
+        --accent-hover: #047857;
+        --accent-text: #047857;
+        --accent-soft: #ecfdf5;
+        --accent-border: #a7f3d0;
+
+        --radius-sm: 8px;
+        --radius-md: 12px;
+        --radius-lg: 16px;
+        --container: 1120px;
+        --header-h: 64px;
+        --mobile-nav-h: 64px;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0b1120;
+          --surface: #111827;
+          --surface-alt: #1e293b;
+          --surface-glass: rgba(17, 24, 39, 0.88);
+          --border: #1f2937;
+          --border-subtle: #1a2232;
+
+          --text: #f1f5f9;
+          --text-secondary: #cbd5e1;
+          --text-muted: #94a3b8;
+
+          --accent: #059669;
+          --accent-hover: #10b981;
+          --accent-text: #34d399;
+          --accent-soft: rgba(5, 150, 105, 0.14);
+          --accent-border: rgba(52, 211, 153, 0.28);
+        }
+      }
+
+      *, *::before, *::after { box-sizing: border-box; }
+      html {
+        scroll-behavior: smooth;
+        -webkit-text-size-adjust: 100%;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html { scroll-behavior: auto; }
+        *, *::before, *::after { transition-duration: 0.01ms !important; }
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        font-family: var(--font-sans);
+        font-size: 16px;
+        line-height: 1.65;
+        color: var(--text);
+        background: var(--bg);
+        -webkit-font-smoothing: antialiased;
+        overflow-x: clip;
+      }
+
+      a {
+        color: var(--accent-text);
+        text-decoration: none;
+        transition: color 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      a:hover { color: var(--accent-hover); }
+      a:focus-visible, button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 6px;
+      }
+
+      h1, h2, h3, h4 {
+        font-family: var(--font-display);
+        color: var(--text);
+        margin: 0;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(2rem, 4vw, 3.15rem);
+        font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        font-size: clamp(1.25rem, 2.2vw, 1.55rem);
+        font-weight: 700;
+        line-height: 1.25;
+        letter-spacing: -0.02em;
+      }
+      h3 {
+        font-size: 1.05rem;
+        font-weight: 700;
+        line-height: 1.35;
+        letter-spacing: -0.01em;
+      }
+      p { margin: 0 0 1em; color: var(--text-secondary); }
+      p:last-child { margin-bottom: 0; }
+      ul, ol { margin: 0; padding-left: 1.25rem; color: var(--text-secondary); }
+      li { line-height: 1.65; }
+      li + li { margin-top: 0.45rem; }
+
+      .container {
+        width: min(var(--container), calc(100% - 40px));
+        margin: 0 auto;
+      }
+
+      /* --- TOP BAR (3 zones, 1 row) --- */
+      .site-header {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        height: var(--header-h);
+        background: var(--surface-glass);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--border);
+      }
+      .site-header-inner {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 32px;
+      }
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        font-family: var(--font-display);
+        font-size: 1.125rem;
+        font-weight: 800;
+        letter-spacing: -0.025em;
+        color: var(--text);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .brand:hover { color: var(--text); }
+      .brand-mark {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .desktop-nav {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+      }
+      .desktop-nav a {
+        position: relative;
+        font-size: 0.9rem;
+        font-weight: 500;
+        color: var(--text-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+        padding: 6px 0;
+      }
+      .desktop-nav a:hover {
+        color: var(--text);
+      }
+      .desktop-nav a[aria-current="page"] {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .desktop-nav a[aria-current="page"]::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1px;
+        height: 2px;
+        background: var(--accent);
+        border-radius: 999px;
+      }
+      .header-cta {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        padding: 9px 16px;
+        border-radius: var(--radius-sm);
+        background: var(--accent);
+        color: #ffffff;
+        font-family: var(--font-display);
+        font-size: 0.85rem;
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .header-cta:hover {
+        background: var(--accent-hover);
+        color: #ffffff;
+      }
+
+      /* --- MAIN LAYOUT --- */
+      main {
+        flex: 1 0 auto;
+        padding: 32px 0 80px;
+      }
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 0.82rem;
+        color: var(--text-muted);
+        margin-bottom: 28px;
+      }
+      .breadcrumb a { color: var(--text-muted); }
+      .breadcrumb a:hover { color: var(--text); text-decoration: underline; }
+      .breadcrumb-sep { opacity: 0.55; }
+      .breadcrumb-current { color: var(--text-secondary); font-weight: 500; }
+
+      /* --- HERO & TYPOGRAPHY --- */
+      .page-hero {
+        max-width: 760px;
+        padding-bottom: 36px;
+        margin-bottom: 40px;
+        border-bottom: 1px solid var(--border);
+      }
+      .page-hero-kicker {
+        display: block;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: var(--accent-text);
+        margin-bottom: 10px;
+      }
+      .page-hero h1 { margin-bottom: 16px; }
+      .lead {
+        font-size: clamp(1.02rem, 1.8vw, 1.16rem);
+        line-height: 1.65;
+        color: var(--text-muted);
+        margin: 0;
+      }
+      .hero-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-top: 24px;
+      }
+
+      /* --- BUTTONS --- */
+      .btn-primary, .btn-secondary {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        min-height: 42px;
+        padding: 10px 20px;
+        border-radius: var(--radius-sm);
+        font-family: var(--font-display);
+        font-size: 0.9rem;
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .btn-primary {
+        background: var(--accent);
+        color: #ffffff;
+        border: 1px solid transparent;
+      }
+      .btn-primary:hover {
+        background: var(--accent-hover);
+        color: #ffffff;
+      }
+      .btn-secondary {
+        background: var(--surface);
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      .btn-secondary:hover {
+        background: var(--surface-alt);
+        color: var(--text);
+      }
+
+      /* --- SURFACES & GRIDS --- */
+      .surface {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 28px;
+      }
+      .section-stack { display: flex; flex-direction: column; gap: 24px; }
+      .section-grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+      .section-grid-pricing {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+        gap: 24px;
+        align-items: stretch;
+      }
+      .bento-grid {
+        display: grid;
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 20px;
+      }
+      .bento-span-7 { grid-column: span 7; }
+      .bento-span-5 { grid-column: span 5; }
+      .bento-span-6 { grid-column: span 6; }
+      .bento-span-4 { grid-column: span 4; }
+      .bento-span-8 { grid-column: span 8; }
+
+      .feature-index {
+        display: block;
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--accent-text);
+        font-variant-numeric: tabular-nums;
+        margin-bottom: 12px;
+      }
+      .feature-card h2 {
+        font-size: 1.2rem;
+        margin-bottom: 10px;
+      }
+      .feature-card p {
+        font-size: 0.96rem;
+        line-height: 1.65;
+        color: var(--text-muted);
+      }
+
+      /* --- PRICING --- */
+      .plan-card {
+        display: flex;
+        flex-direction: column;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 32px;
+      }
+      .plan-card-featured {
+        border-color: var(--accent);
+      }
+      .plan-header {
+        padding-bottom: 24px;
+        margin-bottom: 24px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .plan-tagline {
+        margin: 8px 0 0;
+        font-size: 0.92rem;
+        color: var(--text-muted);
+      }
+      .plan-price-row {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .plan-price {
+        font-family: var(--font-display);
+        font-size: clamp(1.65rem, 2.8vw, 2.1rem);
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        color: var(--text);
+        font-variant-numeric: tabular-nums;
+      }
+      .plan-price-alt {
+        font-size: 0.9rem;
+        color: var(--text-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .plan-desc {
+        font-size: 0.95rem;
+        color: var(--text-secondary);
+        margin: 0 0 20px;
+      }
+      .plan-trial-note {
+        padding: 12px 14px;
+        margin: 0 0 22px;
+        border-radius: var(--radius-sm);
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-border);
+        font-size: 0.88rem;
+        font-weight: 500;
+        color: var(--accent-text);
+      }
+      .plan-features-title {
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: var(--text);
+        margin-bottom: 12px;
+      }
+      .plan-features {
+        list-style: none;
+        padding: 0;
+        margin: 0 0 28px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .plan-features li {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        margin: 0;
+        font-size: 0.93rem;
+        color: var(--text-secondary);
+        line-height: 1.5;
+      }
+      .plan-check {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        margin-top: 2px;
+        color: var(--accent-text);
+      }
+      .plan-footer { margin-top: auto; padding-top: 8px; }
+
+      /* --- CALLOUT / CTA BAND (no thick left bar!) --- */
+      .cta-band {
+        margin-top: 40px;
+        padding: 28px 32px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 20px;
+      }
+      .cta-band-copy { max-width: 600px; }
+      .cta-band-copy h2 { font-size: 1.2rem; margin-bottom: 6px; }
+      .cta-band-copy p { font-size: 0.95rem; color: var(--text-muted); margin: 0; }
+      .note-box {
+        margin-top: 28px;
+        padding: 18px 22px;
+        border-radius: var(--radius-md);
+        background: var(--surface-alt);
+        border: 1px solid var(--border);
+        font-size: 0.93rem;
+        color: var(--text-secondary);
+      }
+
+      /* --- GUIDES --- */
+      .jump-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        margin-bottom: 32px;
+        font-size: 0.9rem;
+      }
+      .jump-links a {
+        font-weight: 600;
+        color: var(--text-secondary);
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 2px;
+      }
+      .jump-links a:hover {
+        color: var(--accent-text);
+        border-color: var(--accent);
+      }
+      .guide-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 32px;
+        scroll-margin-top: calc(var(--header-h) + 20px);
+      }
+      .guide-header {
+        padding-bottom: 20px;
+        margin-bottom: 22px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .guide-header h2 { margin-bottom: 8px; }
+      .guide-header p { margin: 0; color: var(--text-muted); font-size: 0.97rem; }
+      .step-list {
+        list-style: none;
+        padding: 0;
+        margin: 0;
+        counter-reset: guide-step;
+      }
+      .step-list li {
+        counter-increment: guide-step;
+        display: grid;
+        grid-template-columns: 32px 1fr;
+        gap: 14px;
+        align-items: start;
+        padding: 12px 0;
+        margin: 0;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .step-list li:last-child { border-bottom: none; padding-bottom: 0; }
+      .step-list li::before {
+        content: counter(guide-step, decimal-leading-zero);
+        font-family: var(--font-mono);
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--accent-text);
+        background: var(--accent-soft);
+        border: 1px solid var(--accent-border);
+        border-radius: 6px;
+        height: 28px;
+        width: 32px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* --- EDITORIAL / BLOG / LEGAL --- */
+      .prose-meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.84rem;
+        color: var(--text-muted);
+        margin-bottom: 14px;
+      }
+      .article-shell {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-lg);
+        padding: 40px;
+      }
+      .prose { max-width: 70ch; }
+      .prose h2 { margin: 2rem 0 0.75rem; font-size: 1.28rem; }
+      .prose h2:first-child { margin-top: 0; }
+      .prose p { font-size: 1.02rem; line-height: 1.75; color: var(--text-secondary); }
+      .prose ul { margin: 0.75rem 0 1.25rem; }
+      .prose li { font-size: 1rem; line-height: 1.65; }
+
+      .legal-layout {
+        display: grid;
+        grid-template-columns: 240px minmax(0, 1fr);
+        gap: 32px;
+        align-items: start;
+      }
+      .legal-toc {
+        position: sticky;
+        top: calc(var(--header-h) + 24px);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+        padding: 20px;
+      }
+      .legal-toc-title {
+        font-family: var(--font-display);
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: var(--text);
+        margin-bottom: 12px;
+      }
+      .legal-toc nav {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .legal-toc a {
+        font-size: 0.82rem;
+        line-height: 1.4;
+        color: var(--text-muted);
+        padding: 3px 0;
+      }
+      .legal-toc a:hover { color: var(--accent-text); }
+      .legal-section {
+        padding-bottom: 24px;
+        margin-bottom: 24px;
+        border-bottom: 1px solid var(--border-subtle);
+        scroll-margin-top: calc(var(--header-h) + 20px);
+      }
+      .legal-section:last-child {
+        padding-bottom: 0;
+        margin-bottom: 0;
+        border-bottom: none;
+      }
+      .legal-section h2 {
+        margin: 0 0 10px;
+        font-size: 1.15rem;
+      }
+
+      .routine-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px;
+        margin: 28px 0;
+        padding: 24px 0;
+        border-top: 1px solid var(--border);
+        border-bottom: 1px solid var(--border);
+      }
+      .routine-item h3 { font-size: 0.96rem; margin: 4px 0 6px; }
+      .routine-item p { font-size: 0.9rem; color: var(--text-muted); margin: 0; line-height: 1.55; }
+
+      .muted { color: var(--text-muted); }
+      .fine-print { font-size: 0.88rem; color: var(--text-muted); }
+
+      /* --- FOOTER --- */
+      .site-footer {
+        background: var(--surface);
+        border-top: 1px solid var(--border);
+        margin-top: auto;
+      }
+      .site-footer-grid {
+        display: grid;
+        grid-template-columns: minmax(220px, 1.4fr) repeat(2, minmax(150px, 1fr));
+        gap: 32px;
+        padding: 40px 0 32px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .footer-brand-desc {
+        margin-top: 12px;
+        font-size: 0.9rem;
+        color: var(--text-muted);
+        max-width: 320px;
+        line-height: 1.6;
+      }
+      .footer-col-title {
+        font-family: var(--font-display);
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--text);
+        margin-bottom: 12px;
+      }
+      .footer-links {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .footer-links a {
+        font-size: 0.88rem;
+        color: var(--text-muted);
+      }
+      .footer-links a:hover { color: var(--accent-text); }
+
+      .site-footer-payments {
+        padding: 20px 0;
+        border-bottom: 1px solid var(--border-subtle);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 20px;
+      }
+      .site-footer-payments-label {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--text-muted);
+      }
+      .site-footer-payments-list {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .payment-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 26px;
+        min-width: 40px;
+        padding: 0 7px;
+        border-radius: 6px;
+        border: 1px solid #e2e8f0;
+        background: #ffffff;
+      }
+      .payment-badge img {
+        height: 15px;
+        width: auto;
+        max-width: 52px;
+        object-fit: contain;
+        display: block;
+      }
+
+      .site-footer-bottom {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 24px;
+        padding: 18px 0 22px;
+        color: var(--text-muted);
+        font-size: 0.84rem;
+      }
+      .site-footer-bottom-links {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 18px;
+      }
+      .site-footer-bottom-links a { color: var(--text-muted); }
+      .site-footer-bottom-links a:hover { color: var(--accent-text); }
+
+      /* --- MOBILE BOTTOM NAVIGATION BAR (mirrors dashboard bottom nav) --- */
+      .mobile-bottom-nav {
+        display: none;
+      }
+
+      @media (max-width: 960px) {
+        .site-header-inner { gap: 16px; }
+        .desktop-nav { gap: 14px; }
+        .desktop-nav a { font-size: 0.85rem; }
+        .bento-span-7, .bento-span-5, .bento-span-8, .bento-span-4 { grid-column: span 6; }
+        .legal-layout { grid-template-columns: 1fr; gap: 20px; }
+        .legal-toc { position: static; }
+        .legal-toc nav { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; }
+      }
+
+      @media (max-width: 767px) {
+        :root { --header-h: 56px; }
+        .container { width: calc(100% - 32px); }
+        .desktop-nav { display: none; }
+        .header-cta { padding: 7px 12px; font-size: 0.8rem; }
+
+        main { padding: 20px 0 48px; }
+        .page-hero { padding-bottom: 24px; margin-bottom: 28px; }
+        .surface, .guide-card, .plan-card, .article-shell { padding: 22px; }
+        .cta-band { padding: 22px; }
+
+        .bento-grid, .section-grid-2, .routine-strip, .site-footer-grid {
+          grid-template-columns: 1fr;
+        }
+        .bento-span-7, .bento-span-5, .bento-span-6, .bento-span-4, .bento-span-8 {
+          grid-column: span 1;
+        }
+        .site-footer-grid { gap: 24px; padding: 28px 0 24px; }
+        .site-footer {
+          padding-bottom: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+        }
+
+        .mobile-bottom-nav {
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          position: fixed;
+          left: 0;
+          right: 0;
+          bottom: 0;
+          z-index: 50;
+          height: calc(var(--mobile-nav-h) + env(safe-area-inset-bottom, 0px));
+          padding-bottom: env(safe-area-inset-bottom, 0px);
+          background: var(--surface-glass);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+          border-top: 1px solid var(--border);
+        }
+        .mobile-bottom-nav a {
+          position: relative;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 3px;
+          padding: 6px 2px 4px;
+          min-width: 0;
+          color: var(--text-muted);
+          font-size: 9.5px;
+          font-weight: 500;
+          line-height: 1.15;
+          text-align: center;
+        }
+        .mobile-bottom-nav a span {
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          max-width: 100%;
+          overflow: hidden;
+          text-wrap: balance;
+          overflow-wrap: break-word;
+        }
+        .mobile-bottom-nav a[aria-current="page"] {
+          color: var(--accent-text);
+          font-weight: 600;
+        }
+        .mobile-bottom-nav a[aria-current="page"]::before {
+          content: "";
+          position: absolute;
+          top: 0;
+          left: 22%;
+          right: 22%;
+          height: 2px;
+          border-radius: 999px;
+          background: var(--accent);
+        }
+        .mobile-bottom-nav svg {
+          width: 19px;
+          height: 19px;
+          flex-shrink: 0;
+        }
       }
     </style>
   </head>
   <body>
     <header class="site-header">
-      <div class="site-header-inner">
-        <a class="brand" href="/">ClairLivre</a>
-        <nav aria-label="Navigation principale">
-          <a href="/fonctionnalites/">Fonctionnalités</a>
-          <a href="/tarifs/">Tarifs</a>
-          <a href="/guides/">Guides</a>
-          <a href="/blog/">Blog</a>
-          <a href="/mentions-legales/">Mentions légales</a>
+      <div class="container site-header-inner">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+              <path d="M9 10h6"></path>
+              <path d="M9 14h4"></path>
+            </svg>
+          </span>
+          <span>ClairLivre</span>
+        </a>
+
+        <nav class="desktop-nav" aria-label="Navigation principale">
+          <a href="/fonctionnalites/"{% if request.path|slice:":16" == "/fonctionnalites" %} aria-current="page"{% endif %}>Fonctionnalités</a>
+          <a href="/tarifs/"{% if request.path|slice:":7" == "/tarifs" %} aria-current="page"{% endif %}>Tarifs</a>
+          <a href="/guides/"{% if request.path|slice:":7" == "/guides" %} aria-current="page"{% endif %}>Guides</a>
+          <a href="/blog/"{% if request.path|slice:":5" == "/blog" %} aria-current="page"{% endif %}>Blog</a>
+          <a href="/mentions-legales/"{% if request.path|slice:":17" == "/mentions-legales" %} aria-current="page"{% endif %}>Mentions légales</a>
         </nav>
+
+        <a class="header-cta" href="/">Ouvrir l’app</a>
       </div>
     </header>
+
     <main>
-      <div class="breadcrumb"><a href="/">Accueil</a> <span aria-hidden="true">›</span> {% block breadcrumb %}{% endblock %}</div>
-      {% block content %}{% endblock %}
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Fil d’Ariane">
+          <a href="/">Accueil</a>
+          <span class="breadcrumb-sep" aria-hidden="true">›</span>
+          <span class="breadcrumb-current">{% block breadcrumb %}{% endblock %}</span>
+        </nav>
+        {% block content %}{% endblock %}
+      </div>
     </main>
+
     <footer class="site-footer">
-      <div class="site-footer-payments">
-        <span class="site-footer-payments-label">Moyens de paiement acceptés</span>
-        <div class="site-footer-payments-list">
-          <span class="payment-badge" title="Visa"><img src="/visa.svg" alt="Visa"></span>
-          <span class="payment-badge" title="Mastercard"><img src="/mastercard.svg" alt="Mastercard"></span>
-          <span class="payment-badge" title="American Express"><img src="/amex.svg" alt="American Express"></span>
-          <span class="payment-badge" title="PayPal"><img src="/paypal.svg" alt="PayPal"></span>
-          <span class="payment-badge" title="Apple Pay"><img src="/apple-pay.svg" alt="Apple Pay"></span>
-          <span class="payment-badge" title="Google Pay"><img src="/google-pay.svg" alt="Google Pay"></span>
-          <span class="payment-badge" title="MonCash"><img src="/moncash.svg" alt="MonCash"></span>
-          <span class="payment-badge" title="NatCash"><img src="/natcash.svg" alt="NatCash"></span>
-          <span class="payment-badge" title="Sogebank"><img src="/sogebank-gds.svg" alt="Sogebank"></span>
-          <span class="payment-badge" title="Unibank"><img src="/unibank-usd.svg" alt="Unibank"></span>
-          <span class="payment-badge" title="Zelle"><img src="/zelle-usd.svg" alt="Zelle"></span>
+      <div class="container">
+        <div class="site-footer-grid">
+          <div>
+            <a class="brand" href="/">
+              <span class="brand-mark" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path>
+                  <path d="M9 10h6"></path>
+                  <path d="M9 14h4"></path>
+                </svg>
+              </span>
+              <span>ClairLivre</span>
+            </a>
+            <p class="footer-brand-desc">Plateforme de comptabilité en partie double, facturation, banque et gestion quotidienne pour les entreprises.</p>
+          </div>
+          <div>
+            <div class="footer-col-title">Produit &amp; ressources</div>
+            <div class="footer-links">
+              <a href="/fonctionnalites/">Fonctionnalités</a>
+              <a href="/tarifs/">Tarifs</a>
+              <a href="/guides/">Guides</a>
+              <a href="/blog/">Blog</a>
+            </div>
+          </div>
+          <div>
+            <div class="footer-col-title">Informations</div>
+            <div class="footer-links">
+              <a href="/mentions-legales/">Mentions légales</a>
+              <a href="/confidentialite/">Confidentialité</a>
+              <a href="mailto:elconquistadorbaoulyn@gmail.com">Contact</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="site-footer-payments">
+          <span class="site-footer-payments-label">Moyens de paiement acceptés</span>
+          <div class="site-footer-payments-list">
+            <span class="payment-badge" title="Visa"><img src="/visa.svg" alt="Visa"></span>
+            <span class="payment-badge" title="Mastercard"><img src="/mastercard.svg" alt="Mastercard"></span>
+            <span class="payment-badge" title="American Express"><img src="/amex.svg" alt="American Express"></span>
+            <span class="payment-badge" title="PayPal"><img src="/paypal.svg" alt="PayPal"></span>
+            <span class="payment-badge" title="Apple Pay"><img src="/apple-pay.svg" alt="Apple Pay"></span>
+            <span class="payment-badge" title="Google Pay"><img src="/google-pay.svg" alt="Google Pay"></span>
+            <span class="payment-badge" title="MonCash"><img src="/moncash.svg" alt="MonCash"></span>
+            <span class="payment-badge" title="NatCash"><img src="/natcash.svg" alt="NatCash"></span>
+            <span class="payment-badge" title="Sogebank"><img src="/sogebank-gds.svg" alt="Sogebank"></span>
+            <span class="payment-badge" title="Unibank"><img src="/unibank-usd.svg" alt="Unibank"></span>
+            <span class="payment-badge" title="Zelle"><img src="/zelle-usd.svg" alt="Zelle"></span>
+          </div>
+        </div>
+
+        <div class="site-footer-bottom">
+          <span>ClairLivre — Comptabilité &amp; gestion d'entreprise</span>
+          <div class="site-footer-bottom-links">
+            <a href="/confidentialite/">Confidentialité</a>
+            <a href="/mentions-legales/">Mentions légales</a>
+            <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a>
+          </div>
         </div>
       </div>
-      <div class="site-footer-inner">
-        <span>ClairLivre — Comptabilité &amp; gestion d'entreprise</span>
-        <span>
-          <a href="/confidentialite/">Confidentialité</a>
-          <a href="/mentions-legales/">Mentions légales</a>
-          <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a>
-        </span>
-      </div>
     </footer>
+
+    <nav class="mobile-bottom-nav" aria-label="Navigation mobile">
+      <a href="/fonctionnalites/"{% if request.path|slice:":16" == "/fonctionnalites" %} aria-current="page"{% endif %} title="Fonctionnalités" aria-label="Fonctionnalités">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
+          <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
+          <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
+        </svg>
+        <span>Fonctionnalités</span>
+      </a>
+      <a href="/tarifs/"{% if request.path|slice:":7" == "/tarifs" %} aria-current="page"{% endif %} title="Tarifs" aria-label="Tarifs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+          <line x1="7" y1="7" x2="7.01" y2="7"></line>
+        </svg>
+        <span>Tarifs</span>
+      </a>
+      <a href="/guides/"{% if request.path|slice:":7" == "/guides" %} aria-current="page"{% endif %} title="Guides" aria-label="Guides">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+          <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+        </svg>
+        <span>Guides</span>
+      </a>
+      <a href="/blog/"{% if request.path|slice:":5" == "/blog" %} aria-current="page"{% endif %} title="Blog" aria-label="Blog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"></path>
+          <path d="M18 14h-8"></path>
+          <path d="M15 18h-5"></path>
+          <path d="M10 6h8v4h-8V6Z"></path>
+        </svg>
+        <span>Blog</span>
+      </a>
+      <a href="/mentions-legales/"{% if request.path|slice:":17" == "/mentions-legales" %} aria-current="page"{% endif %} title="Mentions légales" aria-label="Mentions légales">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        <span>Mentions légales</span>
+      </a>
+    </nav>
   </body>
 </html>

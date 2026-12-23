@@ -4,25 +4,52 @@
 {% block canonical_url %}https://www.clairlivre.com/mentions-legales/{% endblock %}
 {% block breadcrumb %}Mentions légales{% endblock %}
 {% block content %}
-  <article class="card">
-    <header class="hero">
+  <article>
+    <header class="page-hero">
+      <span class="page-hero-kicker">Informations légales</span>
       <h1>Mentions légales</h1>
       <p class="lead">Informations concernant le site ClairLivre et son service de comptabilité et de gestion en ligne.</p>
     </header>
-    <h2>Éditeur du service</h2>
-    <p>Le service en ligne est publié sous le nom ClairLivre sur le domaine <a href="https://www.clairlivre.com/">clairlivre.com</a>.</p>
-    <p>Pour contacter l'équipe ClairLivre au sujet du service ou du présent site, écrivez à <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a>.</p>
 
-    <h2>Hébergement et informations de l'exploitant</h2>
-    <p>Pour toute demande concernant l'identité de l'exploitant ou les coordonnées d'hébergement, contactez ClairLivre à l'adresse indiquée ci-dessus.</p>
+    <div class="legal-layout">
+      <aside class="legal-toc" aria-label="Sommaire">
+        <div class="legal-toc-title">Sommaire</div>
+        <nav>
+          <a href="#editeur">1. Éditeur du service</a>
+          <a href="#hebergement">2. Hébergement et exploitant</a>
+          <a href="#propriete">3. Propriété intellectuelle</a>
+          <a href="#responsabilite">4. Responsabilité et liens</a>
+          <a href="#donnees">5. Données personnelles</a>
+        </nav>
+      </aside>
 
-    <h2>Propriété intellectuelle</h2>
-    <p>Les éléments du site ClairLivre, notamment les textes, les interfaces, les marques et les éléments graphiques, sont protégés par les règles applicables de propriété intellectuelle. Toute reproduction ou réutilisation substantielle doit faire l'objet d'une autorisation préalable, sauf exception prévue par la loi.</p>
+      <div class="article-shell prose" style="max-width:none;">
+        <section class="legal-section" id="editeur">
+          <h2>1. Éditeur du service</h2>
+          <p>Le service en ligne est publié sous le nom ClairLivre sur le domaine <a href="https://www.clairlivre.com/">clairlivre.com</a>.</p>
+          <p>Pour contacter l'équipe ClairLivre au sujet du service ou du présent site, écrivez à <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a>.</p>
+        </section>
 
-    <h2>Responsabilité et liens</h2>
-    <p>Les informations publiées sur ce site sont présentées à titre informatif. Malgré le soin apporté à leur mise à jour, les fonctionnalités peuvent évoluer et leur disponibilité dépend de la configuration du service. Les liens vers des sites tiers sont fournis pour faciliter la navigation ; ClairLivre ne contrôle pas leur contenu.</p>
+        <section class="legal-section" id="hebergement">
+          <h2>2. Hébergement et informations de l'exploitant</h2>
+          <p>Pour toute demande concernant l'identité de l'exploitant ou les coordonnées d'hébergement, contactez ClairLivre à l'adresse indiquée ci-dessus.</p>
+        </section>
 
-    <h2>Données personnelles</h2>
-    <p>Les modalités de traitement des données et les droits des utilisateurs sont décrits dans la <a href="/confidentialite/">politique de confidentialité</a>.</p>
+        <section class="legal-section" id="propriete">
+          <h2>3. Propriété intellectuelle</h2>
+          <p>Les éléments du site ClairLivre, notamment les textes, les interfaces, les marques et les éléments graphiques, sont protégés par les règles applicables de propriété intellectuelle. Toute reproduction ou réutilisation substantielle doit faire l'objet d'une autorisation préalable, sauf exception prévue par la loi.</p>
+        </section>
+
+        <section class="legal-section" id="responsabilite">
+          <h2>4. Responsabilité et liens</h2>
+          <p>Les informations publiées sur ce site sont présentées à titre informatif. Malgré le soin apporté à leur mise à jour, les fonctionnalités peuvent évoluer et leur disponibilité dépend de la configuration du service. Les liens vers des sites tiers sont fournis pour faciliter la navigation ; ClairLivre ne contrôle pas leur contenu.</p>
+        </section>
+
+        <section class="legal-section" id="donnees">
+          <h2>5. Données personnelles</h2>
+          <p>Les modalités de traitement des données et les droits des utilisateurs sont décrits dans la <a href="/confidentialite/">politique de confidentialité</a>.</p>
+        </section>
+      </div>
+    </div>
   </article>
 {% endblock %}

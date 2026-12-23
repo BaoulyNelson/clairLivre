@@ -5,51 +5,66 @@
 {% block breadcrumb %}Tarifs{% endblock %}
 {% block content %}
   <article>
-    <header class="hero">
+    <header class="page-hero">
+      <span class="page-hero-kicker">Forfaits &amp; abonnements</span>
       <h1>Tarifs et forfaits ClairLivre</h1>
       <p class="lead">Choisissez une offre adaptée à votre activité. Le catalogue ci-dessous reflète les forfaits actuellement activés sur ClairLivre.</p>
     </header>
+
     {% if plans %}
-      <div class="content-grid">
+      <div class="section-grid-pricing">
         {% for plan in plans %}
-          <section class="card">
-            <h2>{{ plan.name }}</h2>
-            {% if plan.tagline %}<p class="muted">{{ plan.tagline }}</p>{% endif %}
-            {% if plan.is_free %}
-              <p class="price">Gratuit</p>
-            {% else %}
-              <p class="price">
-                {% if plan.allows_monthly and plan.monthly_price_cents > 0 %}
-                  {{ plan.monthly_price|floatformat:2 }} {{ plan.currency }} / mois
-                {% elif plan.allows_annual and plan.annual_price_cents > 0 %}
-                  {{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an
+          <section class="plan-card{% if not plan.is_free %} plan-card-featured{% endif %}">
+            <div class="plan-header">
+              <h2>{{ plan.name }}</h2>
+              {% if plan.tagline %}<p class="plan-tagline">{{ plan.tagline }}</p>{% endif %}
+              <div class="plan-price-row">
+                {% if plan.is_free %}
+                  <span class="plan-price">Gratuit</span>
                 {% else %}
-                  Tarif affiché dans l'espace d'abonnement
+                  <span class="plan-price">{% if plan.allows_monthly and plan.monthly_price_cents > 0 %}{{ plan.monthly_price|floatformat:2 }} {{ plan.currency }} / mois{% elif plan.allows_annual and plan.annual_price_cents > 0 %}{{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an{% else %}Tarif affiché dans l'espace d'abonnement{% endif %}</span>
+                  {% if plan.allows_monthly and plan.monthly_price_cents > 0 and plan.allows_annual and plan.annual_price_cents > 0 %}
+                    <span class="plan-price-alt">{{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an</span>
+                  {% endif %}
                 {% endif %}
-              </p>
-              {% if plan.allows_monthly and plan.monthly_price_cents > 0 and plan.allows_annual and plan.annual_price_cents > 0 %}
-                <p>                {{ plan.annual_price|floatformat:2 }} {{ plan.currency }} / an</p>
-              {% endif %}
-            {% endif %}
-            {% if plan.description %}<p>{{ plan.description }}</p>{% endif %}
+              </div>
+            </div>
+
+            {% if plan.description %}<p class="plan-desc">{{ plan.description }}</p>{% endif %}
+
             {% if plan.trial_eligible and plan.trial_duration_days %}
-              <p class="callout">Essai de {{ plan.trial_duration_days }} jour{% if plan.trial_duration_days != 1 %}s{% endif %} pour les comptes éligibles.</p>
+              <p class="plan-trial-note">Essai de {{ plan.trial_duration_days }} jour{% if plan.trial_duration_days != 1 %}s{% endif %} pour les comptes éligibles.</p>
             {% endif %}
+
             {% if plan.features %}
-              <h3>Fonctionnalités incluses</h3>
-              <ul>
-                {% for feature in plan.features %}<li>{{ feature }}</li>{% endfor %}
+              <div class="plan-features-title">Fonctionnalités incluses</div>
+              <ul class="plan-features">
+                {% for feature in plan.features %}
+                  <li>
+                    <svg class="plan-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12"></polyline>
+                    </svg>
+                    <span>{{ feature }}</span>
+                  </li>
+                {% endfor %}
               </ul>
             {% endif %}
+
+            <div class="plan-footer">
+              <a class="{% if not plan.is_free %}btn-primary{% else %}btn-secondary{% endif %}" style="width:100%;" href="/">Choisir dans l’application</a>
+            </div>
           </section>
         {% endfor %}
       </div>
     {% else %}
-      <p class="callout">Aucun forfait n'est actuellement disponible. Écrivez-nous à <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a> pour obtenir des informations.</p>
+      <div class="note-box">
+        Aucun forfait n'est actuellement disponible. Écrivez-nous à <a href="mailto:elconquistadorbaoulyn@gmail.com">elconquistadorbaoulyn@gmail.com</a> pour obtenir des informations.
+      </div>
     {% endif %}
-    <section class="card" style="margin-top: 20px">
+
+    <section class="surface" style="margin-top:32px;">
       <h2>Comment connaître le montant à payer ?</h2>
-      <p>Les tarifs des offres payantes sont configurés par l'administrateur de la plateforme. Le montant, la devise, la périodicité et les modalités applicables sont présentés dans l'espace d'abonnement avant toute confirmation de paiement.</p>
+      <p style="margin-top:10px;">Les tarifs des offres payantes sont configurés par l'administrateur de la plateforme. Le montant, la devise, la périodicité et les modalités applicables sont présentés dans l'espace d'abonnement avant toute confirmation de paiement.</p>
       <p class="fine-print">Les tarifs affichés dans ClairLivre font foi au moment de la souscription. La disponibilité d'un essai dépend de l'éligibilité du compte et des conditions indiquées dans l'application.</p>
     </section>
   </article>
